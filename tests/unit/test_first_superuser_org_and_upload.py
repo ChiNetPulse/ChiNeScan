@@ -271,3 +271,102 @@ def test_upload_folder_filters_secrets_validates_paths_and_cleans_up(
         assert deleted.status_code == 200
         assert deleted.json() == {"status": "removed"}
         assert not upload_dir.exists()
+
+
+def test_rls_gated_superuser_lookup_caches_ids_and_cleans_worker_context(
+    tmp_path: Path,
+) -> None:
+    """Simulate Supabase RLS where organization_memberships is invisible outside member_context."""
+    from contextlib import contextmanager
+    from unittest.mock import patch
+
+    import pytest
+    from sqlalchemy import update
+
+    from chinescan.core.errors import StorageError
+    from chinescan.core.storage.postgres import PostgresRepository
+
+    db_path = tmp_path / "rls_sim.sqlite3"
+    app0 = create_app(db_path, tmp_path / "private0" / "op.json", serve_frontend=False)
+    app0.state.repository.close()
+    user_id, org_id = _seed_superuser_with_admin_org(db_path)
+
+    repo = SQLiteRepository(db_path)
+    try:
+        # Build a PostgresRepository-like facade backed by the SQLite engine so we exercise
+        # PostgresRepository.local_operator_context() and member_context() contextvar cleanup.
+        pg_repo = object.__new__(PostgresRepository)
+        pg_repo.engine = repo.engine
+        pg_repo.path = tmp_path / "pg"
+        pg_repo._initialize_context()
+
+        # Simulate Supabase RLS: querying organization_memberships without
+        # _organization_principal_id set returns None, while inside member_context it succeeds.
+        orig_member_context = repo.member_context
+
+        @contextmanager
+        def rls_member_context(cand_org: str, cand_user: str, *, write: bool = False):
+            with pg_repo.organization_context(cand_org):
+                p_tok = pg_repo._organization_principal_id.set(cand_user)
+                w_tok = pg_repo._organization_write_access.set(write)
+                try:
+                    with orig_member_context(cand_org, cand_user, write=write):
+                        yield
+                finally:
+                    pg_repo._organization_write_access.reset(w_tok)
+                    pg_repo._organization_principal_id.reset(p_tok)
+
+        pg_repo.member_context = rls_member_context  # type: ignore[method-assign]
+
+        # Ensure _has_active_owner_membership fails if member_context is NOT active.
+        def guarded_connect():
+            conn = repo.engine.connect()
+            orig_exec = conn.execute
+
+            def _exec(stmt, *args, **kwargs):
+                sql_str = str(stmt)
+                if (
+                    "organization_memberships" in sql_str
+                    and not pg_repo._organization_principal_id.get()
+                ):
+                    raise AssertionError(
+                        "Queried organization_memberships without RLS principal bound!"
+                    )
+                return orig_exec(stmt, *args, **kwargs)
+
+            conn.execute = _exec  # type: ignore[method-assign]
+            return conn
+
+        with patch.object(pg_repo, "engine", wraps=repo.engine) as mock_engine:
+            mock_engine.connect.side_effect = guarded_connect
+            org_service = OrganizationService(pg_repo)
+
+            assert org_service.operator_user_id == user_id
+            assert pg_repo._local_operator_user_id == user_id
+            assert pg_repo._local_operator_organization_id == org_id
+            # Context vars must be clean after startup lookup.
+            assert pg_repo._organization_principal_id.get() is None
+            assert pg_repo._current_organization_id() is None
+            assert pg_repo._organization_write_access.get() is False
+
+            # Worker context establishes org + user + write access, then cleans up.
+            with pg_repo.local_operator_context():
+                assert pg_repo._organization_principal_id.get() == user_id
+                assert pg_repo._current_organization_id() == org_id
+                assert pg_repo._organization_write_access.get() is True
+
+            assert pg_repo._organization_principal_id.get() is None
+            assert pg_repo._current_organization_id() is None
+            assert pg_repo._organization_write_access.get() is False
+
+            # Ineligible superuser (suspended) -> lookup returns None and worker context is denied.
+            with repo.engine.begin() as conn:
+                conn.execute(update(users).where(users.c.id == user_id).values(status="suspended"))
+            pg_repo._local_operator_user_id = None
+            pg_repo._local_operator_organization_id = None
+            assert org_service.load_platform_superuser() is None
+            with pytest.raises(StorageError, match="Local operator authorization is unavailable."):
+                with pg_repo.local_operator_context():
+                    pass
+    finally:
+        repo.close()

@@ -51,52 +51,22 @@ class OrganizationService:
         self.load_platform_superuser()
 
     def load_platform_superuser(self) -> str | None:
-        """Load the persisted platform superuser when the schema supports it.
-
-        On PostgreSQL/Supabase the ``users`` table is RLS-protected and
-        ``chinescan_backend`` has no unconditional SELECT policy on it.  We
-        therefore call ``chinescan_get_platform_superuser()`` (a SECURITY
-        DEFINER function added by migration 0017) which runs as the schema
-        owner and returns ``(user_id, organization_id)`` without requiring an
-        RLS session context.
-
-        On SQLite the function does not exist; the direct ORM query works
-        because SQLite has no RLS.
-        """
-        from sqlalchemy import text as _text
-
+        """Load the persisted platform superuser when the schema supports it."""
         try:
             with self.engine.connect() as connection:
-                if connection.dialect.name == "postgresql":
-                    row = (
-                        connection.execute(
-                            _text(
-                                "SELECT user_id, organization_id"
-                                " FROM public.chinescan_get_platform_superuser()"
-                            )
-                        )
-                        .mappings()
-                        .first()
+                user_id = connection.execute(
+                    select(users.c.id).where(
+                        users.c.platform_role == "superuser",
+                        users.c.status == "active",
                     )
-                    user_id: str | None = str(row["user_id"]) if row else None
-                    org_id: str | None = str(row["organization_id"]) if row else None
-                else:
-                    user_id = connection.execute(
-                        select(users.c.id).where(
-                            users.c.platform_role == "superuser",
-                            users.c.status == "active",
-                        )
-                    ).scalar_one_or_none()
-                    user_id = str(user_id) if user_id is not None else None
-                    org_id = None
+                ).scalar_one_or_none()
         except Exception:
             # Older local SQLite databases predate the platform_role column;
             # their existing credential-file bootstrap remains authoritative.
             return self.operator_user_id
-        self.operator_user_id = user_id
+        self.operator_user_id = str(user_id) if user_id is not None else None
         if self.operator_user_id:
-            if org_id is None:
-                org_id = self.personal_organization_id(self.operator_user_id)
+            org_id = self.personal_organization_id(self.operator_user_id)
             if org_id and hasattr(self.repository, "_local_operator_organization_id"):
                 self.repository._local_operator_organization_id = org_id
             if org_id and hasattr(self.repository, "_local_operator_user_id"):
@@ -111,43 +81,60 @@ class OrganizationService:
             ).scalar_one_or_none()
             return str(user_id) if user_id is not None else None
 
+    def _has_active_owner_membership(self, organization_id: str, user_id: str) -> bool:
+        """Verify active owner membership inside member_context so RLS permits the lookup."""
+        from contextlib import nullcontext
+
+        from chinescan.core.errors import StorageError
+
+        ctx = (
+            self.repository.member_context(organization_id, user_id)
+            if hasattr(self.repository, "member_context")
+            else nullcontext()
+        )
+        try:
+            with ctx:
+                with self.engine.connect() as connection:
+                    role = connection.execute(
+                        select(organization_memberships.c.role).where(
+                            organization_memberships.c.organization_id == organization_id,
+                            organization_memberships.c.user_id == user_id,
+                            organization_memberships.c.role == "owner",
+                            organization_memberships.c.status == "active",
+                        )
+                    ).scalar_one_or_none()
+                    return role == "owner"
+        except StorageError:
+            return False
+
     def personal_organization_id(self, user_id: str) -> str | None:
         slug = f"personal-{user_id.replace('-', '')[:20]}"
         with self.engine.connect() as connection:
-            row = connection.execute(
-                select(organizations.c.id)
-                .join(
-                    organization_memberships,
-                    organization_memberships.c.organization_id == organizations.c.id,
-                )
-                .where(
+            candidate = connection.execute(
+                select(organizations.c.id).where(
                     organizations.c.slug == slug,
+                    organizations.c.owner_user_id == user_id,
                     organizations.c.status == "active",
-                    organization_memberships.c.user_id == user_id,
-                    organization_memberships.c.role == "owner",
-                    organization_memberships.c.status == "active",
                 )
             ).scalar_one_or_none()
-            if row:
-                return str(row)
-            admin_row = connection.execute(
-                select(organizations.c.id)
-                .join(
-                    organization_memberships,
-                    organization_memberships.c.organization_id == organizations.c.id,
-                )
-                .join(users, users.c.id == organization_memberships.c.user_id)
-                .where(
-                    organizations.c.slug == "chinescan-administration",
-                    organizations.c.status == "active",
-                    organization_memberships.c.user_id == user_id,
-                    organization_memberships.c.role == "owner",
-                    organization_memberships.c.status == "active",
-                    users.c.platform_role == "superuser",
-                    users.c.status == "active",
-                )
-            ).scalar_one_or_none()
-            return str(admin_row) if admin_row else None
+            if candidate is None:
+                candidate = connection.execute(
+                    select(organizations.c.id)
+                    .join(users, users.c.id == organizations.c.owner_user_id)
+                    .where(
+                        organizations.c.slug == "chinescan-administration",
+                        organizations.c.owner_user_id == user_id,
+                        organizations.c.status == "active",
+                        users.c.platform_role == "superuser",
+                        users.c.status == "active",
+                    )
+                ).scalar_one_or_none()
+        if candidate is None:
+            return None
+        candidate_id = str(candidate)
+        if not self._has_active_owner_membership(candidate_id, user_id):
+            return None
+        return candidate_id
 
     @staticmethod
     def _audit(
