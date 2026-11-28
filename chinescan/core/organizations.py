@@ -51,22 +51,52 @@ class OrganizationService:
         self.load_platform_superuser()
 
     def load_platform_superuser(self) -> str | None:
-        """Load the persisted platform superuser when the schema supports it."""
+        """Load the persisted platform superuser when the schema supports it.
+
+        On PostgreSQL/Supabase the ``users`` table is RLS-protected and
+        ``chinescan_backend`` has no unconditional SELECT policy on it.  We
+        therefore call ``chinescan_get_platform_superuser()`` (a SECURITY
+        DEFINER function added by migration 0017) which runs as the schema
+        owner and returns ``(user_id, organization_id)`` without requiring an
+        RLS session context.
+
+        On SQLite the function does not exist; the direct ORM query works
+        because SQLite has no RLS.
+        """
+        from sqlalchemy import text as _text
+
         try:
             with self.engine.connect() as connection:
-                user_id = connection.execute(
-                    select(users.c.id).where(
-                        users.c.platform_role == "superuser",
-                        users.c.status == "active",
+                if connection.dialect.name == "postgresql":
+                    row = (
+                        connection.execute(
+                            _text(
+                                "SELECT user_id, organization_id"
+                                " FROM public.chinescan_get_platform_superuser()"
+                            )
+                        )
+                        .mappings()
+                        .first()
                     )
-                ).scalar_one_or_none()
+                    user_id: str | None = str(row["user_id"]) if row else None
+                    org_id: str | None = str(row["organization_id"]) if row else None
+                else:
+                    user_id = connection.execute(
+                        select(users.c.id).where(
+                            users.c.platform_role == "superuser",
+                            users.c.status == "active",
+                        )
+                    ).scalar_one_or_none()
+                    user_id = str(user_id) if user_id is not None else None
+                    org_id = None
         except Exception:
             # Older local SQLite databases predate the platform_role column;
             # their existing credential-file bootstrap remains authoritative.
             return self.operator_user_id
-        self.operator_user_id = str(user_id) if user_id is not None else None
+        self.operator_user_id = user_id
         if self.operator_user_id:
-            org_id = self.personal_organization_id(self.operator_user_id)
+            if org_id is None:
+                org_id = self.personal_organization_id(self.operator_user_id)
             if org_id and hasattr(self.repository, "_local_operator_organization_id"):
                 self.repository._local_operator_organization_id = org_id
             if org_id and hasattr(self.repository, "_local_operator_user_id"):
