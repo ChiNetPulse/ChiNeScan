@@ -103,7 +103,7 @@ class OrganizationService:
                             organization_memberships.c.status == "active",
                         )
                     ).scalar_one_or_none()
-                    return role == "owner"
+                    return bool(role == "owner")
         except StorageError:
             return False
 
