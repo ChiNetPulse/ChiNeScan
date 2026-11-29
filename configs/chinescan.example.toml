@@ -65,7 +65,7 @@ repository_snapshot_org_quota_bytes = 10737418240
 #
 # Public GitHub import is disabled by default. Enabling requires the Phase 6 managed-copy backend.
 # github_import_enabled = false
-# github_import_timeout_seconds = 120
-# github_import_max_bytes = 524288000
-# github_import_max_files = 50000
+# github_import_timeout_seconds = 180
+# github_import_max_bytes = 104857600
+# github_import_max_files = 5000
 # github_import_max_projects = 20

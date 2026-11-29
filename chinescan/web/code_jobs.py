@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
 from collections import deque
@@ -19,6 +20,7 @@ from chinescan.core.report_store import ReportStoreError, save_scan_reports
 from chinescan.core.storage.sqlite import SQLiteRepository
 
 TERMINAL = {"succeeded", "failed", "interrupted"}
+logger = logging.getLogger("chinescan.code_jobs")
 
 ProjectConfigurationError = ProjectError
 ProjectRegistry = ProjectFileRegistry
@@ -185,6 +187,7 @@ class CodeJobManager:
                     if isinstance(exc, ProjectError)
                     else "Assessment failed; details were withheld."
                 )
+                logger.exception("code_assessment_failed", extra={"job_id": job.get("job_id")})
             self._save(job)
 
     def _save(self, item: dict[str, Any]) -> None:

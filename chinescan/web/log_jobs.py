@@ -1,7 +1,6 @@
 """Operator-configured log sources and bounded local analysis jobs."""
 
-from __future__ import annotations
-
+import logging
 import os
 import threading
 import tomllib
@@ -16,6 +15,8 @@ from chinescan.core.log_locations import LogLocationService
 from chinescan.core.projects import ProjectError
 from chinescan.core.storage.sqlite import SQLiteRepository
 from chinescan.log_analysis.service import LogAnalysisService
+
+logger = logging.getLogger("chinescan.log_jobs")
 
 
 class LogSourceError(ValueError):
@@ -429,6 +430,7 @@ class LogJobManager:
                 )
                 if isinstance(exc, ProjectError):
                     job["error_code"] = exc.code
+                logger.exception("log_analysis_failed", extra={"job_id": job.get("job_id")})
             self._save(job)
 
     def _save(self, job: dict[str, Any]) -> None:

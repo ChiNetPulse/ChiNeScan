@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import base64
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from chinescan.core.upload_sessions import UploadSessionManager
+
+
+class FakeProjects:
+    def __init__(self, root: Path) -> None:
+        self.managed_upload_directory = root / "uploads"
+        self.managed_import_directory = root / "imports"
+        self.managed_upload_directory.mkdir()
+        self.managed_import_directory.mkdir()
+        self.calls = 0
+
+    def register_uploaded_folder(self, name: str, files: list[tuple[str, bytes]]) -> dict[str, str]:
+        self.calls += 1
+        return {"project_id": "project-1", "name": name, "file_count": str(len(files))}
+
+
+def _encoded(value: bytes) -> str:
+    return base64.b64encode(value).decode("ascii")
+
+
+def test_upload_session_batches_are_reorderable_and_complete_is_idempotent(
+    repository, tmp_path: Path
+) -> None:
+    projects = FakeProjects(tmp_path)
+    manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
+    created = manager.create("demo", 2, 2)
+
+    manager.put_batch(
+        created["upload_id"], 1, [{"path": "src/b.py", "content_base64": _encoded(b"b")}]
+    )
+    manager.put_batch(
+        created["upload_id"], 0, [{"path": "src/a.py", "content_base64": _encoded(b"a")}]
+    )
+    result = manager.complete(created["upload_id"])
+
+    assert result["project_id"] == "project-1"
+    assert projects.calls == 1
+    assert manager.complete(created["upload_id"]) == result
+    assert projects.calls == 1
+
+
+def test_upload_session_rejects_traversal_and_cleans_expired_staging(
+    repository, tmp_path: Path
+) -> None:
+    projects = FakeProjects(tmp_path)
+    manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
+    created = manager.create("demo", 1, 1)
+
+    try:
+        manager.put_batch(
+            created["upload_id"],
+            0,
+            [{"path": "../secret.txt", "content_base64": _encoded(b"x")}],
+        )
+    except ValueError as exc:
+        assert "invalid" in str(exc)
+    else:
+        raise AssertionError("path traversal was accepted")
+
+    record = repository.get("upload_session", created["upload_id"])
+    record["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    repository.save("upload_session", created["upload_id"], record)
+    assert manager.cleanup_stale() == 1
+    assert not Path(record["staging_directory"]).exists()
+    assert repository.get("upload_session", created["upload_id"]) is None

@@ -11,7 +11,7 @@ import tomllib
 import unicodedata
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -422,6 +422,8 @@ class ProjectService:
             "root": str(project_dir),
             "configured_by": "dashboard",
             "created_at": _now(),
+            "source_expires_at": (datetime.now(UTC) + timedelta(hours=24)).isoformat(),
+            "source_status": "available",
             "last_scan_refs": [],
             "file_count": len(validated),
             "excluded_count": excluded_count,
@@ -468,9 +470,12 @@ class ProjectService:
                 raise ProjectError(
                     "confirmation_mismatch", "Type the project name exactly to confirm replacement."
                 )
-            old_root = self._verified_github_candidate(
-                Path(str(existing["root"])), str(existing.get("import_job_id", ""))
-            )
+            old_root = None
+            old_path = Path(str(existing.get("root", "")))
+            if old_path.exists():
+                old_root = self._verified_github_candidate(
+                    old_path, str(existing.get("import_job_id", ""))
+                )
             updated = {
                 **existing,
                 "root": str(verified_root),
@@ -478,16 +483,19 @@ class ProjectService:
                 "commit_sha": commit_sha,
                 "fetched_at": fetched_at,
                 "import_job_id": import_job_id,
+                "source_expires_at": (datetime.now(UTC) + timedelta(hours=24)).isoformat(),
+                "source_status": "available",
             }
             self.repository.save("project", str(existing["project_id"]), updated)
-            try:
-                self._delete_verified_github_clone(old_root)
-            except (OSError, ValueError) as exc:
-                self.repository.save("project", str(existing["project_id"]), existing)
-                raise ProjectError(
-                    "clone_delete_refused",
-                    "The previous managed import could not be removed safely.",
-                ) from exc
+            if old_root is not None:
+                try:
+                    self._delete_verified_github_clone(old_root)
+                except (OSError, ValueError) as exc:
+                    self.repository.save("project", str(existing["project_id"]), existing)
+                    raise ProjectError(
+                        "clone_delete_refused",
+                        "The previous managed import could not be removed safely.",
+                    ) from exc
             return str(existing["project_id"])
         if self.github_project_count() >= max_projects:
             raise ProjectError("project_limit", "The configured GitHub project limit was reached.")
@@ -508,6 +516,8 @@ class ProjectService:
             "import_job_id": import_job_id,
             "configured_by": "ui",
             "created_at": _now(),
+            "source_expires_at": (datetime.now(UTC) + timedelta(hours=24)).isoformat(),
+            "source_status": "available",
             "last_scan_refs": [],
         }
         self.repository.save("project", project_id, item)
@@ -829,6 +839,8 @@ class ProjectService:
             "last_scan": item.get("last_scan_refs", [None])[0]
             if item.get("last_scan_refs")
             else None,
+            "source_status": str(item.get("source_status", "available")),
+            "source_expires_at": item.get("source_expires_at"),
         }
         if item.get("kind") == "github":
             summary.update(

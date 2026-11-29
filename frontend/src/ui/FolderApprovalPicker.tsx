@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, UnauthorizedError } from '../api';
+import { api, ApiError, UnauthorizedError } from '../api';
 import type { ApprovedFolder, FolderPreview, FsDirectory, FsPage } from '../types';
 
 type Purpose = 'project' | 'logs' | 'malware';
-type DeviceUploadFile = { path: string; content_base64: string; size: number };
+type DeviceUploadFile = { path: string; file: File; size: number };
 type DevicePreview = {
   folderName: string;
   files: DeviceUploadFile[];
@@ -44,6 +44,7 @@ const SECRET_EXTS = ['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'];
 const MAX_UPLOAD_FILES = 2000;
 const MAX_UPLOAD_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_UPLOAD_TOTAL_BYTES = 25 * 1024 * 1024;
+const MAX_BATCH_ENCODED_BYTES = 3_500_000;
 
 function isExcludedRelativePath(relPath: string): boolean {
   const parts = relPath.split('/').filter(Boolean);
@@ -183,17 +184,15 @@ export function FolderApprovalPicker({
         return;
       }
       if (totalBytes + file.size > MAX_UPLOAD_TOTAL_BYTES) {
-        setError('Total eligible folder size exceeds the 25 MiB upload limit.');
+        setError('This browser upload is limited to 25 MiB per folder. Use the host-folder picker or GitHub import for larger repositories.');
         return;
       }
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
       uploadFiles.push({
         path: normalizedPath,
-        content_base64: bytesToBase64(bytes),
-        size: bytes.byteLength,
+        file,
+        size: file.size,
       });
-      totalBytes += bytes.byteLength;
+      totalBytes += file.size;
     }
 
     if (!uploadFiles.length) {
@@ -302,13 +301,33 @@ export function FolderApprovalPicker({
     if (!name.trim()) return;
     if (devicePreview) {
       setSaving(true); setError('');
+      let uploadId = '';
       try {
-        const created = await api.uploadFolder(
-          name.trim(),
-          devicePreview.files.map(({ path, content_base64 }) => ({ path, content_base64 })),
-        );
-        onApproved(created);
+        const session = await api.createUploadSession(name.trim(), devicePreview.files.length, devicePreview.totalBytes);
+        uploadId = session.upload_id;
+        let current: Array<{ path: string; content_base64: string }> = [];
+        let batchIndex = 0;
+        for (const file of devicePreview.files) {
+          const bytes = new Uint8Array(await file.file.arrayBuffer());
+          const candidateFile = { path: file.path, content_base64: bytesToBase64(bytes) };
+          const candidate = [...current, candidateFile];
+          const encoded = new TextEncoder().encode(JSON.stringify({ files: candidate })).byteLength;
+          if (current.length && encoded > MAX_BATCH_ENCODED_BYTES) {
+            setError(`Uploading batch ${batchIndex + 1}…`);
+            await uploadBatchWithRetry(uploadId, batchIndex, current);
+            batchIndex += 1;
+            current = [candidateFile];
+          }
+          else current = candidate;
+        }
+        if (current.length) {
+          setError(`Uploading batch ${batchIndex + 1}…`);
+          await uploadBatchWithRetry(uploadId, batchIndex, current);
+        }
+        setError('Finalizing project…');
+        onApproved(await api.completeUploadSession(uploadId));
       } catch (reason) {
+        if (uploadId) { try { await api.cancelUploadSession(uploadId); } catch { /* cleanup worker remains authoritative */ } }
         if (reason instanceof UnauthorizedError) onUnauthorized();
         else setError(reason instanceof Error ? reason.message : 'The folder could not be uploaded.');
       } finally { setSaving(false); }
@@ -322,6 +341,19 @@ export function FolderApprovalPicker({
       if (reason instanceof UnauthorizedError) onUnauthorized();
       else setError(reason instanceof Error ? reason.message : 'The folder could not be approved.');
     } finally { setSaving(false); }
+  }
+
+  async function uploadBatchWithRetry(uploadId: string, index: number, files: Array<{ path: string; content_base64: string }>) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try { await api.uploadBatch(uploadId, index, files); return; }
+      catch (reason) {
+        const retryable = !(reason instanceof ApiError) || [429, 502, 503, 504].includes(reason.status ?? 0);
+        if (!retryable || attempt === 3) throw reason;
+        const retryAfter = reason instanceof ApiError && reason.retryAfter ? Number(reason.retryAfter) : NaN;
+        const delay = Number.isFinite(retryAfter) ? Math.min(10_000, Math.max(250, retryAfter * 1000)) : 500 * (2 ** attempt);
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+      }
+    }
   }
 
   const title = purpose === 'logs' ? 'Select a log folder' : purpose === 'malware' ? 'Select a project folder for static triage' : 'Select a project folder';

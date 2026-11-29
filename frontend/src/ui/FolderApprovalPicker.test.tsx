@@ -57,7 +57,9 @@ describe('shared folder approval picker', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const path = String(input);
       if (path === '/api/fs/picker-roots') return response(roots);
-      if (path === '/api/projects/upload-folder' && init?.method === 'POST') return response(uploadedProject, 201);
+      if (path === '/api/projects/upload-sessions' && init?.method === 'POST') return response({ upload_id: 'upload-1', expires_at: '2099-01-01T00:00:00Z', batch_limit_bytes: 3500000 }, 201);
+      if (path === '/api/projects/upload-sessions/upload-1/batches/0' && init?.method === 'PUT') return response({ upload_id: 'upload-1', batch: 0 });
+      if (path === '/api/projects/upload-sessions/upload-1/complete' && init?.method === 'POST') return response(uploadedProject, 201);
       throw new Error(`Unexpected request: ${path}`);
     });
     const onApproved = vi.fn();
@@ -86,10 +88,9 @@ describe('shared folder approval picker', () => {
     expect(screen.getByText(/2 unsafe\/secret or oversized files excluded/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Approve folder' }));
     await waitFor(() => expect(onApproved).toHaveBeenCalledWith(uploadedProject));
-    const uploadCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/projects/upload-folder');
+    const uploadCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/projects/upload-sessions/upload-1/batches/0');
     expect(uploadCall).toBeTruthy();
     const sentBody = JSON.parse(String(uploadCall?.[1]?.body));
-    expect(sentBody.name).toBe('local-app');
     expect(sentBody.files).toHaveLength(1);
     expect(sentBody.files[0].path).toBe('src/index.ts');
   });

@@ -448,7 +448,9 @@ def test_api_preview_then_import_job_is_session_bound_and_path_free(tmp_path, mo
         assert str(tmp_path) not in preview_response.text
         assert str(target_tmp_path) not in preview_response.text
         assert preview["fetch_depth"] == 1
-        assert preview["max_bytes"] == 524_288_000
+        # The VM-safe default is 100 MiB; the previous 500 MiB default exceeded
+        # the documented 1 GB / 700 MB service-memory budget.
+        assert preview["max_bytes"] == 104_857_600
         assert preview["git_metadata_allowance_bytes"] > 0
         assert calls == []
 

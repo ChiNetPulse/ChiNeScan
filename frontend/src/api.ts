@@ -13,7 +13,9 @@ export function safeLocalUrl(value: unknown): string | null {
 }
 
 let csrfToken = '';
+let organizationContext = '';
 export function setCsrfToken(token: string) { csrfToken = token; }
+export function setOrganizationContext(organizationId: string) { organizationContext = organizationId; }
 
 const configuredApiBase = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/$/, '');
 
@@ -34,6 +36,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body) headers.set('Content-Type', 'application/json');
   if (init?.method && init.method !== 'GET' && csrfToken) headers.set('X-CSRF-Token', csrfToken);
+  if (organizationContext) headers.set('X-ChiNeScan-Organization-Id', organizationContext);
   const response = await apiRequest(path, {
     ...init,
     headers,
@@ -41,7 +44,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (response.status === 401) {
     if (path === '/api/auth/login') {
       const detail = await response.json().catch(() => ({}));
-      throw new Error(typeof detail.detail === 'string' ? detail.detail : 'Invalid email or password.');
+      if (detail.detail && typeof detail.detail === 'object') {
+        throw new ApiError(
+          typeof detail.detail.message === 'string' ? detail.detail.message : 'Invalid email or password.',
+          typeof detail.detail.code === 'string' ? detail.detail.code : undefined,
+          response.status,
+        );
+      }
+      throw new ApiError(typeof detail.detail === 'string' ? detail.detail : 'Invalid email or password.', undefined, response.status);
     }
     throw new UnauthorizedError();
   }
@@ -50,14 +60,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const code = typeof detail.detail?.code === 'string' ? detail.detail.code : undefined;
     const message = typeof detail.detail === 'string'
       ? detail.detail
-      : typeof detail.detail?.message === 'string' ? detail.detail.message : 'The request could not be completed.';
-    throw new ApiError(message, code);
+      : typeof detail.detail?.message === 'string' ? detail.detail.message
+      : response.status === 413 ? 'This upload batch is too large. The batch will be retried only after it is split.'
+      : [502, 503, 504].includes(response.status) ? 'The local assessment service is temporarily unavailable. Please retry.'
+      : response.status === 429 ? 'Too many requests. Please wait briefly and retry.'
+      : 'The request could not be completed.';
+    throw new ApiError(message, code, response.status, response.headers.get('Retry-After'));
   }
   return response.json() as Promise<T>;
 }
 
 export class UnauthorizedError extends Error {}
-export class ApiError extends Error { constructor(message: string, readonly code?: string) { super(message); } }
+export class ApiError extends Error {
+  constructor(message: string, readonly code?: string, readonly status?: number, readonly retryAfter?: string | null) { super(message); }
+}
 export const api = {
   phase6Status: (org: string) => request<Phase6Status>(`/api/organizations/${encodeURIComponent(org)}/phase6/status`),
   phase6Policies: (org: string) => request<{ items: Phase6Policy[] }>(`/api/organizations/${encodeURIComponent(org)}/phase6/retention/policies`),
@@ -191,6 +207,16 @@ export const api = {
   uploadFolder: (name: string, files: Array<{ path: string; content_base64: string }>) => request<ApprovedFolder & { file_count?: number; excluded_count?: number }>('/api/projects/upload-folder', {
     method: 'POST', body: JSON.stringify({ name, approved: true, files }),
   }),
+  createUploadSession: (name: string, expected_file_count: number, expected_total_bytes: number) => request<{ upload_id: string; expires_at: string; batch_limit_bytes: number }>('/api/projects/upload-sessions', {
+    method: 'POST', body: JSON.stringify({ name, approved: true, expected_file_count, expected_total_bytes }),
+  }),
+  uploadBatch: (uploadId: string, index: number, files: Array<{ path: string; content_base64: string }>) => request<{ upload_id: string; batch: number }>('/api/projects/upload-sessions/' + encodeURIComponent(uploadId) + '/batches/' + index, {
+    method: 'PUT', body: JSON.stringify({ files }),
+  }),
+  completeUploadSession: (uploadId: string) => request<ApprovedFolder & { file_count?: number; excluded_count?: number }>('/api/projects/upload-sessions/' + encodeURIComponent(uploadId) + '/complete', {
+    method: 'POST', body: '{}',
+  }),
+  cancelUploadSession: (uploadId: string) => request<void>('/api/projects/upload-sessions/' + encodeURIComponent(uploadId), { method: 'DELETE' }),
   fsRoots: (capability: 'project_directory' | 'log_location') => request<{ items: FsDirectory[] }>(`/api/fs/roots?${new URLSearchParams({ capability })}`),
   fsList: (capability: 'project_directory' | 'log_location', directoryId: string, cursor?: string | null) => {
     const query = new URLSearchParams({ capability, directory_id: directoryId, limit: '100' });

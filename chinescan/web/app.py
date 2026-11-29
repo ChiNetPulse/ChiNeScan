@@ -120,6 +120,7 @@ from chinescan.core.repository_assessment import (
 )
 from chinescan.core.storage.postgres import PostgresRepository
 from chinescan.core.storage.sqlite import SQLiteRepository
+from chinescan.core.upload_sessions import UploadSessionError, UploadSessionManager
 from chinescan.integrations.artex.client import ArtexHealthClient, ArtexIntegrationError
 from chinescan.integrations.artex.models import ArtexAuditEvent, ArtexSyncState
 from chinescan.integrations.nmap.executor import NmapExecutor
@@ -419,6 +420,19 @@ class UploadedFolderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
     approved: bool
+    files: list[UploadedFolderFile] = Field(min_length=1, max_length=2000)
+
+
+class UploadSessionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    approved: bool
+    expected_file_count: int = Field(ge=1, le=2000)
+    expected_total_bytes: int = Field(ge=0, le=25 * 1024 * 1024)
+
+
+class UploadBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     files: list[UploadedFolderFile] = Field(min_length=1, max_length=2000)
 
 
@@ -804,6 +818,9 @@ def create_app(
         max_files=active_settings.max_files,
         max_depth=active_settings.max_depth,
     )
+    upload_sessions = UploadSessionManager(
+        repository, project_service, repository_snapshot_store.cleanup_expired_source_snapshots
+    )
     repository_assessment_service = RepositoryAssessmentService(
         repository, engagement_security_service, project_service, repository_snapshot_store
     )
@@ -952,6 +969,7 @@ def create_app(
         ),
         window_seconds=PROJECT_OPERATION_RATE_WINDOW_SECONDS,
     )
+    upload_batch_throttle = LoginThrottle(limit=120, window_seconds=60)
     fs_browse_throttle = LoginThrottle(limit=60, window_seconds=60)
     malware_config = (
         Path(malware_registry_path)
@@ -1015,6 +1033,7 @@ def create_app(
         if start_governed_worker and os.environ.get("CHINESCAN_STANDALONE_WORKER") != "1":
             governed_domain_worker.start()
         github_imports.start_worker()
+        upload_sessions.start()
         if malware_jobs is not None:
             try:
                 malware_jobs.start()
@@ -1028,6 +1047,7 @@ def create_app(
             yield
         finally:
             governed_domain_worker.stop()
+            upload_sessions.stop()
             github_imports.stop_worker()
             for manager in reversed(started_local_workers):
                 stop = getattr(manager, "stop", None) or getattr(manager, "stop_worker", None)
@@ -1054,6 +1074,7 @@ def create_app(
     application.state.project_registry = registry
     application.state.chain_job_manager = chain_jobs
     application.state.project_service = project_service
+    application.state.upload_sessions = upload_sessions
     application.state.repository_assessment_service = repository_assessment_service
     application.state.repository_snapshot_store = repository_snapshot_store
     application.state.log_evidence_store = log_evidence_store
@@ -1182,6 +1203,13 @@ def create_app(
                     if request.url.path == "/api/chain/jobs"
                     else MAX_EXTERNAL_REPORT_BYTES
                     if request.url.path.endswith("/external-reports")
+                    # Device-folder uploads are JSON/base64 encoded and must be
+                    # admitted to the handler so its per-file and total limits
+                    # can produce the controlled 422 responses. Keep the
+                    # request below the external rewrite limit.
+                    else 4_000_000
+                    if "/api/projects/upload-sessions/" in request.url.path
+                    and "/batches/" in request.url.path
                     else 8192
                 )
                 if int(content_length) > maximum_body:
@@ -1983,6 +2011,14 @@ def create_app(
                 pass
         user = identity_service.authenticate(payload.email, payload.password, payload.totp_code)
         if user is None:
+            if identity_service.password_requires_totp(payload.email, payload.password):
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "code": "mfa_required",
+                        "message": "Enter an authenticator or recovery code to continue.",
+                    },
+                )
             retry = auth_lockout.fail(keys)
             now = time.monotonic()
             scope = hashlib.sha256("|".join(keys).encode("utf-8", errors="replace")).hexdigest()
@@ -2702,6 +2738,84 @@ def create_app(
                 status_code=422,
                 detail={"code": code, "message": folder_approval_error(code)},
             ) from exc
+
+    @application.post("/api/projects/upload-sessions", status_code=201)
+    def create_project_upload_session(
+        payload: UploadSessionCreateRequest,
+        request: Request,
+        _session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        client_ip = request.client.host if request.client else "unknown"
+        if not upload_batch_throttle.allowed("upload-session:" + client_ip):
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "rate_limited", "message": "Upload rate limit reached."},
+            )
+        if payload.approved is not True:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "approval_required", "message": "Explicit approval is required."},
+            )
+        try:
+            return upload_sessions.create(
+                payload.name, payload.expected_file_count, payload.expected_total_bytes
+            )
+        except UploadSessionError as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": exc.code, "message": str(exc)}
+            ) from exc
+
+    @application.put("/api/projects/upload-sessions/{upload_id}/batches/{index}")
+    def put_project_upload_batch(
+        upload_id: str,
+        index: int,
+        payload: UploadBatchRequest,
+        request: Request,
+        _session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        client_ip = request.client.host if request.client else "unknown"
+        if not upload_batch_throttle.allowed("upload-batch:" + client_ip):
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "rate_limited", "message": "Upload batch rate limit reached."},
+            )
+        try:
+            return upload_sessions.put_batch(
+                upload_id, index, [item.model_dump() for item in payload.files]
+            )
+        except UploadSessionError as exc:
+            status = 404 if exc.code in {"session_not_found", "session_expired"} else 422
+            raise HTTPException(
+                status_code=status, detail={"code": exc.code, "message": str(exc)}
+            ) from exc
+
+    @application.post("/api/projects/upload-sessions/{upload_id}/complete", status_code=201)
+    def complete_project_upload(
+        upload_id: str,
+        request: Request,
+        _session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        client_ip = request.client.host if request.client else "unknown"
+        if not upload_batch_throttle.allowed("upload-complete:" + client_ip):
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "rate_limited", "message": "Upload rate limit reached."},
+            )
+        try:
+            return upload_sessions.complete(upload_id)
+        except UploadSessionError as exc:
+            status = 404 if exc.code in {"session_not_found", "session_expired"} else 422
+            raise HTTPException(
+                status_code=status, detail={"code": exc.code, "message": str(exc)}
+            ) from exc
+
+    @application.delete("/api/projects/upload-sessions/{upload_id}", status_code=204)
+    def cancel_project_upload(
+        upload_id: str,
+        _session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> Response:
+        upload_sessions.cancel(upload_id)
+        return Response(status_code=204)
 
     @application.post("/api/projects/upload-folder", status_code=201)
     def upload_project_folder(

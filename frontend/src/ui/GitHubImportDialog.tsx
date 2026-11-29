@@ -4,7 +4,7 @@ import type { GitHubImportCapabilities, GitHubImportJob, GitHubImportPreview, Pr
 
 type Props = { onClose: () => void; onUnauthorized: () => void; onFinished: () => void | Promise<void> };
 const terminal = new Set<GitHubImportJob['status']>(['succeeded', 'failed', 'cancelled', 'incomplete']);
-const enableExample = '# Enable public GitHub imports explicitly\ngithub_import_enabled = true\n# github_import_timeout_seconds = 120\n# github_import_max_bytes = 524288000\n# github_import_max_files = 50000\n# github_import_max_projects = 20';
+const enableExample = '# Enable public GitHub imports explicitly\ngithub_import_enabled = true\n# github_import_timeout_seconds = 180\n# github_import_max_bytes = 104857600\n# github_import_max_files = 5000\n# github_import_max_projects = 20';
 
 function safeError(reason: unknown): string {
   if (reason instanceof Error) return reason.message;
