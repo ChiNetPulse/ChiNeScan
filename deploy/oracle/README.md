@@ -36,9 +36,13 @@ database URL in Vercel variables.
    certificate with `certbot certonly` using the webroot or Nginx plugin.
 5. Install the final HTTPS template, run `nginx -t`, reload, and run
    `certbot renew --dry-run`.
-6. Apply the Supabase SQL package separately and verify its output.
-7. Run `sudo bash /opt/chinescan/deploy/oracle/bootstrap.sh` only after review.
-8. Run `bash /opt/chinescan/scripts/oracle_healthcheck.sh https://api.chinescan.net`.
+6. Restart `chinescan.service`, then wait for three consecutive `200` responses
+   from `http://127.0.0.1:8765/api/health`, five seconds apart, while the
+   service remains active with a stable main PID and restart count. The
+   deployment bootstrap enforces this readiness gate for up to 180 seconds.
+7. Apply the Supabase SQL package separately and verify its output.
+8. Run `sudo bash /opt/chinescan/deploy/oracle/bootstrap.sh` only after review.
+9. Run `bash /opt/chinescan/scripts/oracle_healthcheck.sh https://api.chinescan.net`.
 
 The bootstrap rejects missing users, placeholder configuration, missing Nginx,
 and absent application environments. It does not create users, install

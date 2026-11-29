@@ -21,7 +21,7 @@ def test_nginx_template_has_tls_transition_and_exact_origins() -> None:
     assert "https://chinescan.net chinescan.net" in template
     assert "https://chinescan.vercel.app chinescan.vercel.app" in template
     assert "https://www.chinescan.net" not in template
-    assert "client_max_body_size 4m" in template
+    assert template.count("client_max_body_size 16m") == 2
 
 
 def test_public_metadata_is_canonical_and_cors_template_is_exact() -> None:

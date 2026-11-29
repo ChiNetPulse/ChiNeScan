@@ -56,6 +56,33 @@ fi
 systemctl daemon-reload
 systemctl enable chinescan.service
 systemctl restart chinescan.service
-curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8765/api/health >/dev/null
+
+# The service can remain active while Uvicorn is still completing startup.
+# Require three consecutive loopback health responses before the proxy is
+# considered ready, while also rejecting a restart loop.
+start_pid="$(systemctl show -p MainPID --value chinescan.service)"
+start_restarts="$(systemctl show -p NRestarts --value chinescan.service)"
+consecutive=0
+for attempt in $(seq 1 36); do
+  active="$(systemctl is-active chinescan.service || true)"
+  pid="$(systemctl show -p MainPID --value chinescan.service)"
+  restarts="$(systemctl show -p NRestarts --value chinescan.service)"
+  health="$(curl --silent --show-error --max-time 5 -o /dev/null -w '%{http_code}' \
+    http://127.0.0.1:8765/api/health || true)"
+  if [[ "$active" == "active" && "$pid" == "$start_pid" \
+    && "$restarts" == "$start_restarts" && "$health" == "200" ]]; then
+    consecutive=$((consecutive + 1))
+  else
+    consecutive=0
+  fi
+  if [[ "$consecutive" -ge 3 ]]; then
+    break
+  fi
+  if [[ "$attempt" -eq 36 ]]; then
+    echo "backend did not reach stable readiness within 180 seconds" >&2
+    exit 1
+  fi
+  sleep 5
+done
 systemctl is-active --quiet chinescan.service
 echo "ordinary ChineScan backend is active on loopback; scanner execution remains policy-gated"
