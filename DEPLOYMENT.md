@@ -2,10 +2,10 @@
 
 ## Architecture Overview
 
-- **Frontend**: Vite + React application hosted on Vercel at `https://chinescan.vercel.app`
-- **API Rewrite**: `vercel.json` proxies `/api/:path*` from Vercel to `http://141.145.152.200:8765/api/:path*` so browser requests remain same-origin over HTTPS (`SameSite=Strict`, `Secure`, `HttpOnly` session cookies).
+- **Frontend**: Vite + React application hosted on Vercel at canonical `https://chinescan.net`; `https://www.chinescan.net` redirects to it. The Vercel project domain `https://chinescan.vercel.app` remains supported.
+- **API Rewrite**: `vercel.json` proxies `/api/:path*` to `https://api.chinescan.net/api/:path*`, keeping browser requests same-origin over HTTPS (`SameSite=Strict`, `Secure`, `HttpOnly` session cookies).
 - **Backend Host**: Oracle Cloud Ubuntu 26.04.1 LTS VM (`141.145.152.200`, private IP `10.0.1.197`)
-  - **Nginx**: Listens on `10.0.1.197:8765` with rate limiting (`30r/s`, `burst=60`), sets `X-Forwarded-Proto: https` and `X-Forwarded-Host: chinescan.vercel.app`, and proxies to `http://127.0.0.1:8765`.
+  - **Nginx**: Terminates TLS for `api.chinescan.net` on 443, redirects port 80 after serving ACME challenges, and temporarily retains `10.0.1.197:8765` for transition. It maps `X-Forwarded-Host` only for `https://chinescan.net` and `https://chinescan.vercel.app`, then proxies to `http://127.0.0.1:8765`.
   - **Application Service**: `chinescan.service` (systemd, unprivileged user `chinescan`) runs `/opt/chinescan/.venv/bin/chinescan web serve --host 127.0.0.1 --port 8765 --secure-cookie` using Python `3.12.16` managed by `uv`.
 - **Database**: Supabase PostgreSQL (`eqxqrelhqomtyimbuwzu`, `eu-central-1`) connected via Session Pooler (`aws-0-eu-central-1.pooler.supabase.com:5432`, `sslmode=require`) using the dedicated least-privilege `chinescan_backend` role (`NOSUPERUSER`, `NOBYPASSRLS`).
 
@@ -14,7 +14,7 @@
 Configuration lives exclusively on the Oracle VM at `/etc/chinescan/chinescan.env` (`0640`, owned by `root:chinescan`, never committed to Git):
 
 - `CHINESCAN_DATABASE_URL`: PostgreSQL + `psycopg` Session Pooler URL for `chinescan_backend.eqxqrelhqomtyimbuwzu`
-- `CHINESCAN_CORS_ALLOWED_ORIGINS=["https://chinescan.vercel.app"]`
+- `CHINESCAN_CORS_ALLOWED_ORIGINS=["https://chinescan.net","https://chinescan.vercel.app"]`
 - `CHINESCAN_TRUSTED_PROXY=true`
 - `CHINESCAN_SECURE_COOKIE=true`
 - `CHINESCAN_DATABASE_PATH=/var/lib/chinescan/chinescan.sqlite3`
@@ -41,8 +41,10 @@ sudo systemctl restart chinescan.service
 Public health & auth boundary verification:
 
 ```bash
-curl -sf https://chinescan.vercel.app/api/health
-curl -i https://chinescan.vercel.app/api/ready   # Expect HTTP 401
+curl -sf https://api.chinescan.net/api/health
+curl -i https://api.chinescan.net/api/ready   # Expect HTTP 401
+curl -sf https://chinescan.net/api/health
+curl -sf https://chinescan.net/api/health
 ```
 
 ## First Superuser Provisioning
@@ -58,9 +60,9 @@ sudo -u chinescan bash -c 'set -a && source /etc/chinescan/chinescan.env && set 
 2. Complete activation by posting the token and your chosen password to `/api/auth/first-superuser/setup` (same-origin over HTTPS):
 
 ```bash
-curl -i -X POST https://chinescan.vercel.app/api/auth/first-superuser/setup \
+curl -i -X POST https://chinescan.net/api/auth/first-superuser/setup \
   -H "Content-Type: application/json" \
-  -H "Origin: https://chinescan.vercel.app" \
+  -H "Origin: https://chinescan.net" \
   -d '{"email":"cipherchi@proton.me","token":"<ONE_TIME_TOKEN>","password":"<CHOSEN_PASSWORD>"}'
 ```
 

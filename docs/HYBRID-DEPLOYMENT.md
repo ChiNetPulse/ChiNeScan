@@ -27,7 +27,7 @@ The backend accepts `CHINESCAN_CORS_ALLOWED_ORIGINS` as a JSON list, for
 example:
 
 ```text
-CHINESCAN_CORS_ALLOWED_ORIGINS=["https://dashboard.example.com"]
+CHINESCAN_CORS_ALLOWED_ORIGINS=["https://chinescan.net","https://chinescan.vercel.app"]
 ```
 
 Never use `*` with credentialed requests. `CHINESCAN_SECURE_COOKIE=true` (or

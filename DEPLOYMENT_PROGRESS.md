@@ -1,7 +1,7 @@
 # ChineScan Deployment Progress
 
 Last updated: 2026-11-28T13:00:00+01:00
-Target: Oracle Cloud VM (`141.145.152.200`) + Supabase PostgreSQL (`eqxqrelhqomtyimbuwzu`) + Vercel (`https://chinescan.vercel.app`)
+Target: Oracle Cloud VM (`141.145.152.200`) + Supabase PostgreSQL (`eqxqrelhqomtyimbuwzu`) + canonical Vercel domain (`https://chinescan.net`), with `https://chinescan.vercel.app` also supported.
 Production Branch: `main` (merged `release/phase-4` at `36ea4bdb`)
 
 ## Checklist
@@ -16,7 +16,7 @@ Production Branch: `main` (merged `release/phase-4` at `36ea4bdb`)
   - CPython `3.12.16` and 47 locked packages installed via `uv sync --locked --extra postgres`.
 - [x] **Phase 4: Systemd service, Nginx, VM & VCN firewall**
   - `/etc/systemd/system/chinescan.service` installed and enabled.
-  - Nginx active on `10.0.1.197:8765` -> `127.0.0.1:8765` with `X-Forwarded-Proto: https`, `X-Forwarded-Host: chinescan.vercel.app`, rate limit `30r/s` (`burst=60`).
+  - Existing transition Nginx is active on `10.0.1.197:8765` -> `127.0.0.1:8765`; Stage A adds `api.chinescan.net` TLS and an origin-based forwarded-host map while retaining 8765.
   - `iptables` + `netfilter-persistent` + Oracle Cloud VCN ingress for TCP `8765` active.
 - [x] **Phase 5: Environment & Supabase PostgreSQL configuration**
   - `/etc/chinescan/chinescan.env` configured (`0640 root:chinescan`) with `chinescan_backend.eqxqrelhqomtyimbuwzu` via Supabase Session Pooler (`aws-0-eu-central-1.pooler.supabase.com:5432`, `sslmode=require`).
@@ -29,10 +29,7 @@ Production Branch: `main` (merged `release/phase-4` at `36ea4bdb`)
   - Preserved `main`, `release/phase-6`, `release/phase-4`, `release/phase-4-report` (Phase 4 branches contain commits not reachable as ancestors of `main`).
 - [x] **Phase 8: Vercel frontend deployment & end-to-end verification**
   - Linked `cipherchi/chinescan` to `ChiNetPulse/ChiNeScan` with `.vercelignore` and `vercel.json` `/api/:path*` rewrite.
-  - `https://chinescan.vercel.app/` returns `HTTP/1.1 200 OK`.
-  - `http://141.145.152.200:8765/api/health` and `https://chinescan.vercel.app/api/health` return `200 OK` (`{"status":"ok","app_name":"ChiNeScan","version":"0.1.0",...}`).
-  - `https://chinescan.vercel.app/api/ready` (unauthenticated) returns `401 Unauthorized`.
-  - `POST https://chinescan.vercel.app/api/auth/login` with `Origin: https://chinescan.vercel.app` returns `401 Invalid email or password.` (verifying `trusted_proxy`, `X-Forwarded-Proto: https`, `X-Forwarded-Host: chinescan.vercel.app`, CORS origin validation, and Supabase DB query).
+  - The pre-TLS Vercel checks remain historical; the Stage A target is `https://api.chinescan.net` and the canonical frontend is `https://chinescan.net`.
 - [x] **Phase 9: Final `DEPLOYMENT.md` & progress update**
 - [x] **Phase 10: `begin_immediate` recursion fix, Phase 4 merge & branch cleanup**
   - Fixed recursive `begin_immediate()` call and formatting in `chinescan/core/storage/sqlite.py` (`642ff2be`); verified all 32 `tests/unit/test_managed_malware.py` tests pass.
@@ -40,7 +37,7 @@ Production Branch: `main` (merged `release/phase-4` at `36ea4bdb`)
   - Verified `release/phase-4-report` content was already identical in `release/phase-4` / `main`.
 - [x] **Phase 11: First-superuser provisioning verification**
   - Confirmed `chinescan/core/first_superuser.py`, `scripts/bootstrap_first_superuser.py`, `POST /api/auth/first-superuser/setup`, and Supabase `SECURITY DEFINER` functions (`chinescan_bootstrap_first_superuser`, `chinescan_complete_first_superuser_setup`) are in place and tested (`tests/integration/test_first_superuser.py`).
-  - Documented operator activation workflow in `DEPLOYMENT.md` (run `scripts/bootstrap_first_superuser.py` on Oracle VM, then POST one-time token + chosen password to `https://chinescan.vercel.app/api/auth/first-superuser/setup`).
+  - Documented operator activation workflow in `DEPLOYMENT.md` (run `scripts/bootstrap_first_superuser.py` on Oracle VM, then POST one-time token + chosen password to `https://chinescan.net/api/auth/first-superuser/setup`).
 - [x] **Phase 12: First-superuser setup endpoint auth exemption**
   - Exempted `POST /api/auth/first-superuser/setup` (and only `POST` on that exact path) from existing-session middleware in `chinescan/web/app.py` and added it to the `"auth"` rate-limit category.
   - Added focused unit tests in `tests/unit/test_first_superuser_endpoint.py` verifying unauthenticated one-time activation, invalid/expired/reused token rejection, wrong-email rejection, and `401` enforcement on `GET` and protected endpoints.

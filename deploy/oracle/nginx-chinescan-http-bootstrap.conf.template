@@ -1,0 +1,15 @@
+# Temporary Stage A configuration used before the certificate is issued.
+# It serves ACME challenges and redirects all other API traffic to HTTPS.
+server {
+    listen 80;
+    server_name api.chinescan.net;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/chinescan-certbot;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://api.chinescan.net$request_uri;
+    }
+}

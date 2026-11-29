@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-BASE_URL="${1:-https://api.example.com}"
+BASE_URL="${1:-https://api.chinescan.net}"
 BASE_URL="${BASE_URL%/}"
 
 health="$(curl --fail --silent --show-error --max-time 15 "$BASE_URL/api/health")"

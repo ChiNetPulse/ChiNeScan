@@ -146,6 +146,13 @@ or automated rollback is currently implemented.
 
 ### Oracle/Vercel hybrid templates
 
+The approved production topology uses canonical `https://chinescan.net` and the
+supported Vercel domain `https://chinescan.vercel.app`. `www.chinescan.net` is a
+Vercel-managed redirect to the canonical domain and is not an API/CORS origin.
+The API hostname is `https://api.chinescan.net`; Vercel rewrites `/api/*` to it
+over HTTPS. The Oracle Nginx template keeps port 8765 only during the approved
+transition and maps forwarded hosts only for the two allowed origins.
+
 The repository includes local-only deployment templates in `deploy/oracle/`:
 `chinescan.service`, `nginx-chinescan.conf.template`, and
 `chinescan.env.template`. They are starting points, not proof of a deployed
