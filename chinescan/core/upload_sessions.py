@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from chinescan.core.projects import ProjectError, ProjectService
@@ -225,7 +225,7 @@ class UploadSessionManager:
         with self._lock:
             record = self._get(upload_id)
             if record.get("status") == "completed":
-                return record["project"]
+                return cast(dict[str, Any], record["project"])
             if int(record.get("received_file_count", 0)) != int(record["expected_file_count"]):
                 raise UploadSessionError(
                     "batches_missing", "Upload all folder batches before completing the import."

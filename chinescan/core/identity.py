@@ -256,7 +256,6 @@ class IdentityService:
         try:
             normalized = normalize_email(email)
         except CredentialError:
-            perform_dummy_verification(password)
             return False
         with self.engine.connect() as connection:
             row = connection.execute(
@@ -265,7 +264,6 @@ class IdentityService:
                 .where(users.c.email_normalized == normalized)
             ).first()
         if row is None or row.status != "active" or not row.password_hash:
-            perform_dummy_verification(password)
             return False
         try:
             valid = bool(_PASSWORD_HASHER.verify(row.password_hash, password))

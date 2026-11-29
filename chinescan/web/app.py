@@ -1033,7 +1033,17 @@ def create_app(
         if start_governed_worker and os.environ.get("CHINESCAN_STANDALONE_WORKER") != "1":
             governed_domain_worker.start()
         github_imports.start_worker()
-        upload_sessions.start()
+        upload_sessions_started = False
+        try:
+            upload_sessions.start()
+        except StorageError:
+            # Diagnostic/auth-only startup must remain available before the
+            # local operator organization has been bootstrapped.
+            logging.getLogger("chinescan.worker").warning(
+                "upload_cleanup_start_denied", extra={"worker": "UploadSessionManager"}
+            )
+        else:
+            upload_sessions_started = True
         if malware_jobs is not None:
             try:
                 malware_jobs.start()
@@ -1047,7 +1057,8 @@ def create_app(
             yield
         finally:
             governed_domain_worker.stop()
-            upload_sessions.stop()
+            if upload_sessions_started:
+                upload_sessions.stop()
             github_imports.stop_worker()
             for manager in reversed(started_local_workers):
                 stop = getattr(manager, "stop", None) or getattr(manager, "stop_worker", None)
