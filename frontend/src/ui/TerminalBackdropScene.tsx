@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { isSceneFrameDue } from './scene-performance';
+import { isSceneFrameDue, shouldReduceSceneQuality } from './scene-performance';
 
 type Props = { mode: 'full' | 'reduced' };
 
@@ -27,9 +27,9 @@ export function TerminalBackdropScene({ mode }: Props) {
     for (const tilt of [-.42, .3, .7]) { const curve = new THREE.EllipseCurve(0, 0, 2.35, .72, 0, Math.PI * 2); const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(96).map((p) => new THREE.Vector3(p.x, p.y, 0))), orbitMaterial); line.rotation.x = tilt; line.rotation.z = tilt * .45; orbit.add(line); }
     const glyphs = ['⌂', '▧', '⌘', '≋', '◇', '◎', '◈', '⚡']; const icons: THREE.Sprite[] = [];
     glyphs.forEach((glyph, index) => { const canvas = document.createElement('canvas'); canvas.width = 96; canvas.height = 96; const ctx = canvas.getContext('2d'); if (!ctx) return; ctx.fillStyle = index === glyphs.length - 1 ? '#e4c066' : '#8cf3e0'; ctx.font = 'bold 48px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(glyph, 48, 48); const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, opacity: .84 })); sprite.scale.set(.34, .34, 1); icons.push(sprite); orbit.add(sprite); });
-    let frame = 0, last = 0, disposed = false, sampleStart = 0, renderedFrames = 0;
+    let frame = 0, last = 0, disposed = false, sampleStart = 0, renderedFrames = 0, lowFpsSince = 0;
     root.dataset.quality = mode;
-    const render = (now: number) => { if (disposed) return; frame = requestAnimationFrame(render); if (mode === 'reduced' || !isSceneFrameDue(now, last)) return; last = now; const t = now * .00012; globe.rotation.y = t; orbit.rotation.y = t * .65; icons.forEach((sprite, i) => { const a = t * 2.1 + i * Math.PI * 2 / icons.length; sprite.position.set(Math.cos(a) * 2.35, Math.sin(a) * .72, Math.sin(a) * .4); }); renderer.render(scene, camera); renderedFrames += 1; if (!sampleStart) sampleStart = now; if (now - sampleStart >= 1_000) { root.dataset.fps = String(Math.round(renderedFrames * 1_000 / (now - sampleStart))); sampleStart = now; renderedFrames = 0; } };
+    const render = (now: number) => { if (disposed) return; frame = requestAnimationFrame(render); if (mode === 'reduced' || !isSceneFrameDue(now, last)) return; last = now; const t = now * .00012; globe.rotation.y = t; orbit.rotation.y = t * .65; icons.forEach((sprite, i) => { const a = t * 2.1 + i * Math.PI * 2 / icons.length; sprite.position.set(Math.cos(a) * 2.35, Math.sin(a) * .72, Math.sin(a) * .4); }); renderer.render(scene, camera); renderedFrames += 1; if (!sampleStart) sampleStart = now; if (now - sampleStart >= 1_000) { const fps = Math.round(renderedFrames * 1_000 / (now - sampleStart)); root.dataset.fps = String(fps); if (fps < 40) { if (!lowFpsSince) lowFpsSince = now; if (shouldReduceSceneQuality(fps, lowFpsSince, now)) root.dataset.quality = 'reduced'; } else { lowFpsSince = 0; root.dataset.quality = 'full'; } sampleStart = now; renderedFrames = 0; } };
     window.addEventListener('resize', resize); if (mode === 'full') frame = requestAnimationFrame(render); else renderer.render(scene, camera);
     return () => { disposed = true; cancelAnimationFrame(frame); window.removeEventListener('resize', resize); scene.traverse((object) => { if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points) { object.geometry.dispose(); const materials = Array.isArray(object.material) ? object.material : [object.material]; materials.forEach((material) => material.dispose()); } }); renderer.dispose(); renderer.domElement.remove(); };
   }, [mode]);
