@@ -339,11 +339,12 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 "title": "Org A Seeded Finding",
                 "description": "Org A seeded finding description",
                 "severity": "medium",
-                "category": "code",
-                "confidence": "medium",
+                "category": "SAST",
+                "confidence": "LIKELY",
                 "verdict": "likely",
                 "scanner": "builtin-code",
                 "rule_id": "PY-SEED-A",
+                "fingerprint": f"fp-a-{suffix}",
                 "location": "src/a.py",
             }
             scan_b_payload = {
@@ -362,11 +363,12 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 "title": "Org B Secret Finding",
                 "description": "Org B secret finding description",
                 "severity": "high",
-                "category": "code",
-                "confidence": "high",
+                "category": "SAST",
+                "confidence": "CONFIRMED",
                 "verdict": "confirmed",
                 "scanner": "builtin-code",
                 "rule_id": "PY-SEED-B",
+                "fingerprint": f"fp-b-{suffix}",
                 "location": "src/b.py",
             }
             case_b_payload = {
