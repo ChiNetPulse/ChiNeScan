@@ -110,3 +110,16 @@ def test_expired_sources_are_removed_but_active_projects_are_retained(
     assert active_root.exists()
     assert repository.get("project", "expired-project")["source_status"] == "expired"
     assert repository.get("project", "active-project")["source_status"] == "available"
+
+    repository.save(
+        "project",
+        "invalid-expiry-project",
+        {
+            "project_id": "invalid-expiry-project",
+            "kind": "upload",
+            "source_status": "available",
+            "source_expires_at": "not-a-timestamp",
+            "root": str(projects.managed_upload_directory / "invalid-expiry"),
+        },
+    )
+    assert manager.cleanup_expired_sources() == 0
