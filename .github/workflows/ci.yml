@@ -125,6 +125,7 @@ jobs:
           CHINESCAN_TEST_POSTGRES_BOOTSTRAP: "1"
           CHINESCAN_TEST_POSTGRES_BOOTSTRAP_URL: postgresql+psycopg://chinescan_backend:ci-only-backend-password@127.0.0.1:5432/postgres
           CHINESCAN_TEST_POSTGRES_URL: postgresql+psycopg://chinescan_backend:ci-only-backend-password@127.0.0.1:5432/postgres
+          CHINESCAN_TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/postgres
         run: uv run --locked --extra dev --extra postgres pytest --basetemp "${RUNNER_TEMP}/c6" --cov=chinescan --cov-report=term-missing --cov-fail-under=80
       - name: Enforce measured Python coverage threshold
         run: |
@@ -184,7 +185,10 @@ jobs:
           CHINESCAN_TEST_POSTGRES_BOOTSTRAP: "1"
           CHINESCAN_TEST_POSTGRES_BOOTSTRAP_URL: postgresql+psycopg://chinescan_backend:ci-only-backend-password@127.0.0.1:5432/postgres
           CHINESCAN_TEST_POSTGRES_URL: postgresql+psycopg://chinescan_backend:ci-only-backend-password@127.0.0.1:5432/postgres
-        run: uv run --locked --extra dev --extra postgres pytest tests/integration/test_first_superuser.py tests/integration/test_postgres_backend.py -q
+          CHINESCAN_TEST_POSTGRES_ADMIN_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          uv run --locked --extra dev --extra postgres pytest tests/integration/test_first_superuser.py tests/integration/test_postgres_backend.py tests/integration/test_postgres_web_rls.py -v -rs --junitxml="${RUNNER_TEMP}/pg-acceptance.xml"
+          uv run --locked python -c "import os, pathlib, sys, xml.etree.ElementTree as ET; root = ET.parse(pathlib.Path(os.environ['RUNNER_TEMP'], 'pg-acceptance.xml')).getroot(); suite = root.find('testsuite') or root; skipped = int(suite.attrib.get('skipped', '0')); tests = int(suite.attrib.get('tests', '0')); print(f'PostgreSQL acceptance: {tests} tests, {skipped} skipped'); sys.exit(1 if tests == 0 or skipped > 0 else 0)"
 
   dashboard:
     name: dashboard build and browser acceptance

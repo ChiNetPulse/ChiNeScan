@@ -1318,10 +1318,20 @@ def create_app(
         } or (path == "/api/auth/first-superuser/setup" and request.method == "POST")
         unsupported_version_alias = path.startswith("/api/v") and not path.startswith("/api/v1/")
         has_matching_api_route = any(
-            route.matches(request.scope)[0] is not Match.NONE for route in application.router.routes
+            getattr(route, "name", None) != "frontend"
+            and route.matches(request.scope)[0] is not Match.NONE
+            for route in application.router.routes
         )
-        opaque = request.cookies.get(COOKIE_NAME)
-        session = sessions.get(opaque)
+        requires_middleware_session = (
+            path.startswith("/api/")
+            and has_matching_api_route
+            and path != "/api/health"
+            and not unsupported_version_alias
+            and not public_auth_api
+        )
+        session = (
+            sessions.get(request.cookies.get(COOKIE_NAME)) if requires_middleware_session else None
+        )
         identity_scope = (
             repository.identity_context(session.user_id)
             if session is not None and session.user_id
