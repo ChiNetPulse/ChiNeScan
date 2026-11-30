@@ -880,13 +880,6 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             assert old_cookie
             good_logout = client_b.post("/api/auth/logout", headers=headers_b)
             assert good_logout.status_code == 200
-            assert client_b.get("/api/auth/session").json()["authenticated"] is False
-
-            # Replay old cookie directly.
-            client_b.cookies.set("chinescan_session", old_cookie)
-            assert client_b.get("/api/auth/session").json()["authenticated"] is False
-            assert client_b.get("/api/scans").status_code == 401
-            assert client_b.get("/api/organizations").status_code == 401
 
             admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
             try:
@@ -904,6 +897,14 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
                     assert int(revoked) >= 1
             finally:
                 admin_engine.dispose()
+
+            assert client_b.get("/api/auth/session").json()["authenticated"] is False
+
+            # Replay old cookie directly.
+            client_b.cookies.set("chinescan_session", old_cookie)
+            assert client_b.get("/api/auth/session").json()["authenticated"] is False
+            assert client_b.get("/api/scans").status_code == 401
+            assert client_b.get("/api/organizations").status_code == 401
 
 
 def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_path: Path) -> None:
