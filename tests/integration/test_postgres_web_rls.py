@@ -249,7 +249,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 {
                     "id": org_b_id,
                     "name": f"Organization B {suffix}",
-                    "slug": f"org-b-{suffix}",
+                    "slug": f"personal-{user_b_id.replace('-', '')[:20]}",
                     "owner": user_b_id,
                     "ts": now,
                 },
