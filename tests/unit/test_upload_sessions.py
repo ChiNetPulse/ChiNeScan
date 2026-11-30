@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -123,3 +124,27 @@ def test_expired_sources_are_removed_but_active_projects_are_retained(
         },
     )
     assert manager.cleanup_expired_sources() == 0
+
+
+def test_cleanup_cycle_logs_failures_and_retries(
+    repository, tmp_path: Path, monkeypatch, caplog
+) -> None:
+    projects = FakeProjects(tmp_path)
+    manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
+    calls = 0
+
+    def flaky_cleanup() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("synthetic-cleanup-secret")
+        return 0
+
+    monkeypatch.setattr(manager, "cleanup_stale", flaky_cleanup)
+    with caplog.at_level(logging.WARNING, logger="chinescan.worker"):
+        manager._run_cleanup_cycle()
+        manager._run_cleanup_cycle()
+
+    assert calls == 2
+    assert "upload_cleanup_failed" in caplog.text
+    assert "synthetic-cleanup-secret" not in caplog.text

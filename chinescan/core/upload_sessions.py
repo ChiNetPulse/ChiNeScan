@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import shutil
 import threading
 from collections.abc import Callable
@@ -19,6 +20,7 @@ MAX_FILES = 2_000
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 25 * 1024 * 1024
 SESSION_TTL_SECONDS = 60 * 60
+_LOGGER = logging.getLogger("chinescan.worker")
 
 
 class UploadSessionError(ValueError):
@@ -53,11 +55,11 @@ class UploadSessionManager:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        with self.repository.local_operator_context():
-            self.cleanup_stale()
-            self.cleanup_expired_sources()
-            if self.snapshot_cleanup is not None:
-                self.snapshot_cleanup()
+        try:
+            with self.repository.local_operator_context():
+                self._run_cleanup_cycle()
+        except Exception:
+            _LOGGER.warning("upload_cleanup_failed", extra={"operation": "operator_context"})
         self._thread = threading.Thread(
             target=self._run, name="chinescan-upload-cleanup", daemon=True
         )
@@ -70,11 +72,24 @@ class UploadSessionManager:
 
     def _run(self) -> None:
         while not self._stop.wait(300):
-            with self.repository.local_operator_context():
-                self.cleanup_stale()
-                self.cleanup_expired_sources()
-                if self.snapshot_cleanup is not None:
-                    self.snapshot_cleanup()
+            try:
+                with self.repository.local_operator_context():
+                    self._run_cleanup_cycle()
+            except Exception:
+                _LOGGER.warning("upload_cleanup_failed", extra={"operation": "operator_context"})
+
+    def _run_cleanup_cycle(self) -> None:
+        operations: list[tuple[str, Callable[[], object]]] = [
+            ("stale_sessions", self.cleanup_stale),
+            ("expired_sources", self.cleanup_expired_sources),
+        ]
+        if self.snapshot_cleanup is not None:
+            operations.append(("source_snapshots", self.snapshot_cleanup))
+        for operation, cleanup in operations:
+            try:
+                cleanup()
+            except Exception:
+                _LOGGER.warning("upload_cleanup_failed", extra={"operation": operation})
 
     def create(
         self, name: str, expected_file_count: int, expected_total_bytes: int

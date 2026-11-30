@@ -2022,7 +2022,29 @@ def create_app(
                 pass
         user = identity_service.authenticate(payload.email, payload.password, payload.totp_code)
         if user is None:
-            if identity_service.password_requires_totp(payload.email, payload.password):
+            mfa_required = identity_service.password_requires_totp(payload.email, payload.password)
+            if mfa_required and not (payload.totp_code and payload.totp_code.strip()):
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "code": "mfa_required",
+                        "message": "Enter an authenticator or recovery code to continue.",
+                    },
+                )
+            if mfa_required:
+                retry = auth_lockout.fail(keys)
+                now = time.monotonic()
+                scope = hashlib.sha256("|".join(keys).encode("utf-8", errors="replace")).hexdigest()
+                failures = auth_failure_windows.setdefault(scope, deque())
+                while failures and failures[0] <= now - 300:
+                    failures.popleft()
+                failures.append(now)
+                if len(failures) >= 5:
+                    dashboard_intelligence.record_security_signal(
+                        dashboard_intelligence.repeated_auth_signal(scope)
+                    )
+                if retry:
+                    raise lockout_response(retry)
                 raise HTTPException(
                     status_code=401,
                     detail={
