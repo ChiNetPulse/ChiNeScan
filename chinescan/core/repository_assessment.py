@@ -472,7 +472,7 @@ class RepositorySnapshotStore:
                                 created_at=now,
                                 status="available",
                                 closed_at=None,
-                                delete_after=None,
+                                delete_after=(datetime.now(UTC) + timedelta(hours=24)).isoformat(),
                                 legal_hold=0,
                                 hold_reason=None,
                                 deleted_at=None,
@@ -489,7 +489,7 @@ class RepositorySnapshotStore:
                             "created_at": now,
                             "status": "available",
                             "closed_at": None,
-                            "delete_after": None,
+                            "delete_after": (datetime.now(UTC) + timedelta(hours=24)).isoformat(),
                             "legal_hold": 0,
                             "hold_reason": None,
                             "deleted_at": None,
@@ -720,6 +720,52 @@ class RepositorySnapshotStore:
                 )
                 .values(status="deleted", deleted_at=now_iso())
             )
+
+    def cleanup_expired_source_snapshots(self) -> int:
+        """Delete expired source objects while retaining metadata and history."""
+        now = now_iso()
+        removed = 0
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(repository_snapshots).where(
+                    repository_snapshots.c.status == "available",
+                    repository_snapshots.c.delete_after.is_not(None),
+                    repository_snapshots.c.delete_after <= now,
+                    repository_snapshots.c.legal_hold == 0,
+                )
+            ).all()
+        for row in rows:
+            with self.engine.begin() as connection:
+                active = connection.execute(
+                    select(execution_jobs.c.id).where(
+                        execution_jobs.c.repository_snapshot_id == row.id,
+                        execution_jobs.c.status.in_(("queued", "claimed", "running")),
+                    )
+                ).first()
+                if active:
+                    continue
+                duplicate = connection.execute(
+                    select(repository_snapshots.c.id).where(
+                        repository_snapshots.c.organization_id == row.organization_id,
+                        repository_snapshots.c.sha256 == row.sha256,
+                        repository_snapshots.c.id != row.id,
+                        repository_snapshots.c.status == "available",
+                    )
+                ).first()
+                connection.execute(
+                    update(repository_snapshots)
+                    .where(
+                        repository_snapshots.c.id == row.id,
+                        repository_snapshots.c.status == "available",
+                    )
+                    .values(status="deleted", deleted_at=now)
+                )
+            if not duplicate:
+                shutil.rmtree(
+                    self._snapshot_path(row.organization_id, row.sha256), ignore_errors=True
+                )
+            removed += 1
+        return removed
 
     @staticmethod
     def _audit(

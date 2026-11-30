@@ -17,7 +17,8 @@ test('Modules page terminal glass renders, remains keyboard operable, and report
   await modules.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Modules' })).toBeVisible();
-  await expect(page.locator('.terminal-generated')).toContainText('╭─┐');
+  await expect(page.locator('.terminal-generated')).toHaveCount(0);
+  await expect(page.locator('.terminal-scene canvas')).toHaveCount(1);
   await expect(page.locator('.module-card').first()).toBeVisible();
   await page.locator('.motion-toggle').selectOption('reduced');
   await expect(page.locator('.terminal-ambient')).toHaveClass(/is-static/);

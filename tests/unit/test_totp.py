@@ -114,7 +114,7 @@ def test_enrollment_does_not_replace_an_enabled_totp_secret(tmp_path: Path) -> N
         start_totp_enrollment(credential, now=now)
 
 
-def test_login_requires_single_use_totp_and_keeps_failures_generic(tmp_path: Path) -> None:
+def test_login_requires_single_use_totp_and_exposes_mfa_stage(tmp_path: Path) -> None:
     credential = tmp_path / "operator.json"
     create_operator(credential, "totp@example.test", "Synthetic secure passphrase 71!")
     secret = start_totp_enrollment(credential)
@@ -134,7 +134,8 @@ def test_login_requires_single_use_totp_and_keeps_failures_generic(tmp_path: Pat
             headers=headers,
         )
         assert no_code.status_code == wrong_password.status_code == 401
-        assert no_code.json() == wrong_password.json()
+        assert no_code.json()["detail"]["code"] == "mfa_required"
+        assert wrong_password.json() == {"detail": "Invalid email or password."}
 
         future_now = int(__import__("time").time()) + 30
         code = generate_totp_code(secret, now=future_now)
@@ -144,5 +145,43 @@ def test_login_requires_single_use_totp_and_keeps_failures_generic(tmp_path: Pat
         assert replay.status_code == 401
         assert replay.json() == no_code.json()
         assert secret not in success.text
+    finally:
+        client.close()
+
+
+def test_mfa_lockout_counts_rejected_codes_but_not_blank_codes(tmp_path: Path) -> None:
+    credential = tmp_path / "operator.json"
+    create_operator(credential, "totp-lockout@example.test", "Synthetic secure passphrase 71!")
+    secret = start_totp_enrollment(credential)
+    assert confirm_totp_enrollment(credential, generate_totp_code(secret), now=None)
+    client = TestClient(
+        create_app(tmp_path / "db.sqlite3", credential, serve_frontend=False),
+        base_url="http://127.0.0.1",
+        client=("127.0.0.1", 50001),
+    )
+    headers = {"Origin": "http://127.0.0.1"}
+    body = {
+        "email": "totp-lockout@example.test",
+        "password": "Synthetic secure passphrase 71!",
+    }
+    try:
+        for blank in (None, "", "   "):
+            response = client.post(
+                "/api/auth/login", json=body | {"totp_code": blank}, headers=headers
+            )
+            assert response.status_code == 401
+            assert response.json()["detail"]["code"] == "mfa_required"
+
+        for _ in range(4):
+            response = client.post(
+                "/api/auth/login", json=body | {"totp_code": "000000"}, headers=headers
+            )
+            assert response.status_code == 401
+            assert response.json()["detail"]["code"] == "mfa_required"
+        locked = client.post(
+            "/api/auth/login", json=body | {"totp_code": "000000"}, headers=headers
+        )
+        assert locked.status_code == 429
+        assert int(locked.headers["Retry-After"]) > 0
     finally:
         client.close()

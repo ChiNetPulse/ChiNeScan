@@ -251,6 +251,26 @@ class IdentityService:
 
         return _user_dict(row)
 
+    def password_requires_totp(self, email: str, password: str) -> bool:
+        """Return whether a valid password needs the second authentication stage."""
+        try:
+            normalized = normalize_email(email)
+        except CredentialError:
+            return False
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                select(users, user_credentials)
+                .join(user_credentials, user_credentials.c.user_id == users.c.id)
+                .where(users.c.email_normalized == normalized)
+            ).first()
+        if row is None or row.status != "active" or not row.password_hash:
+            return False
+        try:
+            valid = bool(_PASSWORD_HASHER.verify(row.password_hash, password))
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            valid = False
+        return valid and bool(row.totp_enabled)
+
     def _verify_totp_connection(
         self, connection: Any, user_id: str, code: str, timestamp: float
     ) -> bool:

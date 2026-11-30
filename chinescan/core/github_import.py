@@ -575,6 +575,26 @@ class GitHubImportService:
         self._assert_managed_directory()
         self.managed_directory.mkdir(parents=True, exist_ok=True)
         self._assert_managed_directory()
+        with self.repository.local_operator_context():
+            for record in self.repository.list_records("github_import_job"):
+                if record.get("status") not in {"queued", "running", "verifying"}:
+                    continue
+                target = Path(str(record.get("clone_path", "")))
+                try:
+                    self._prove_managed_target(target)
+                    if target.exists():
+                        self._safe_remove_tree(target, self.managed_directory)
+                except (OSError, GitHubImportError):
+                    pass
+                record.update(
+                    {
+                        "status": "failed",
+                        "phase": "interrupted",
+                        "error_code": "interrupted",
+                        "message": "The import was interrupted by a service restart.",
+                    }
+                )
+                self.repository.save("github_import_job", str(record.get("job_id")), record)
         self._worker = threading.Thread(
             target=self._work, name="chinescan-github-import", daemon=True
         )
@@ -1193,6 +1213,7 @@ class GitHubImportService:
                 "owner_session": job.owner_session,
                 "cancel_requested": job.cancel_event.is_set(),
                 "replace_project_id": job.replace_project_id,
+                "clone_path": str(job.clone_path) if job.clone_path is not None else None,
             }
         )
         self.repository.save("github_import_job", job.job_id, record)

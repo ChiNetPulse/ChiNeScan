@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, apiRequest, apiUrl, setCsrfToken, UnauthorizedError } from '../api';
+import { api, apiRequest, apiUrl, setCsrfToken, setOrganizationContext, ApiError, UnauthorizedError } from '../api';
 import type {
   Engagement,
   EngagementAssignment,
@@ -52,6 +52,12 @@ type Detail = { kind: 'scan'; id: string } | { kind: 'finding'; id: string } | n
 type AuthPage = 'login' | 'signup' | 'forgot' | 'forgot-confirmed' | 'reset';
 
 function messageOf(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return 'Your account is not authorized for this workspace action.';
+    if (error.status === 404) return 'The requested resource is not available in the active organization.';
+    if (error.status === 422) return error.message;
+    if (error.status && error.status >= 500) return 'The local service is temporarily unavailable. Retry shortly.';
+  }
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 }
 function dateOf(value: string | null) {
@@ -73,11 +79,14 @@ export function App() {
   const [detail, setDetail] = useState<Detail>(null);
   const [detailData, setDetailData] = useState<Scan | Finding | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [loginTransition, setLoginTransition] = useState(false);
   const [authPage, setAuthPage] = useState<AuthPage>(routeFromPath());
   const [caseScanId, setCaseScanId] = useState('');
   const [modules, setModules] = useState<ModuleCapability[]>([]);
   const loadModules = useCallback(async () => setModules(await api.modules()), []);
   const [contextOrgs, setContextOrgs] = useState<Organization[]>([]);
+  const [contextLoaded, setContextLoaded] = useState(false);
   const [selectedOrgId, setSelectedOrgId] = useState('');
   const [contextEngagements, setContextEngagements] = useState<Engagement[]>([]);
   const [selectedEngId, setSelectedEngId] = useState('');
@@ -106,6 +115,7 @@ export function App() {
   }, []);
 
   const loadContextOrgs = useCallback(async () => {
+    setContextLoaded(false);
     try {
       const [orgsRes, meRes] = await Promise.all([
         api.organizations().catch(() => ({ items: [] as Organization[] })),
@@ -118,6 +128,8 @@ export function App() {
       );
     } catch {
       /* Context selector degrades gracefully if user has no orgs */
+    } finally {
+      setContextLoaded(true);
     }
   }, []);
 
@@ -125,6 +137,8 @@ export function App() {
     if (!email) return;
     void loadContextOrgs();
   }, [email, loadContextOrgs]);
+
+  useEffect(() => { setOrganizationContext(selectedOrgId); }, [selectedOrgId]);
 
   useEffect(() => {
     setContextEngagements([]);
@@ -178,9 +192,9 @@ export function App() {
       if (reason instanceof UnauthorizedError) signOut();
       else setError(messageOf(reason));
     } finally { setBusy(false); }
-  }, [email, signOut]);
+  }, [contextLoaded, email, signOut]);
 
-  useEffect(() => { if (email) void loadSection(section, page * 20, filter); }, [email, section, page, filter, loadSection]);
+  useEffect(() => { if (email && contextLoaded) void loadSection(section, page * 20, filter); }, [contextLoaded, email, section, page, filter, loadSection]);
 
   useEffect(() => {
     if (!detail) { setDetailData(null); return; }
@@ -196,10 +210,20 @@ export function App() {
     const totp = String(form.get('totp_code') ?? '').trim();
     try {
       const session = await api.login(String(form.get('email')), String(form.get('password')), totp || undefined);
-      setCsrfToken(session.csrf_token); setEmail(session.email);
-    } catch (reason) { setError(messageOf(reason)); }
+      setMfaRequired(false);
+      setCsrfToken(session.csrf_token); setEmail(session.email); setLoginTransition(true);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.code === 'mfa_required') setMfaRequired(true);
+      setError(messageOf(reason));
+    }
     finally { setBusy(false); }
   }
+
+  useEffect(() => {
+    if (!loginTransition) return;
+    const timer = window.setTimeout(() => setLoginTransition(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [loginTransition]);
 
   async function logout() {
     setBusy(true); setError('');
@@ -229,7 +253,8 @@ export function App() {
         ? <ResetPassword busy={busy} error={error} onBack={() => navigateAuth('login', setAuthPage)} onSuccess={() => { setError(''); navigateAuth('login', setAuthPage); }}/>
         : authPage === 'forgot-confirmed'
           ? <RecoveryInstructions onBack={() => navigateAuth('login', setAuthPage)} onReset={() => navigateAuth('reset', setAuthPage)}/>
-          : <Login error={error} busy={busy} signupAvailable={signupAvailable} onSubmit={submitLogin} onRetry={() => window.location.reload()} onSignup={() => { navigateAuth('signup', setAuthPage); setError(''); }} onForgot={() => { navigateAuth('forgot', setAuthPage); setError(''); }} />;
+          : <Login error={error} busy={busy} mfaRequired={mfaRequired} signupAvailable={signupAvailable} onSubmit={submitLogin} onRetry={() => window.location.reload()} onSignup={() => { navigateAuth('signup', setAuthPage); setError(''); }} onForgot={() => { navigateAuth('forgot', setAuthPage); setError(''); }} />;
+  if (loginTransition) return <LoginTransition />;
 
   const title = section === 'chain' ? 'On-chain tracing' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'organizations' ? 'Organizations & engagements' : section === 'engagement' ? 'Engagement workspace' : section === 'executions' ? 'Governed execution jobs' : section === 'governance' ? 'Phase 6 governance' : section === 'account' ? 'Account security' : 'Log analysis';
   const nav = (id: Section, label: string, glyph: string) => <button data-glass className={`nav-link ${section === id ? 'active' : ''}`} key={id} onClick={() => { setSection(id); setPage(0); setFilter(''); setDetail(null); setMobileNavOpen(false); }}><span className="nav-glyph" aria-hidden="true">{glyph}</span>{label}{id === 'scans' && overview ? <span className="nav-count">{overview.scan_count}</span> : null}</button>;
@@ -244,10 +269,10 @@ export function App() {
       <div className="brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem" /><div><strong>ChiNeScan</strong><small>LOCAL SECURITY WORKSTATION</small></div></div>
       <div className="nav-caption">WORKSPACE</div>
       <nav aria-label="Main navigation">{nav('overview', 'Overview', '⌂')}{nav('organizations', 'Organizations', '▤')}{nav('engagement', 'Engagements', '◈')}{nav('executions', 'Governed Jobs', '⚡')}{nav('governance', 'Phase 6 governance', '◉')}{nav('projects', 'Projects', '▧')}{nav('jobs', 'Code assessments', '⌘')}{nav('logs', 'Log analysis', '≋')}{nav('malware', 'Malware triage', '◇')}{nav('chain', 'On-chain tracing', '◎')}{nav('scans', 'Scans', '⌕')}{nav('findings', 'Findings', '◈')}{nav('cases', 'Cases', '▤')}{nav('account', 'Account security', '◉')}{nav('modules', 'Modules', '▦')}{nav('status', 'System status', '◉')}</nav>
-      <div className="sidebar-bottom"><div className="local-indicator"><span />LOCAL INSTANCE</div><p>Assessment data stays on this device.</p><div className="profile"><div className="avatar">{email.slice(0, 1).toUpperCase()}</div><div className="profile-name"><strong>{email}</strong><small>{activeOrg ? `${activeOrg.role} · ${activeOrg.name}` : 'Local operator'}</small></div><button className="icon-button" onClick={logout} disabled={busy} aria-label="Sign out" title="Sign out">↗</button></div></div>
+      <div className="sidebar-bottom"><div className="local-indicator"><span />HOSTED WORKSPACE</div><p>Assessment data is stored in this hosted workspace.</p><div className="profile"><div className="avatar">{email.slice(0, 1).toUpperCase()}</div><div className="profile-name"><strong>{email}</strong><small>{activeOrg ? `${activeOrg.role} · ${activeOrg.name}` : 'Workspace operator'}</small></div><button className="signout-button" onClick={logout} disabled={busy} aria-label="Sign out" title="Sign out"><span aria-hidden="true">↗</span> Sign out</button></div></div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div className="breadcrumbs"><button type="button" className="mobile-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="main-sidebar" onClick={() => setMobileNavOpen((v) => !v)}>☰</button><span>ChiNeScan</span><b>/</b><strong>{title}</strong></div><div className="topbar-right"><label className="motion-control">Background<select className="motion-toggle" aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Full</option><option value="reduced">Reduced</option><option value="off">Off</option></select></label><span className="secure-pill"><span>●</span> Loopback secured</span><div className="top-avatar">{email.slice(0, 1).toUpperCase()}</div></div></header>
+      <header className="topbar"><div className="breadcrumbs"><button type="button" className="mobile-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="main-sidebar" onClick={() => setMobileNavOpen((v) => !v)}>☰</button><span>ChiNeScan</span><b>/</b><strong>{title}</strong></div><div className="topbar-right"><label className="motion-control">Background<select className="motion-toggle" aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Full</option><option value="reduced">Reduced</option><option value="off">Off</option></select></label><span className="secure-pill"><span>●</span> Secure hosted session</span><div className="top-avatar">{email.slice(0, 1).toUpperCase()}</div></div></header>
       {contextOrgs.length > 0 && (
         <section className="context-bar" aria-label="Organization and engagement context">
           <label>
@@ -407,7 +432,7 @@ function ModulesWorkspace({ modules, onLoad, onUnauthorized }: { modules: Module
   </div>;
 }
 
-function Login({ error, busy, signupAvailable, onSubmit, onRetry, onSignup, onForgot }: { error: string; busy: boolean; signupAvailable: boolean; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void; onRetry: () => void; onSignup: () => void; onForgot: () => void }) {
+function Login({ error, busy, mfaRequired, signupAvailable, onSubmit, onRetry, onSignup, onForgot }: { error: string; busy: boolean; mfaRequired: boolean; signupAvailable: boolean; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void; onRetry: () => void; onSignup: () => void; onForgot: () => void }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const [inviteBusy, setInviteBusy] = useState(false);
@@ -423,7 +448,7 @@ function Login({ error, busy, signupAvailable, onSubmit, onRetry, onSignup, onFo
       window.location.reload();
     } catch (reason) { setInviteError(messageOf(reason)); }
     finally { setInviteBusy(false); }
-  }}><label htmlFor="invite-token">Invitation token</label><input id="invite-token" name="token" required minLength={16} maxLength={256}/><label htmlFor="invite-name">Display name (new accounts)</label><input id="invite-name" name="display_name" maxLength={120}/><label htmlFor="invite-password">Password (12+ chars for new accounts, or current password)</label><input id="invite-password" name="password" type="password" maxLength={1024}/>{inviteError && <div className="login-error" role="alert">{inviteError}</div>}<button className="primary-button" disabled={inviteBusy}>{inviteBusy ? 'Activating…' : 'Accept invitation'}<span aria-hidden="true">→</span></button></form> : <form onSubmit={onSubmit}><label htmlFor="login-email">Email</label><input id="login-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="login-password">Password</label><input id="login-password" name="password" type="password" autoComplete="current-password" required maxLength={1024}/><label htmlFor="login-totp">Authenticator / recovery code (if enabled)</label><input id="login-totp" name="totp_code" autoComplete="one-time-code" maxLength={64}/>{error && <div className="login-error" role="alert" aria-live="assertive">{error}<button type="button" onClick={onRetry}>Retry session check</button></div>}<button className="primary-button" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span aria-hidden="true">→</span></button></form>}<button type="button" className="signup-link" onClick={() => { setInviteOpen((v) => !v); setInviteError(''); }}>{inviteOpen ? 'Back to sign in' : 'Have an invitation token?'}</button><button type="button" className="signup-link" onClick={onForgot}>Forgot password?</button>{signupAvailable ? <button type="button" className="signup-link" onClick={onSignup}>Create operator account</button> : <p role="status" aria-live="polite">An operator account is already configured. Sign in or use forgot password to recover access.</p>}<AuthFooter/></AuthShell>;
+  }}><label htmlFor="invite-token">Invitation token</label><input id="invite-token" name="token" required minLength={16} maxLength={256}/><label htmlFor="invite-name">Display name (new accounts)</label><input id="invite-name" name="display_name" maxLength={120}/><label htmlFor="invite-password">Password (12+ chars for new accounts, or current password)</label><input id="invite-password" name="password" type="password" maxLength={1024}/>{inviteError && <div className="login-error" role="alert">{inviteError}</div>}<button className="primary-button" disabled={inviteBusy}>{inviteBusy ? 'Activating…' : 'Accept invitation'}<span aria-hidden="true">→</span></button></form> : <form onSubmit={onSubmit}><label htmlFor="login-email">Email</label><input id="login-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="login-password">Password</label><input id="login-password" name="password" type="password" autoComplete="current-password" required maxLength={1024}/>{mfaRequired && <><label htmlFor="login-totp">Authenticator / recovery code</label><input id="login-totp" name="totp_code" autoComplete="one-time-code" maxLength={64} autoFocus/></>}{error && <div className="login-error" role="alert" aria-live="assertive">{error}<button type="button" onClick={onRetry}>Retry session check</button></div>}<button className="primary-button" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span aria-hidden="true">→</span></button></form>}<button type="button" className="signup-link" onClick={() => { setInviteOpen((v) => !v); setInviteError(''); }}>{inviteOpen ? 'Back to sign in' : 'Have an invitation token?'}</button><button type="button" className="signup-link" onClick={onForgot}>Forgot password?</button>{signupAvailable ? <button type="button" className="signup-link" onClick={onSignup}>Create operator account</button> : <p role="status" aria-live="polite">An operator account is already configured. Sign in or use forgot password to recover access.</p>}<AuthFooter/></AuthShell>;
 }
 
 function SignupDisabled({ onBack }: { onBack: () => void }) {
@@ -449,9 +474,12 @@ function navigateAuth(page: AuthPage, setPage: (page: AuthPage) => void) {
   window.history.pushState({}, '', path); setPage(page);
 }
 function AuthShell({ children }: { children: React.ReactNode }) {
-  return <div className="login-page"><div className="login-orb orb-one"/><div className="login-orb orb-two"/><section className="login-card"><div className="login-brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem brand-emblem-lg" /><span>ChiNeScan</span></div>{children}</section><footer className="login-footer">ChiNeScan <span>•</span> Local analyst console</footer></div>;
+  return <div className="login-page"><TerminalBackdrop mode="full"/><div className="login-orb orb-one"/><div className="login-orb orb-two"/><section className="login-card"><div className="login-brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem brand-emblem-lg" /><span>ChiNeScan</span></div>{children}</section><footer className="login-footer">ChiNeScan <span>•</span> Local analyst console</footer></div>;
 }
-function AuthFooter() { return <div className="login-foot"><span>◉</span> Available from this device only</div>; }
+function LoginTransition() {
+  return <div className="login-transition" aria-label="Opening ChiNeScan workstation"><TerminalBackdrop mode="full"/><div className="transition-emblem"><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong><span>LOCAL SECURITY WORKSTATION</span></div></div>;
+}
+function AuthFooter() { return <div className="login-foot"><span>◉</span> Hosted workspace · encrypted session</div>; }
 function ForgotPassword({ busy, error, onBack, onSubmit }: { busy: boolean; error: string; onBack: () => void; onSubmit: (email: string) => void }) {
   return <AuthShell><div className="login-label">LOCAL ACCOUNT RECOVERY</div><h1>Forgot password?</h1><p>Enter your operator email to see local recovery instructions.</p><form onSubmit={(event) => { event.preventDefault(); onSubmit(String(new FormData(event.currentTarget).get('email'))); }}><label htmlFor="forgot-email">Email</label><input id="forgot-email" name="email" type="email" autoComplete="email" required maxLength={254}/>{error && <div className="login-error" role="alert">{error}</div>}<button className="primary-button" disabled={busy}>{busy ? 'Checking…' : 'Continue'}<span aria-hidden="true">→</span></button></form><button className="signup-link" onClick={onBack}>Back to sign in</button><AuthFooter/></AuthShell>;
 }

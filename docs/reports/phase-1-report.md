@@ -1,5 +1,24 @@
 # Phase 1 verification report
 
+## Current continuation verification — 2026-11-29
+
+This appendix records the focused verification for the uncommitted continuation work in
+`C:\GitHub\Chinescan`. No commit, push, deployment, or production cleanup was performed.
+
+| Command | Exit | Exact result |
+| --- | ---: | --- |
+| `py -3.12 -m ruff check chinescan tests/unit/test_upload_sessions.py tests/unit/test_github_import.py` | 0 | `All checks passed!` |
+| `py -3.12 -m compileall -q chinescan` | 0 | No output; compilation succeeded. |
+| `py -3.12 -m pytest tests/unit/test_upload_sessions.py tests/unit/test_projects.py::test_project_logs_api_end_to_end tests/unit/test_dashboard_scores_alerts_api.py tests/unit/test_code_jobs.py tests/unit/test_log_jobs.py -q` | 0 | `18 passed` (warnings only). |
+| `py -3.12 -m pytest tests/unit/test_web_api.py -q` | 0 | `61 passed` (warnings only). |
+| `py -3.12 -m pytest tests/unit/test_github_import.py tests/unit/test_repository_assessment.py -q` | 0 | `92 passed` after updating the existing assertion for the obsolete 500 MiB default to the required VM-safe 100 MiB value. |
+| `npm run typecheck` | 0 | TypeScript build check passed. |
+| `npm test -- --run src/ui/App.test.tsx src/ui/FolderApprovalPicker.test.tsx src/api.test.ts src/ui/GitHubImportDialog.test.tsx src/ui/LogJobsWorkspace.test.tsx src/ui/CodeJobsWorkspace.test.tsx` | 0 | `6 test files passed; 32 tests passed`. |
+| `npm run build` | 0 | Vite production build passed; strict CSP source and built-asset check passed. |
+| `git diff --check` | 0 | No whitespace errors. |
+
+The repository remains on uncommitted worktree changes at base `5a10354aeaf94addfc7332d77ff12e31ac8b38fb`; `scripts/make_cover.py` remains untracked and was preserved.
+
 Recorded 2026-10-25. Python 3.12.10 was newly installed after the user authorized installation. The standalone repository is `C:\src\Chinescan`; the parent repository was not staged or changed.
 
 ## Outcome

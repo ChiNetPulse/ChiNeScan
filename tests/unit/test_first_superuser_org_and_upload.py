@@ -146,6 +146,8 @@ def test_superuser_admin_org_resolves_overview_projects_and_worker(
             "/api/alerts",
             "/api/code/projects",
             "/api/code/jobs?limit=50&offset=0",
+            "/api/log/sources",
+            "/api/log/jobs?limit=50&offset=0",
             "/api/projects",
         ):
             res = client.get(endpoint)
