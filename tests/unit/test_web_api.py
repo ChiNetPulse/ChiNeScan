@@ -1769,6 +1769,29 @@ def test_csrf_logout_revocation(tmp_path):
     assert _login(client).status_code == 200
 
 
+def test_logout_does_not_require_active_organization_membership(tmp_path):
+    _app, client, _credential, database = _fixture(tmp_path)
+    login = _login(client)
+    assert login.status_code == 200
+    csrf = login.json()["csrf_token"]
+
+    repository = SQLiteRepository(database)
+    try:
+        from chinescan.core.storage.sqlite import organization_memberships
+
+        with repository.engine.begin() as connection:
+            connection.execute(organization_memberships.update().values(status="revoked"))
+    finally:
+        repository.close()
+
+    logged_out = client.post(
+        "/api/auth/logout",
+        headers={"Origin": str(client.base_url).rstrip("/"), "X-CSRF-Token": csrf},
+    )
+    assert logged_out.status_code == 200
+    assert client.get("/api/auth/session").json()["authenticated"] is False
+
+
 def test_actual_session_expiry(tmp_path):
     _app, client, _credential, _database = _fixture(tmp_path, ttl=1)
     assert _login(client).status_code == 200

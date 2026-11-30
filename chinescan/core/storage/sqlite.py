@@ -1396,12 +1396,32 @@ class SQLiteRepository(Repository):
         self._organization_principal_id: ContextVar[str | None] = ContextVar(
             f"chinescan_org_principal_{id(self)}", default=None
         )
+        self._authenticated_principal_id: ContextVar[str | None] = ContextVar(
+            f"chinescan_authenticated_principal_{id(self)}", default=None
+        )
         self._organization_write_access: ContextVar[bool] = ContextVar(
             f"chinescan_org_write_{id(self)}", default=False
         )
         self._local_operator_organization_id: str | None = None
         self._local_operator_user_id: str | None = None
         self._bound_authorizations: list[Any] = []
+
+    @contextmanager
+    def identity_context(self, user_id: str) -> Iterator[None]:
+        """Bind only the authenticated session identity for request bootstrap reads.
+
+        This context never selects an organization and never grants write access.
+        It exists so PostgreSQL RLS can evaluate the first membership lookup for a
+        request before an organization-specific member context is established.
+        """
+
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise StorageError("An authenticated identity is required.")
+        token = self._authenticated_principal_id.set(user_id)
+        try:
+            yield
+        finally:
+            self._authenticated_principal_id.reset(token)
 
     @contextmanager
     def organization_context(self, organization_id: str) -> Iterator[None]:

@@ -1,10 +1,13 @@
 import importlib.util
 import os
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from chinescan.core.organizations import OrganizationService
 from chinescan.core.storage.postgres import PostgresRepository
 
 
@@ -205,11 +208,10 @@ def test_postgres_backend_identity_binding_blocks_cross_organization_reads(tmp_p
     """Fail acceptance if the actual backend role bypasses the RLS policy."""
 
     url = os.environ.get("CHINESCAN_TEST_POSTGRES_URL")
-    organization_a = os.environ.get("CHINESCAN_TEST_ORGANIZATION_A")
-    organization_b = os.environ.get("CHINESCAN_TEST_ORGANIZATION_B")
-    user_a = os.environ.get("CHINESCAN_TEST_USER_A")
-    if not url or not organization_a or not organization_b or not user_a:
-        pytest.skip("Set PostgreSQL URL and two organization identity fixtures.")
+    if not url:
+        if os.environ.get("CI"):
+            pytest.fail("CI must provide CHINESCAN_TEST_POSTGRES_URL for RLS acceptance.")
+        pytest.skip("Set CHINESCAN_TEST_POSTGRES_URL for PostgreSQL acceptance.")
     if importlib.util.find_spec("psycopg") is None:
         pytest.skip("Install the optional postgres extra for PostgreSQL acceptance.")
 
@@ -223,6 +225,23 @@ def test_postgres_backend_identity_binding_blocks_cross_organization_reads(tmp_p
             "backend database role owns application tables; database tenant "
             "isolation is not effective without FORCE ROW LEVEL SECURITY"
         )
+        with repository.engine.connect() as connection:
+            identity = connection.execute(
+                text(
+                    """
+                    SELECT u.id AS user_id, o.id AS organization_id
+                      FROM public.users u
+                      JOIN public.organizations o ON o.owner_user_id = u.id
+                     WHERE u.platform_role = 'superuser'
+                       AND u.status = 'active'
+                       AND o.status = 'active'
+                     ORDER BY u.id, o.id
+                     LIMIT 1
+                    """
+                )
+            ).one()
+        organization_a, user_a = str(identity.organization_id), str(identity.user_id)
+        organization_b = str(uuid4())
         with repository.member_context(organization_a, user_a):
             with repository.engine.connect() as connection:
                 visible = connection.execute(
@@ -230,5 +249,83 @@ def test_postgres_backend_identity_binding_blocks_cross_organization_reads(tmp_p
                     {"organization_id": organization_b},
                 ).all()
                 assert visible == []
+    finally:
+        repository.close()
+
+
+def test_postgres_authenticated_identity_bootstraps_membership_queries(tmp_path):
+    """Exercise first-request identity binding with the real non-bypass role."""
+
+    url = os.environ.get("CHINESCAN_TEST_POSTGRES_URL")
+    if not url:
+        if os.environ.get("CI"):
+            pytest.fail("CI must provide CHINESCAN_TEST_POSTGRES_URL for RLS acceptance.")
+        pytest.skip("Set CHINESCAN_TEST_POSTGRES_URL for PostgreSQL acceptance.")
+    if importlib.util.find_spec("psycopg") is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must install psycopg for PostgreSQL RLS acceptance.")
+        pytest.skip("Install the optional postgres extra for PostgreSQL acceptance.")
+
+    repository = PostgresRepository(url, storage_root=tmp_path)
+    try:
+        with repository.engine.connect() as connection:
+            identity = connection.execute(
+                text(
+                    """
+                    SELECT u.id AS user_id, o.id AS organization_id
+                      FROM public.users u
+                      JOIN public.organizations o ON o.owner_user_id = u.id
+                     WHERE u.platform_role = 'superuser'
+                       AND u.status = 'active'
+                       AND o.status = 'active'
+                     ORDER BY u.id, o.id
+                     LIMIT 1
+                    """
+                )
+            ).one()
+        user_id, organization_id = str(identity.user_id), str(identity.organization_id)
+        organizations = OrganizationService(repository)
+
+        with repository.identity_context(user_id):
+            accessible = organizations.accessible_organizations(user_id)
+            assert any(item["id"] == organization_id for item in accessible)
+            assert organizations.has_role(user_id, organization_id, {"owner"})
+            assert organizations.membership_role(user_id, organization_id) == "owner"
+            assert organizations.organization(organization_id, user_id) is not None
+            assert organizations.members(organization_id, user_id)
+            assert organizations.clients(user_id, organization_id) == []
+            assert organizations.engagements(user_id, organization_id) == []
+            assert not organizations.has_role(user_id, str(uuid4()), {"owner"})
+
+            with repository.member_context(organization_id, user_id, write=False):
+                with repository.engine.connect() as connection:
+                    assert (
+                        connection.execute(
+                            text("SELECT current_setting('chinescan.user_id', true)")
+                        ).scalar_one()
+                        == user_id
+                    )
+
+            def read_bound_identity() -> str:
+                with repository.identity_context(user_id):
+                    with repository.engine.connect() as connection:
+                        return str(
+                            connection.execute(
+                                text("SELECT current_setting('chinescan.user_id', true)")
+                            ).scalar_one()
+                        )
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                assert list(executor.map(lambda _: read_bound_identity(), range(2))) == [
+                    user_id,
+                    user_id,
+                ]
+        with repository.engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT current_setting('chinescan.user_id', true)")
+                ).scalar_one()
+                == ""
+            )
     finally:
         repository.close()

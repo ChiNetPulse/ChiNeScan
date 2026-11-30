@@ -163,6 +163,28 @@ def test_nested_same_organization_scope_preserves_verified_principal_only(tmp_pa
         repository.close()
 
 
+def test_identity_context_survives_organization_switch_without_granting_access(tmp_path) -> None:
+    repository = SQLiteRepository(tmp_path / "tenant-identity-context.sqlite3")
+    try:
+        user_id, organization_id = _principal(repository, "identity-context")
+        other_user, other_organization = _principal(repository, "identity-context-other")
+        with repository.identity_context(user_id):
+            assert repository._authenticated_principal_id.get() == user_id
+            assert repository._organization_principal_id.get() is None
+            with repository.member_context(organization_id, user_id):
+                with repository.organization_context(other_organization):
+                    assert repository._authenticated_principal_id.get() == user_id
+                    assert repository._organization_principal_id.get() is None
+                    assert repository._organization_write_access.get() is False
+                with repository.member_context(other_organization, other_user):
+                    assert repository._authenticated_principal_id.get() == user_id
+                    assert repository._organization_principal_id.get() == other_user
+            assert repository._authenticated_principal_id.get() == user_id
+        assert repository._authenticated_principal_id.get() is None
+    finally:
+        repository.close()
+
+
 def test_member_access_is_assignment_scoped_and_writes_require_assignment_role(
     tmp_path,
 ) -> None:
