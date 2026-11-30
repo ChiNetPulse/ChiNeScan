@@ -325,14 +325,14 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
 
             scan_a_payload = {
                 "scan_id": scan_a_id,
+                "target_id": "target-a",
                 "started_at": now,
                 "finished_at": now,
                 "status": "complete",
                 "scanner": "builtin-code",
                 "project_types": ["python"],
                 "finding_ids": [finding_a_id],
-                "finding_count": 1,
-                "verdict": {"status": "clean", "summary": "Org A seeded scan", "highlights": []},
+                "verdict": "leads_found",
             }
             finding_a_payload = {
                 "finding_id": finding_a_id,
@@ -348,14 +348,14 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
             }
             scan_b_payload = {
                 "scan_id": scan_b_id,
+                "target_id": "target-b",
                 "started_at": now,
                 "finished_at": now,
                 "status": "complete",
                 "scanner": "builtin-code",
                 "project_types": ["python"],
                 "finding_ids": [finding_b_id],
-                "finding_count": 1,
-                "verdict": {"status": "clean", "summary": "Org B seeded scan", "highlights": []},
+                "verdict": "leads_found",
             }
             finding_b_payload = {
                 "finding_id": finding_b_id,
@@ -377,7 +377,13 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 "severity": "high",
                 "created_at": now,
                 "updated_at": now,
-                "links": [{"record_type": "scan", "record_id": scan_b_id}],
+                "links": [
+                    {
+                        "record_type": "scan",
+                        "record_id": scan_b_id,
+                        "source": "builtin-code",
+                    }
+                ],
                 "notes": [],
             }
             report_b_payload = {
@@ -532,21 +538,9 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                     "ui": inactive_b_id,
                 },
             )
-            conn.execute(
-                text("DELETE FROM public.organizations WHERE id = :org_b"),
-                {"org_b": org_b_id},
-            )
-            conn.execute(
-                text("DELETE FROM public.users WHERE id IN (:ub, :uv, :ui)"),
-                {"ub": user_b_id, "uv": viewer_b_id, "ui": inactive_b_id},
-            )
             if created_superuser:
                 conn.execute(
-                    text("DELETE FROM public.organizations WHERE id = :org_a"),
-                    {"org_a": org_a_id},
-                )
-                conn.execute(
-                    text("DELETE FROM public.users WHERE id = :ua"),
+                    text("UPDATE public.users SET status = 'inactive' WHERE id = :ua"),
                     {"ua": user_a_id},
                 )
             elif previous_status_a is not None:

@@ -130,9 +130,9 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                     """
                     INSERT INTO public.engagement_assets
                         (id, organization_id, engagement_id, client_id, asset_type,
-                         target, description, created_at, updated_at)
+                         target, description, status, created_at, updated_at)
                     VALUES (:asset_id, :organization_id, :engagement_id, NULL,
-                            'domain', 'scope-guard.example', 'test', :ts, :ts)
+                            'domain', 'scope-guard.example', 'test', 'active', :ts, :ts)
                     """
                 ),
                 {**cleanup_values, "ts": now},
