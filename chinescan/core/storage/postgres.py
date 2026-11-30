@@ -57,7 +57,11 @@ class PostgresRepository(SQLiteRepository):
         """Bind the already-validated application session to PostgreSQL RLS."""
 
         values = {
-            "chinescan.user_id": self._organization_principal_id.get() or "",
+            "chinescan.user_id": (
+                self._organization_principal_id.get()
+                or self._authenticated_principal_id.get()
+                or ""
+            ),
             "chinescan.organization_id": self._current_organization_id() or "",
             "chinescan.write_access": "true" if self._organization_write_access.get() else "false",
         }

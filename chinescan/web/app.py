@@ -14,7 +14,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -1295,6 +1295,7 @@ def create_app(
             path == "/api/auth/me"
             or path
             in {
+                "/api/auth/logout",
                 "/api/auth/session",
                 "/api/auth/csrf",
                 "/api/auth/password/change",
@@ -1317,110 +1318,138 @@ def create_app(
         } or (path == "/api/auth/first-superuser/setup" and request.method == "POST")
         unsupported_version_alias = path.startswith("/api/v") and not path.startswith("/api/v1/")
         has_matching_api_route = any(
-            route.matches(request.scope)[0] is not Match.NONE for route in application.router.routes
+            getattr(route, "name", None) != "frontend"
+            and route.matches(request.scope)[0] is not Match.NONE
+            for route in application.router.routes
         )
-        if (
+        requires_middleware_session = (
             path.startswith("/api/")
             and has_matching_api_route
             and path != "/api/health"
             and not unsupported_version_alias
-            and not (organization_api or identity_api or public_auth_api)
-        ):
-            opaque = request.cookies.get(COOKIE_NAME)
-            session = sessions.get(opaque)
-            if session is None:
-                denied = JSONResponse(
-                    status_code=401, content={"detail": "Authentication required."}
-                )
-                denied.headers["X-Request-ID"] = request_id
-                denied.headers["X-API-Version"] = "1"
-                return denied
-            if not session.user_id:
-                denied = JSONResponse(
-                    status_code=401, content={"detail": "Authentication required."}
-                )
-                denied.headers["X-Request-ID"] = request_id
-                denied.headers["X-API-Version"] = "1"
-                return denied
-            organization_member_resource = path in {
-                "/api/scans",
-                "/api/cases",
-                "/api/findings",
-                "/api/reports",
-            } or any(
-                path.startswith(prefix)
-                for prefix in ("/api/scans/", "/api/cases/", "/api/findings/", "/api/reports/")
-            )
-            operator_only_prefixes = (
-                "/api/projects",
-                "/api/code",
-                "/api/log",
-                "/api/malware",
-                "/api/chain",
-                "/api/alerts",
-                "/api/dashboard",
-                "/api/github",
-                "/api/fs",
-                "/api/organization-migration-report",
-                "/api/organization-bootstrap-report",
-            )
-            if not organization_member_resource and (
-                not organization_service.operator_user_id
-                or session.user_id != organization_service.operator_user_id
+            and not public_auth_api
+        )
+        session = (
+            sessions.get(request.cookies.get(COOKIE_NAME)) if requires_middleware_session else None
+        )
+        identity_scope = (
+            repository.identity_context(session.user_id)
+            if session is not None and session.user_id
+            else nullcontext()
+        )
+        with identity_scope:
+            if (
+                path.startswith("/api/")
+                and has_matching_api_route
+                and path != "/api/health"
+                and not unsupported_version_alias
+                and not (organization_api or identity_api or public_auth_api)
             ):
-                denied = JSONResponse(
-                    status_code=403, content={"detail": "Local operator access required."}
+                if session is None:
+                    denied = JSONResponse(
+                        status_code=401, content={"detail": "Authentication required."}
+                    )
+                    denied.headers["X-Request-ID"] = request_id
+                    denied.headers["X-API-Version"] = "1"
+                    return denied
+                if not session.user_id:
+                    denied = JSONResponse(
+                        status_code=401, content={"detail": "Authentication required."}
+                    )
+                    denied.headers["X-Request-ID"] = request_id
+                    denied.headers["X-API-Version"] = "1"
+                    return denied
+                organization_member_resource = path in {
+                    "/api/scans",
+                    "/api/cases",
+                    "/api/findings",
+                    "/api/reports",
+                } or any(
+                    path.startswith(prefix)
+                    for prefix in (
+                        "/api/scans/",
+                        "/api/cases/",
+                        "/api/findings/",
+                        "/api/reports/",
+                    )
                 )
-                denied.headers["X-Request-ID"] = request_id
-                denied.headers["X-API-Version"] = "1"
-                return denied
-            selected = request.headers.get("x-chinescan-organization-id")
-            organization_id = organization_service.membership_context(session.user_id, selected)
-            if organization_id is None:
-                denied = JSONResponse(status_code=404, content={"detail": "Resource not found."})
-                denied.headers["X-Request-ID"] = request_id
-                denied.headers["X-API-Version"] = "1"
-                return denied
-            if path.startswith(operator_only_prefixes):
-                personal_id = organization_service.personal_organization_id(session.user_id)
-                if not personal_id or organization_id != personal_id:
+                operator_only_prefixes = (
+                    "/api/projects",
+                    "/api/code",
+                    "/api/log",
+                    "/api/malware",
+                    "/api/chain",
+                    "/api/alerts",
+                    "/api/dashboard",
+                    "/api/github",
+                    "/api/fs",
+                    "/api/organization-migration-report",
+                    "/api/organization-bootstrap-report",
+                )
+                if not organization_member_resource and (
+                    not organization_service.operator_user_id
+                    or session.user_id != organization_service.operator_user_id
+                ):
+                    denied = JSONResponse(
+                        status_code=403, content={"detail": "Local operator access required."}
+                    )
+                    denied.headers["X-Request-ID"] = request_id
+                    denied.headers["X-API-Version"] = "1"
+                    return denied
+                selected = request.headers.get("x-chinescan-organization-id")
+                organization_id = organization_service.membership_context(session.user_id, selected)
+                if organization_id is None:
                     denied = JSONResponse(
                         status_code=404, content={"detail": "Resource not found."}
                     )
                     denied.headers["X-Request-ID"] = request_id
                     denied.headers["X-API-Version"] = "1"
                     return denied
-            request.state.organization_id = organization_id
-            organization_scoped_resource = organization_member_resource or path.startswith(
-                operator_only_prefixes
-            )
-            if organization_scoped_resource:
-                membership_role = organization_service.membership_role(
-                    session.user_id, organization_id
+                if path.startswith(operator_only_prefixes):
+                    personal_id = organization_service.personal_organization_id(session.user_id)
+                    if not personal_id or organization_id != personal_id:
+                        denied = JSONResponse(
+                            status_code=404, content={"detail": "Resource not found."}
+                        )
+                        denied.headers["X-Request-ID"] = request_id
+                        denied.headers["X-API-Version"] = "1"
+                        return denied
+                request.state.organization_id = organization_id
+                organization_scoped_resource = organization_member_resource or path.startswith(
+                    operator_only_prefixes
                 )
-                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and membership_role not in {
-                    "owner",
-                    "admin",
-                    "member",
-                }:
-                    denied = JSONResponse(
-                        status_code=403,
-                        content={"detail": "Organization role does not allow this action."},
+                if organization_scoped_resource:
+                    membership_role = organization_service.membership_role(
+                        session.user_id, organization_id
                     )
-                    denied.headers["X-Request-ID"] = request_id
-                    denied.headers["X-API-Version"] = "1"
-                    return denied
-                authorization_scope = repository.member_context(
-                    organization_id,
-                    session.user_id,
-                    write=request.method in {"POST", "PUT", "PATCH", "DELETE"},
-                )
+                    if request.method in {
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                    } and membership_role not in {
+                        "owner",
+                        "admin",
+                        "member",
+                    }:
+                        denied = JSONResponse(
+                            status_code=403,
+                            content={"detail": "Organization role does not allow this action."},
+                        )
+                        denied.headers["X-Request-ID"] = request_id
+                        denied.headers["X-API-Version"] = "1"
+                        return denied
+                    authorization_scope = repository.member_context(
+                        organization_id,
+                        session.user_id,
+                        write=request.method in {"POST", "PUT", "PATCH", "DELETE"},
+                    )
+                else:
+                    authorization_scope = repository.organization_context(organization_id)
+                with authorization_scope:
+                    response = await call_next(request)
             else:
-                authorization_scope = repository.organization_context(organization_id)
-            with authorization_scope:
                 response = await call_next(request)
-        else:
-            response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         response.headers["X-API-Version"] = "1"
         route = request.scope.get("route")

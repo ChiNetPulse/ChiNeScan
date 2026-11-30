@@ -1769,11 +1769,95 @@ def test_csrf_logout_revocation(tmp_path):
     assert _login(client).status_code == 200
 
 
+def test_logout_does_not_require_active_organization_membership(tmp_path):
+    _app, client, _credential, database = _fixture(tmp_path)
+    login = _login(client)
+    assert login.status_code == 200
+    csrf = login.json()["csrf_token"]
+
+    repository = SQLiteRepository(database)
+    try:
+        from chinescan.core.storage.sqlite import organization_memberships
+
+        with repository.engine.begin() as connection:
+            connection.execute(organization_memberships.update().values(status="revoked"))
+    finally:
+        repository.close()
+
+    logged_out = client.post(
+        "/api/auth/logout",
+        headers={"Origin": str(client.base_url).rstrip("/"), "X-CSRF-Token": csrf},
+    )
+    assert logged_out.status_code == 200
+    assert client.get("/api/auth/session").json()["authenticated"] is False
+
+
 def test_actual_session_expiry(tmp_path):
     _app, client, _credential, _database = _fixture(tmp_path, ttl=1)
     assert _login(client).status_code == 200
     time.sleep(1.1)
     assert client.get("/api/auth/session").json()["authenticated"] is False
+
+
+def test_health_unmatched_and_public_auth_do_not_lookup_or_refresh_session(tmp_path, monkeypatch):
+    app, client, _credential, _database = _fixture(tmp_path)
+    assert _login(client).status_code == 200
+
+    lookups: list[str | None] = []
+    original_get = app.state.session_store.get
+
+    def tracked_get(token: str | None):
+        lookups.append(token)
+        return original_get(token)
+
+    monkeypatch.setattr(app.state.session_store, "get", tracked_get)
+
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/no-such-endpoint").status_code == 404
+    assert client.get("/api/v2/overview").status_code == 404
+    assert (
+        client.post(
+            "/api/auth/forgot-password",
+            json={"email": "analyst@example.test"},
+            headers={"Origin": str(client.base_url).rstrip("/")},
+        ).status_code
+        == 202
+    )
+    assert _login(client, password="wrong-password").status_code == 401
+    assert lookups == []
+
+
+def test_health_checks_do_not_extend_idle_expiry(tmp_path):
+    from sqlalchemy import select
+
+    from chinescan.core.storage.sqlite import user_sessions
+
+    now = [1_700_000_000.0]
+    app, client, _credential, database = _fixture(tmp_path)
+    app.state.session_store._clock = lambda: now[0]
+    app.state.session_store.idle_ttl_seconds = 60
+    assert _login(client).status_code == 200
+
+    repository = SQLiteRepository(database)
+    try:
+        with repository.engine.connect() as connection:
+            initial_last_seen = connection.execute(
+                select(user_sessions.c.last_seen_at)
+            ).scalar_one()
+
+        now[0] += 35.0
+        assert client.get("/api/health").status_code == 200
+        with repository.engine.connect() as connection:
+            after_health_last_seen = connection.execute(
+                select(user_sessions.c.last_seen_at)
+            ).scalar_one()
+        assert after_health_last_seen == initial_last_seen
+
+        now[0] += 35.0
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/auth/session").json()["authenticated"] is False
+    finally:
+        repository.close()
 
 
 def test_origin_host_and_login_throttle(tmp_path):

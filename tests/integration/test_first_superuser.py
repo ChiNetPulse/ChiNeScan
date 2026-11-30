@@ -21,8 +21,15 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
 
     url = os.environ.get("CHINESCAN_TEST_POSTGRES_BOOTSTRAP_URL")
     if os.environ.get("CHINESCAN_TEST_POSTGRES_BOOTSTRAP") != "1" or not url:
+        if os.environ.get("CI"):
+            pytest.fail(
+                "CI must set CHINESCAN_TEST_POSTGRES_BOOTSTRAP=1 and "
+                "CHINESCAN_TEST_POSTGRES_BOOTSTRAP_URL."
+            )
         pytest.skip("Set CHINESCAN_TEST_POSTGRES_BOOTSTRAP=1 and a disposable PostgreSQL URL.")
     if importlib.util.find_spec("psycopg") is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must install psycopg for PostgreSQL bootstrap acceptance.")
         pytest.skip("Install the optional postgres extra for PostgreSQL acceptance.")
 
     repository = PostgresRepository(url, storage_root=tmp_path)
