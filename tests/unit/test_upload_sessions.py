@@ -69,3 +69,44 @@ def test_upload_session_rejects_traversal_and_cleans_expired_staging(
     assert manager.cleanup_stale() == 1
     assert not Path(record["staging_directory"]).exists()
     assert repository.get("upload_session", created["upload_id"]) is None
+
+
+def test_expired_sources_are_removed_but_active_projects_are_retained(
+    repository, tmp_path: Path
+) -> None:
+    projects = FakeProjects(tmp_path)
+    manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
+    expired_root = projects.managed_upload_directory / "expired"
+    active_root = projects.managed_upload_directory / "active"
+    expired_root.mkdir()
+    active_root.mkdir()
+    expires_at = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    repository.save(
+        "project",
+        "expired-project",
+        {
+            "project_id": "expired-project",
+            "kind": "upload",
+            "source_status": "available",
+            "source_expires_at": expires_at,
+            "root": str(expired_root),
+        },
+    )
+    repository.save(
+        "project",
+        "active-project",
+        {
+            "project_id": "active-project",
+            "kind": "upload",
+            "source_status": "available",
+            "source_expires_at": expires_at,
+            "root": str(active_root),
+        },
+    )
+    repository.save("code_job", "active-job", {"project_id": "active-project", "status": "running"})
+
+    assert manager.cleanup_expired_sources() == 1
+    assert not expired_root.exists()
+    assert active_root.exists()
+    assert repository.get("project", "expired-project")["source_status"] == "expired"
+    assert repository.get("project", "active-project")["source_status"] == "available"

@@ -26,7 +26,7 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.149"
 sha2 = "=0.10.9"
 chinescan-reporter = { path = "crates/reporter" }
-ed25519-dalek = "=2.2.0"
+ed25519-dalek = "=3.0.0"
 chinescan-scoring = { path = "crates/scoring" }
 chinescan-alerts = { path = "crates/alerts" }
 
