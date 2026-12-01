@@ -6,6 +6,7 @@ import logging
 import threading
 import uuid
 from collections import deque
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -53,7 +54,7 @@ class CodeJobManager:
     def __init__(
         self,
         repository: SQLiteRepository,
-        lock: threading.RLock,
+        lock: AbstractContextManager[Any],
         registry: ProjectResolver,
         *,
         queue_limit: int = 4,

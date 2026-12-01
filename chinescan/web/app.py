@@ -108,12 +108,6 @@ from chinescan.core.orchestration.code_scan import ScanBounds
 from chinescan.core.organizations import OrganizationService
 from chinescan.core.projects import ProjectError, ProjectService
 from chinescan.core.report_store import ReportStoreError, save_scan_report_payloads
-from chinescan.core.request_metrics import (
-    RequestMetrics,
-    record_lock_wait,
-    reset_current_request_metrics,
-    set_current_request_metrics,
-)
 from chinescan.core.reporting import (
     ReportingError,
     load_scan_data_payloads,
@@ -125,6 +119,12 @@ from chinescan.core.reporting import (
 from chinescan.core.repository_assessment import (
     RepositoryAssessmentService,
     RepositorySnapshotStore,
+)
+from chinescan.core.request_metrics import (
+    RequestMetrics,
+    record_lock_wait,
+    reset_current_request_metrics,
+    set_current_request_metrics,
 )
 from chinescan.core.storage.postgres import PostgresRepository
 from chinescan.core.storage.sqlite import SQLiteRepository
@@ -169,9 +169,9 @@ from chinescan.web.nmap_api import create_nmap_router
 from chinescan.web.nuclei_api import create_nuclei_router
 from chinescan.web.organization_api import create_organization_router
 from chinescan.web.phase6_api import create_phase6_router
-from chinescan.web.request_auth import RequestAuthorizationCache
 from chinescan.web.rate_limit import InProcessRateLimiter
 from chinescan.web.repository_execution_api import create_repository_router
+from chinescan.web.request_auth import RequestAuthorizationCache
 
 COOKIE_NAME = "chinescan_session"
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -761,6 +761,7 @@ def create_app(
     def invalidate_all_sessions() -> None:
         authorization_cache.clear()
         sessions.revoke_all()
+
     credentials = Path(credential_path)
     try:
         migrate_legacy_operator(credentials)
@@ -1087,7 +1088,21 @@ def create_app(
                 started_local_workers.append(manager)
         if start_governed_worker and os.environ.get("CHINESCAN_STANDALONE_WORKER") != "1":
             governed_domain_worker.start()
-        github_imports.start_worker()
+        github_import_worker_started = False
+        if active_settings.github_import_enabled:
+            try:
+                with credentials.open("rb"):
+                    pass
+            except OSError:
+                _application.state.github_import_worker_ready = False
+                logging.getLogger("chinescan.worker").warning(
+                    "github_import_worker_start_denied",
+                    extra={"worker": "GitHubImportService"},
+                )
+            else:
+                github_imports.start_worker()
+                github_import_worker_started = True
+                _application.state.github_import_worker_ready = True
         upload_sessions_started = False
         try:
             upload_sessions.start()
@@ -1114,7 +1129,8 @@ def create_app(
             governed_domain_worker.stop()
             if upload_sessions_started:
                 upload_sessions.stop()
-            github_imports.stop_worker()
+            if github_import_worker_started:
+                github_imports.stop_worker()
             for manager in reversed(started_local_workers):
                 stop = getattr(manager, "stop", None) or getattr(manager, "stop_worker", None)
                 if stop is not None:
@@ -1151,6 +1167,7 @@ def create_app(
     application.state.malware_evidence_store = malware_evidence_store
     application.state.project_malware_job_manager = project_malware_jobs
     application.state.github_import_manager = github_imports
+    application.state.github_import_worker_ready = not active_settings.github_import_enabled
     application.state.dashboard_alerts = dashboard_alerts
     application.state.dashboard_intelligence = dashboard_intelligence
     application.state.organization_service = organization_service
@@ -1532,12 +1549,15 @@ def create_app(
                     denied.headers["X-API-Version"] = "1"
                     reset_current_request_metrics(metrics_token)
                     return denied
-                selected = request.headers.get("x-chinescan-organization-id")
-                organization_id = (
-                    request_authorization.get("organization_id")
-                    if request_authorization
-                    else None
-                )
+                if request_authorization is None:
+                    denied = JSONResponse(
+                        status_code=404, content={"detail": "Resource not found."}
+                    )
+                    denied.headers["X-Request-ID"] = request_id
+                    denied.headers["X-API-Version"] = "1"
+                    reset_current_request_metrics(metrics_token)
+                    return denied
+                organization_id = request_authorization.get("organization_id")
                 if organization_id is None:
                     denied = JSONResponse(
                         status_code=404, content={"detail": "Resource not found."}
@@ -1580,9 +1600,7 @@ def create_app(
                         denied.headers["X-API-Version"] = "1"
                         reset_current_request_metrics(metrics_token)
                         return denied
-                authorization_cache.put(
-                    cache_key, session, organization_id, session.user_id
-                )
+                authorization_cache.put(cache_key, session, organization_id, session.user_id)
                 with repository.authorized_request_context(
                     organization_id,
                     session.user_id,
@@ -1658,7 +1676,7 @@ def create_app(
         return response
 
     def current_session(request: Request) -> Session:
-        session = getattr(request.state, "authenticated_session", None)
+        session: Session | None = getattr(request.state, "authenticated_session", None)
         if session is None:
             raise HTTPException(status_code=401, detail="Authentication required.")
         if (
@@ -1773,7 +1791,11 @@ def create_app(
         return session
 
     organization_router = create_organization_router(
-        organization_service, current_session, require_csrf, identity=identity_service
+        organization_service,
+        current_session,
+        require_csrf,
+        identity=identity_service,
+        invalidate_authorization=authorization_cache.invalidate_user,
     )
     application.router.routes.extend(organization_router.routes)
 
@@ -2027,6 +2049,20 @@ def create_app(
                 detail={"code": "feature_disabled", "message": "GitHub import is disabled."},
             )
 
+    def github_import_worker_available() -> None:
+        github_import_enabled()
+        if not application.state.github_import_worker_ready and not github_imports.worker_running:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "worker_unavailable",
+                    "message": (
+                        "The local import worker is unavailable; configure the local operator "
+                        "and restart."
+                    ),
+                },
+            )
+
     github_import_throttle = LoginThrottle(limit=10, window_seconds=60)
 
     def github_import_error(exc: GitHubImportError) -> HTTPException:
@@ -2087,7 +2123,7 @@ def create_app(
         request: Request,
         session: Session = Depends(require_csrf),  # noqa: B008
     ) -> dict[str, Any]:
-        github_import_enabled()
+        github_import_worker_available()
         allow_github_import(request)
         try:
             return github_imports.start(
@@ -2423,6 +2459,8 @@ def create_app(
             raise lockout_response(retry)
         authenticated_user_id: str | None = None
         existing_session = getattr(request.state, "authenticated_session", None)
+        if existing_session is None and token:
+            existing_session = sessions.get(token)
         if existing_session and existing_session.user_id:
             active = organization_service.get_active_user(existing_session.user_id)
             if active and secrets.compare_digest(active["auth_epoch"], existing_session.auth_epoch):
@@ -2567,6 +2605,7 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from None
         if updated is None:
             raise HTTPException(status_code=404, detail="Resource not found.")
+        invalidate_user_sessions(user_id)
         return {
             key: updated[key]
             for key in ("id", "email_normalized", "display_name", "status", "updated_at")
@@ -2575,15 +2614,14 @@ def create_app(
     @application.get("/api/overview", response_model=OverviewResponse)
     def overview(_session: Session = Depends(current_session)) -> dict[str, Any]:  # noqa: B008
         with db_lock:
-            scan_page, scan_count = repository.page_records(
-                "scan", limit=5, offset=0, sort_by="started_at", descending=True
-            )
-            finding_count = repository.count_records("finding")
-            grouped = repository.count_records("finding", group_by="severity")
-            grouped_verdict = repository.count_records("finding", group_by="verdict")
-            top_findings, _ = repository.page_records(
-                "finding", limit=100, offset=0, sort_by="severity", descending=True
-            )
+            (
+                scan_page,
+                scan_count,
+                finding_count,
+                grouped,
+                grouped_verdict,
+                top_findings,
+            ) = repository.overview_snapshot()
         counts = {severity.value: int(grouped.get(severity.value, 0)) for severity in Severity}
         verdict_counts = {
             name: int(grouped_verdict.get(name, 0)) for name in ("confirmed", "likely", "lead")
@@ -3170,8 +3208,23 @@ def create_app(
         include_resolved: bool = False,
         _session: Session = Depends(current_session),  # noqa: B008
     ) -> list[dict[str, Any]]:
-        dashboard_intelligence.refresh_alerts()
-        return dashboard_alerts.list_alerts(limit=limit, include_resolved=include_resolved)
+        with repository.engine.connect() as connection:
+            current_alerts, fingerprints = dashboard_alerts.list_alerts_and_fingerprints(
+                limit=limit,
+                include_resolved=include_resolved,
+                connection=connection,
+            )
+            added = dashboard_intelligence.refresh_alerts(
+                connection=connection,
+                existing_fingerprints=fingerprints,
+            )
+            if added:
+                current_alerts = dashboard_alerts.list_alerts(
+                    limit=limit,
+                    include_resolved=include_resolved,
+                    connection=connection,
+                )
+        return current_alerts
 
     @application.get("/api/alerts/{alert_id}/audit")
     def dashboard_alert_audit(
@@ -3709,7 +3762,6 @@ def create_app(
         _session: Session = Depends(require_csrf),  # noqa: B008
     ) -> dict[str, Any]:  # noqa: B008
         try:
-            report_payloads: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None = None
             with db_lock:
                 case, warnings = CaseWorkflow(repository).create_from_scan(
                     payload.scan_id,
@@ -3938,6 +3990,7 @@ def create_app(
             if len(body) > MAX_EXTERNAL_REPORT_BYTES:
                 raise HTTPException(status_code=413, detail="Report exceeds the 2 MB import limit.")
         try:
+            report_payloads: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None = None
             with db_lock:
                 scan_payload = repository.get("scan", scan_id)
                 if scan_payload is None:

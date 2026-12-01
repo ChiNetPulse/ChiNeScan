@@ -753,15 +753,16 @@ class SessionStore:
                     connection.rollback()
                     raise
         with self._lock:
-            session = self._sessions.get(key)
-            if session and (
-                session.expires_at <= now or session.last_seen_at + self.idle_ttl_seconds <= now
+            memory_session = self._sessions.get(key)
+            if memory_session and (
+                memory_session.expires_at <= now
+                or memory_session.last_seen_at + self.idle_ttl_seconds <= now
             ):
                 del self._sessions[key]
                 return None
-            if session:
-                session.last_seen_at = now
-            return session
+            if memory_session:
+                memory_session.last_seen_at = now
+            return memory_session
 
     def _remember_validated(self, key: str, session: Session, now: float) -> None:
         """Keep the session cache bounded and no older than its configured window."""

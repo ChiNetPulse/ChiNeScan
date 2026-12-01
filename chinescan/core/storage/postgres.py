@@ -7,15 +7,16 @@ transaction code while the schema is migrated through Alembic.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-import time
 from typing import Any
 
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.pool import QueuePool
 
 from chinescan.core.errors import StorageError
@@ -68,14 +69,14 @@ class PostgresRepository(SQLiteRepository):
         )
         original_do_ping = self.engine.dialect.do_ping
 
-        def measured_do_ping(connection: Any) -> bool:
+        def measured_do_ping(connection: DBAPIConnection) -> bool:
             started = time.monotonic()
             try:
                 return original_do_ping(connection)
             finally:
                 record_db_round_trip(time.monotonic() - started)
 
-        self.engine.dialect.do_ping = measured_do_ping  # type: ignore[method-assign]
+        vars(self.engine.dialect)["do_ping"] = measured_do_ping
         self._initialize_context()
         event.listen(self.engine, "begin", self._apply_transaction_context)
 

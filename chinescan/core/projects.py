@@ -851,8 +851,7 @@ class ProjectService:
         """Return registered project metadata without resolving or walking project trees."""
         available = []
         by_id = {
-            str(item.get("project_id")): item
-            for item in self.repository.list_records("project")
+            str(item.get("project_id")): item for item in self.repository.list_records("project")
         }
         for item in self.legacy.list():
             if item["project_id"] not in by_id:
@@ -864,9 +863,7 @@ class ProjectService:
                     "configured_by": "file",
                     "source_status": "available",
                 }
-        for item in sorted(
-            by_id.values(), key=lambda value: str(value.get("name", "")).casefold()
-        ):
+        for item in sorted(by_id.values(), key=lambda value: str(value.get("name", "")).casefold()):
             if item.get("source_status", "available") != "available":
                 continue
             if item.get("kind") in {"upload", "github"} and _source_expired(item):

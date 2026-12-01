@@ -8,6 +8,8 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy.engine import Connection
+
 from chinescan.core.capabilities import module_capabilities
 from chinescan.core.dashboard_alerts import DashboardAlerts
 from chinescan.core.storage.sqlite import SQLiteRepository
@@ -51,9 +53,7 @@ class DashboardIntelligence:
         findings: dict[str, list[dict[str, Any]]] = {
             str(module["name"]): [] for module in capabilities
         }
-        records_by_type = self.repository.list_record_types(
-            ["scan", "finding", "malware_analysis"]
-        )
+        records_by_type = self.repository.list_record_types(["scan", "finding", "malware_analysis"])
         for scan in records_by_type["scan"]:
             module = _module_for_scanner(str(scan.get("scanner", "")))
             if str(scan.get("status", "")).casefold() in {
@@ -222,12 +222,17 @@ class DashboardIntelligence:
         }
 
     def refresh_alerts(
-        self, extra_signals: list[dict[str, str]] | None = None
+        self,
+        extra_signals: list[dict[str, str]] | None = None,
+        *,
+        connection: Connection | None = None,
+        existing_fingerprints: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         repeated_signals = list(extra_signals or [])
         signals = list(repeated_signals)
         records_by_type = self.repository.list_record_types(
-            ["finding", "scan", "malware_analysis", "authorization_guard_block"]
+            ["finding", "scan", "malware_analysis", "authorization_guard_block"],
+            connection=connection,
         )
         for finding in records_by_type["finding"]:
             if str(finding.get("severity", "")).casefold() == "critical":
@@ -281,7 +286,9 @@ class DashboardIntelligence:
                         "module": str(record.get("module", "Security Dashboard"))[:80],
                     }
                 )
-        return self._persist_signals(signals, repeated_signals)
+        return self._persist_signals(
+            signals, repeated_signals, existing_fingerprints=existing_fingerprints
+        )
 
     def record_security_signal(self, signal: dict[str, str]) -> list[dict[str, Any]]:
         """Persist one server-generated security alert without scanning tenant records."""
@@ -290,7 +297,11 @@ class DashboardIntelligence:
         return self._persist_signals([signal], [signal])
 
     def _persist_signals(
-        self, signals: list[dict[str, str]], repeated_signals: list[dict[str, str]]
+        self,
+        signals: list[dict[str, str]],
+        repeated_signals: list[dict[str, str]],
+        *,
+        existing_fingerprints: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         if not signals:
             return []
@@ -304,18 +315,22 @@ class DashboardIntelligence:
         except (WorkerFailure, ValueError, TypeError):
             return []
         repeated_keys = {signal.get("key") for signal in repeated_signals}
-        return [
-            self.alerts.create_once(
-                item,
-                count_duplicate=any(
-                    str(item["fingerprint"]).endswith(":" + str(key))
-                    for key in repeated_keys
-                    if key
-                ),
+        created = []
+        for item in results:
+            if not isinstance(item, dict) or not item.get("fingerprint"):
+                continue
+            fingerprint = str(item["fingerprint"])
+            count_duplicate = any(
+                fingerprint.endswith(":" + str(key)) for key in repeated_keys if key
             )
-            for item in results
-            if isinstance(item, dict) and item.get("fingerprint")
-        ]
+            if (
+                existing_fingerprints is not None
+                and fingerprint in existing_fingerprints
+                and not count_duplicate
+            ):
+                continue
+            created.append(self.alerts.create_once(item, count_duplicate=count_duplicate))
+        return created
 
     @staticmethod
     def repeated_auth_signal(scope_key: str) -> dict[str, str]:

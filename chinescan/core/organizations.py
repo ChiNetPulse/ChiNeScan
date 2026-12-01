@@ -345,6 +345,8 @@ class OrganizationService:
                     )
                 )
             self.repository._local_operator_organization_id = org["id"]
+            if hasattr(self.repository, "_local_operator_user_id"):
+                self.repository._local_operator_user_id = user["id"]
             return user, org
 
     def get_active_user(self, user_id: str) -> dict[str, Any] | None:
@@ -397,8 +399,7 @@ class OrganizationService:
                 (
                     row
                     for row in active
-                    if row.slug == "chinescan-administration"
-                    and row.platform_role == "superuser"
+                    if row.slug == "chinescan-administration" and row.platform_role == "superuser"
                 ),
                 None,
             )

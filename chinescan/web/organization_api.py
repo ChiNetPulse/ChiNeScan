@@ -99,6 +99,7 @@ def create_organization_router(
     current_session: Any,
     require_csrf: Any,
     identity: IdentityService | None = None,
+    invalidate_authorization: Any | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api", tags=["organizations"])
 
@@ -178,6 +179,8 @@ def create_organization_router(
             raise _translate(exc) from None
         if not member:
             raise _not_found()
+        if invalidate_authorization is not None:
+            invalidate_authorization(payload.user_id)
         return member
 
     @router.get("/organizations/{organization_id}/members/{user_id}")
@@ -196,6 +199,8 @@ def create_organization_router(
         )
         if not member:
             raise _not_found()
+        if invalidate_authorization is not None:
+            invalidate_authorization(user_id)
         return member
 
     @router.patch(
