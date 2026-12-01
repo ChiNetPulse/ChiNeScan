@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -151,10 +152,12 @@ class DashboardIntelligence:
                 raise WorkerFailure("Scoring worker returned an invalid result.")
             return [dict(result) for result in results if isinstance(result, dict)]
         except (WorkerFailure, ValueError, TypeError):
-            return [self._unavailable_score(item) for item in inputs]
+            # This formula operates only on the persisted inputs assembled above;
+            # keep dashboard scoring useful if the isolated Rust worker is absent.
+            return [self._fallback_score(item) for item in inputs]
 
     @staticmethod
-    def _unavailable_score(item: dict[str, Any]) -> dict[str, Any]:
+    def _fallback_score(item: dict[str, Any]) -> dict[str, Any]:
         completed = int(item.get("checks_completed", 0) or 0)
         total = max(completed, int(item.get("checks_total", completed) or 0))
         not_assessed = total - completed
@@ -185,9 +188,16 @@ class DashboardIntelligence:
                 }
             )
         finding_penalty = min(100.0, sum(item["penalty"] for item in breakdown))
+        raw_score = 100 - finding_penalty - coverage_penalty
+        score = min(100, max(0, math.floor(raw_score + 0.5))) if completed > 0 else None
+        explanation = (
+            f"Scored {score}/100 from persisted assessment inputs."
+            if score is not None
+            else "Not scored: no checks have completed."
+        )
         return {
             "module": item["module"],
-            "score": None,
+            "score": score,
             "checks_completed": completed,
             "checks_total": total,
             "checks_not_assessed": not_assessed,
@@ -196,10 +206,16 @@ class DashboardIntelligence:
             "finding_penalty": finding_penalty,
             "findings": breakdown,
             "formula": SCORE_FORMULA,
-            "inputs": {**item, "reason": "scoring_worker_unavailable"},
+            "inputs": {
+                **item,
+                "reason": (
+                    "Native scoring worker unavailable; persisted inputs scored "
+                    "with the same local formula."
+                ),
+            },
             "why_this_score": (
-                "Not scored: the isolated scoring engine is unavailable. "
-                f"Based on {completed} checks, {not_assessed} not assessed."
+                f"{explanation} Based on {completed} checks, "
+                f"{not_assessed} not assessed."
             ),
         }
 

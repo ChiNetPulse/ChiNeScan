@@ -18,6 +18,7 @@ describe('log jobs workspace registry status', () => {
   ])('shows the %s registry state', async (status, heading, reason) => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const path = String(input);
+      if (path === '/api/projects') return response([]);
       if (path === '/api/log/sources') return response([]);
       if (path === '/api/log/sources/status') return response({ status, reason });
       if (path.startsWith('/api/log/jobs')) return response({ items: [], total: 0, limit: 50, offset: 0 });
@@ -27,5 +28,30 @@ describe('log jobs workspace registry status', () => {
     render(<LogJobsWorkspace onUnauthorized={unauthorized}/>);
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
     expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  it('selects an approved Projects entry for project scoped log locations', async () => {
+    const project = {
+      project_id: 'project-1', project_identity_id: 'identity-1', source_version: 1,
+      name: 'approved-app', kind: 'upload', configured_by: 'dashboard', origin_label: 'This device',
+      created_at: '', last_scan: null, last_scan_refs: [], source_status: 'available',
+      recent_jobs: [], malware_jobs: [], findings_count: 0, findings: [], linked_cases: [],
+      recent_scans: [], log_locations: [], log_alerts: [], log_events: [], log_timeline: [],
+    };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === '/api/projects') return response([project]);
+      if (path === '/api/projects/project-1') return response(project);
+      if (path === '/api/log/sources') return response([]);
+      if (path === '/api/log/sources/status') return response({ status: 'empty', reason: 'No configured sources.' });
+      if (path.startsWith('/api/log/jobs')) return response({ items: [], total: 0, limit: 50, offset: 0 });
+      if (path.startsWith('/api/cases?')) return response({ items: [], total: 0, limit: 20, offset: 0 });
+      throw new Error(`Unexpected call: ${path}`);
+    });
+
+    render(<LogJobsWorkspace onUnauthorized={unauthorized}/>);
+    expect(await screen.findByLabelText('Approved project for log analysis')).toHaveValue('project-1');
+    expect(await screen.findByRole('heading', { name: 'Log locations' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/projects/project-1', expect.anything());
   });
 });

@@ -79,8 +79,10 @@ def test_expired_sources_are_removed_but_active_projects_are_retained(
     manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
     expired_root = projects.managed_upload_directory / "expired"
     active_root = projects.managed_upload_directory / "active"
+    malware_root = projects.managed_upload_directory / "malware-active"
     expired_root.mkdir()
     active_root.mkdir()
+    malware_root.mkdir()
     expires_at = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
     repository.save(
         "project",
@@ -104,13 +106,31 @@ def test_expired_sources_are_removed_but_active_projects_are_retained(
             "root": str(active_root),
         },
     )
+    repository.save(
+        "project",
+        "malware-active-project",
+        {
+            "project_id": "malware-active-project",
+            "kind": "upload",
+            "source_status": "available",
+            "source_expires_at": expires_at,
+            "root": str(malware_root),
+        },
+    )
     repository.save("code_job", "active-job", {"project_id": "active-project", "status": "running"})
+    repository.save(
+        "project_malware_job",
+        "active-malware-job",
+        {"project_id": "malware-active-project", "status": "running"},
+    )
 
     assert manager.cleanup_expired_sources() == 1
     assert not expired_root.exists()
     assert active_root.exists()
+    assert malware_root.exists()
     assert repository.get("project", "expired-project")["source_status"] == "expired"
     assert repository.get("project", "active-project")["source_status"] == "available"
+    assert repository.get("project", "malware-active-project")["source_status"] == "available"
 
     repository.save(
         "project",
@@ -124,6 +144,34 @@ def test_expired_sources_are_removed_but_active_projects_are_retained(
         },
     )
     assert manager.cleanup_expired_sources() == 0
+
+
+def test_expired_source_deletion_failure_stays_retryable(
+    repository, tmp_path: Path, monkeypatch
+) -> None:
+    projects = FakeProjects(tmp_path)
+    manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
+    root = projects.managed_upload_directory / "retry"
+    root.mkdir()
+    repository.save(
+        "project",
+        "retry-project",
+        {
+            "project_id": "retry-project",
+            "kind": "upload",
+            "source_status": "available",
+            "source_expires_at": (datetime.now(UTC) - timedelta(seconds=1)).isoformat(),
+            "root": str(root),
+        },
+    )
+    monkeypatch.setattr(
+        "chinescan.core.upload_sessions.shutil.rmtree",
+        lambda _path: (_ for _ in ()).throw(OSError("disk busy")),
+    )
+
+    assert manager.cleanup_expired_sources() == 0
+    assert root.exists()
+    assert repository.get("project", "retry-project")["source_status"] == "available"
 
 
 def test_cleanup_cycle_logs_failures_and_retries(

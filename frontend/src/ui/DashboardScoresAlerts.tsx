@@ -11,15 +11,16 @@ export function DashboardScoresAlerts({ onNavigate, onUnauthorized }: { onNaviga
   const [working, setWorking] = useState('');
   const refreshRef = useRef<() => void>(() => undefined);
   const load = useCallback(async () => {
-    try {
-      const [scoreRows, alertRows] = await Promise.all([api.dashboardScores(), api.alerts()]);
-      setScores(scoreRows); setAlerts(alertRows); setError('');
-    } catch (reason) {
-      if (reason instanceof UnauthorizedError) onUnauthorized();
-      else setError('Scores or alerts could not be loaded. Retry this view.');
-    } finally {
-      setLoaded(true);
-    }
+    const [scoreResult, alertResult] = await Promise.allSettled([api.dashboardScores(), api.alerts()]);
+    const failures: string[] = [];
+    if (scoreResult.status === 'fulfilled') setScores(scoreResult.value);
+    else if (scoreResult.reason instanceof UnauthorizedError) onUnauthorized();
+    else failures.push('Module scores could not be loaded.');
+    if (alertResult.status === 'fulfilled') setAlerts(alertResult.value);
+    else if (alertResult.reason instanceof UnauthorizedError) onUnauthorized();
+    else failures.push('Alerts could not be loaded.');
+    setError(failures.join(' '));
+    setLoaded(true);
   }, [onUnauthorized]);
   refreshRef.current = () => { void load(); };
   useEffect(() => { void load(); }, [load]);

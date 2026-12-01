@@ -58,11 +58,13 @@ class CodeJobManager:
         queue_limit: int = 4,
         reports_dir: Path | None = None,
         bounds: ScanBounds | None = None,
+        execution_gate: threading.Semaphore | None = None,
     ) -> None:
         self.repository, self.lock, self.registry = repository, lock, registry
         self.queue_limit = queue_limit
         self.reports_dir = reports_dir
         self.bounds = bounds
+        self.execution_gate = execution_gate or threading.Semaphore(1)
         self._condition = threading.Condition()
         self._queue: deque[str] = deque()
         self._thread: threading.Thread | None = None
@@ -142,8 +144,11 @@ class CodeJobManager:
             job = self.get(job_id)
             if job is None:
                 continue
+            acquired = False
             try:
                 _name, root = self.registry.resolve(job["project_id"])
+                self.execution_gate.acquire()
+                acquired = True
                 _transition(job, "running")
                 self._save(job)
                 result = CodeScanService(
@@ -188,6 +193,9 @@ class CodeJobManager:
                     else "Assessment failed; details were withheld."
                 )
                 logger.exception("code_assessment_failed", extra={"job_id": job.get("job_id")})
+            finally:
+                if acquired:
+                    self.execution_gate.release()
             self._save(job)
 
     def _save(self, item: dict[str, Any]) -> None:

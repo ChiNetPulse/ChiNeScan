@@ -244,10 +244,12 @@ class LogJobManager:
         *,
         queue_limit: int = 4,
         project_locations: LogLocationService | None = None,
+        execution_gate: threading.Semaphore | None = None,
     ) -> None:
         self.repository, self.lock, self.registry = repository, lock, registry
         self.queue_limit = queue_limit
         self.project_locations = project_locations
+        self.execution_gate = execution_gate or threading.Semaphore(1)
         self._condition = threading.Condition()
         self._queue: deque[str] = deque()
         self._thread: threading.Thread | None = None
@@ -364,6 +366,7 @@ class LogJobManager:
             job = self.get(job_id)
             if job is None:
                 continue
+            acquired = False
             try:
                 project_id = job.get("project_id")
                 if project_id:
@@ -386,6 +389,8 @@ class LogJobManager:
                         raise LogSourceError(
                             "Approved log source contains a linked or unsafe path entry."
                         )
+                self.execution_gate.acquire()
+                acquired = True
                 job.update(status="running", started_at=_now())
                 self._save(job)
                 results = [
@@ -431,6 +436,9 @@ class LogJobManager:
                 if isinstance(exc, ProjectError):
                     job["error_code"] = exc.code
                 logger.exception("log_analysis_failed", extra={"job_id": job.get("job_id")})
+            finally:
+                if acquired:
+                    self.execution_gate.release()
             self._save(job)
 
     def _save(self, job: dict[str, Any]) -> None:

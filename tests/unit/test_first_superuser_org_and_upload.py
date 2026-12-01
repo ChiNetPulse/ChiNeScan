@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -263,16 +264,70 @@ def test_upload_folder_filters_secrets_validates_paths_and_cleans_up(
         assert code_projects.status_code == 200
         assert any(p["project_id"] == project_id for p in code_projects.json())
 
-        # DELETE returns 200 {"status": "removed"} and cleans up the upload dir.
+        # Expired sources stay in history, disappear from assessment selection, and
+        # can be re-uploaded as a new version under the same project identity.
+        with application.state.repository.local_operator_context():
+            project_record = application.state.repository.get("project", project_id)
+            assert project_record is not None
+            project_record["source_expires_at"] = (
+                datetime.now(UTC) - timedelta(seconds=1)
+            ).isoformat()
+            application.state.repository.save("project", project_id, project_record)
+            assert application.state.upload_sessions.cleanup_expired_sources() == 1
+            assert (
+                application.state.repository.get("project", project_id)["source_status"]
+                == "expired"
+            )
+        assert not upload_dir.exists()
+        assert not any(
+            item["project_id"] == project_id for item in client.get("/api/code/projects").json()
+        )
+        historical = client.get(f"/api/projects/{project_id}")
+        assert historical.status_code == 200
+        assert historical.json()["source_status"] == "expired"
+        rejected = client.post(
+            "/api/code/jobs",
+            json={"project_id": project_id},
+            headers=headers,
+        )
+        assert rejected.status_code == 422
+
+        newer = client.post(
+            "/api/projects/upload-folder",
+            json={
+                "name": "my-app",
+                "approved": True,
+                "files": [
+                    {
+                        "path": "src/app.py",
+                        "content_base64": base64.b64encode(b"def newer(): return 2\n").decode(),
+                    }
+                ],
+            },
+            headers=headers,
+        )
+        assert newer.status_code == 201, newer.text
+        newer_record = newer.json()
+        assert newer_record["project_id"] != project_id
+        assert newer_record["project_identity_id"] == project_id
+        assert newer_record["source_version"] == 2
+        assert any(
+            item["project_id"] == newer_record["project_id"]
+            and item["display_name"] == "my-app (v2)"
+            for item in client.get("/api/code/projects").json()
+        )
+
+        newer_dir = db_path.parent / "uploads" / newer_record["project_id"]
+        # DELETE returns 200 and cleans up only the current version's source folder.
         deleted = client.request(
             "DELETE",
-            f"/api/projects/{project_id}",
+            f"/api/projects/{newer_record['project_id']}",
             json={"confirmation": "my-app"},
             headers=headers,
         )
         assert deleted.status_code == 200
         assert deleted.json() == {"status": "removed"}
-        assert not upload_dir.exists()
+        assert not newer_dir.exists()
 
 
 def test_rls_gated_superuser_lookup_caches_ids_and_cleans_worker_context(

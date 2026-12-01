@@ -41,6 +41,21 @@ def _name_key(value: str) -> str:
     return unicodedata.normalize("NFKC", value).strip().casefold()
 
 
+def _source_expired(item: dict[str, Any], now: datetime | None = None) -> bool:
+    if item.get("source_status") == "expired":
+        return True
+    expiry = item.get("source_expires_at")
+    if not expiry:
+        return False
+    try:
+        expires_at = datetime.fromisoformat(str(expiry))
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        return expires_at <= (now or datetime.now(UTC))
+    except (TypeError, ValueError):
+        return False
+
+
 def _canonical_directory(value: str | Path) -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute():
@@ -315,10 +330,12 @@ class ProjectService:
         normalized = unicodedata.normalize("NFKC", name).strip()
         if not 1 <= len(normalized) <= 120 or any(ord(char) < 32 for char in normalized):
             raise ProjectError("invalid_name", "Project name must be 1 to 120 characters.")
-        if any(
-            _name_key(str(item.get("name", ""))) == _name_key(normalized)
+        same_name = [
+            item
             for item in self._all_internal_and_file()
-        ):
+            if _name_key(str(item.get("name", ""))) == _name_key(normalized)
+        ]
+        if any(item.get("kind") != "upload" or not _source_expired(item) for item in same_name):
             raise ProjectError("duplicate_name", "A project with that name already exists.")
         if not files:
             raise ProjectError("empty_folder", "The selected folder contains no files.")
@@ -399,6 +416,18 @@ class ProjectService:
             )
 
         project_id = str(uuid.uuid4())
+        previous_versions = [item for item in same_name if item.get("kind") == "upload"]
+        identity_id = (
+            str(
+                previous_versions[0].get("project_identity_id")
+                or previous_versions[0]["project_id"]
+            )
+            if previous_versions
+            else project_id
+        )
+        version = (
+            max((int(item.get("source_version", 1)) for item in previous_versions), default=0) + 1
+        )
         self.managed_upload_directory.mkdir(parents=True, exist_ok=True)
         managed_root = _canonical_directory(self.managed_upload_directory)
         project_dir = managed_root / project_id
@@ -424,6 +453,8 @@ class ProjectService:
             "created_at": _now(),
             "source_expires_at": (datetime.now(UTC) + timedelta(hours=24)).isoformat(),
             "source_status": "available",
+            "project_identity_id": identity_id,
+            "source_version": version,
             "last_scan_refs": [],
             "file_count": len(validated),
             "excluded_count": excluded_count,
@@ -729,9 +760,14 @@ class ProjectService:
         elif item.get("kind") == "upload" and self.managed_upload_directory is not None:
             try:
                 managed = _canonical_directory(self.managed_upload_directory)
-                candidate = _canonical_directory(Path(str(item.get("root", ""))))
-                candidate.relative_to(managed)
-                if candidate.parent == managed and candidate.is_dir():
+                raw_candidate = Path(str(item.get("root", ""))).absolute()
+                if raw_candidate.exists():
+                    if _has_link_component(raw_candidate):
+                        raise ValueError("managed upload contains a link")
+                    candidate = _canonical_directory(raw_candidate)
+                    candidate.relative_to(managed)
+                    if candidate.parent != managed:
+                        raise ValueError("managed upload escaped its storage root")
                     shutil.rmtree(candidate)
             except (OSError, RuntimeError, ValueError, ProjectError) as exc:
                 raise ProjectError(
@@ -762,6 +798,20 @@ class ProjectService:
             configured_by = "file"
         else:
             name, root = str(item["name"]), Path(str(item["root"]))
+        if item is not None and item.get("kind") in {"upload", "github"}:
+            if item.get("source_status") != "available" or _source_expired(item):
+                code = "source_expired" if _source_expired(item) else "source_unavailable"
+                raise ProjectError(
+                    code, "The project source is no longer available for a new assessment."
+                )
+            expiry = item.get("source_expires_at")
+            if expiry:
+                try:
+                    datetime.fromisoformat(str(expiry))
+                except ValueError as exc:
+                    raise ProjectError(
+                        "source_unavailable", "The project retention state is invalid."
+                    ) from exc
         if item is not None and item.get("kind") == "github":
             decision = self._github_decision(root, item)
         elif item is not None and item.get("kind") == "upload":
@@ -798,10 +848,23 @@ class ProjectService:
 
     def code_projects(self) -> builtins.list[dict[str, str]]:
         """Legacy response shape retained for the existing Code assessments page."""
-        return [
-            {"project_id": str(item["project_id"]), "display_name": str(item["name"])}
-            for item in self.list()
-        ]
+        available = []
+        for item in self.list():
+            try:
+                self.resolve(str(item["project_id"]))
+            except ProjectError:
+                continue
+            available.append(
+                {
+                    "project_id": str(item["project_id"]),
+                    "display_name": (
+                        f"{item['name']} (v{item['source_version']})"
+                        if int(item.get("source_version", 1)) > 1
+                        else str(item["name"])
+                    ),
+                }
+            )
+        return available
 
     def _stored(self, project_id: str) -> dict[str, Any] | None:
         return next(
@@ -828,6 +891,10 @@ class ProjectService:
 
     @staticmethod
     def _summary(item: dict[str, Any]) -> dict[str, Any]:
+        source_status = str(item.get("source_status", "available"))
+        expiry = item.get("source_expires_at")
+        if source_status == "available" and _source_expired(item):
+            source_status = "expired"
         summary: dict[str, Any] = {
             "project_id": str(item["project_id"]),
             "name": str(item["name"]),
@@ -839,8 +906,10 @@ class ProjectService:
             "last_scan": item.get("last_scan_refs", [None])[0]
             if item.get("last_scan_refs")
             else None,
-            "source_status": str(item.get("source_status", "available")),
-            "source_expires_at": item.get("source_expires_at"),
+            "source_status": source_status,
+            "source_expires_at": expiry,
+            "project_identity_id": str(item.get("project_identity_id", item["project_id"])),
+            "source_version": int(item.get("source_version", 1)),
         }
         if item.get("kind") == "github":
             summary.update(

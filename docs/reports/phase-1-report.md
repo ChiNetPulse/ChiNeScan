@@ -2105,4 +2105,40 @@ The one passing governed chain-provider integration case in `test_log_evidence.p
 The separately referenced “Stage 6” artifact was not found in tracked project files or the repository file search, so its tracked-versus-temporary status could not be established. No replacement document was created. Its acceptance summary should use the current approval lifecycle above and the verified test evidence in this section.
 
 \n
+## Production repair verification — 2026-12-01
+
+This run records local verification for project workflow integration and the production repair
+changes in `C:\GitHub\Chinescan`. Python commands used the required Python 3.12 launcher. The
+application was not connected to or deployed on a production server; no commit or push was made.
+
+| Command | Exit | Exact result |
+| --- | ---: | --- |
+| `py -3.12 -m ruff check chinescan/web/code_jobs.py chinescan/web/log_jobs.py chinescan/web/app.py chinescan/core/malware_project_scan.py` | 0 | `All checks passed!` |
+| `py -3.12 -m pytest tests/unit/test_code_jobs.py tests/unit/test_log_jobs.py tests/unit/test_malware_project_scan.py -q` | 0 | `39 passed, 35 warnings in 97.51s` |
+| `py -3.12 -m ruff check chinescan/core/projects.py chinescan/core/upload_sessions.py chinescan/core/dashboard_intelligence.py tests/unit/test_upload_sessions.py tests/unit/test_first_superuser_org_and_upload.py tests/unit/test_dashboard_alerts.py` | 0 | `All checks passed!` |
+| `py -3.12 -m pytest tests/unit/test_upload_sessions.py tests/unit/test_first_superuser_org_and_upload.py::test_upload_folder_filters_secrets_validates_paths_and_cleans_up tests/unit/test_dashboard_alerts.py -q` | 0 | `12 passed, 13 warnings in 33.78s` |
+| `py -3.12 -m pytest tests/unit/test_malware_project_scan.py tests/unit/test_log_jobs.py tests/unit/test_projects.py::test_project_logs_api_end_to_end tests/unit/test_github_import.py -q` | 0 | `106 passed, 54 warnings in 187.56s` |
+| `py -3.12 -m pytest tests/unit/test_projects.py tests/unit/test_tenant_repository_security.py tests/unit/test_authorization_matrix_complete.py -q` | 0 | `43 passed, 49 warnings in 174.65s` |
+| `npm run typecheck` | 0 | TypeScript check succeeded. |
+| `npx vitest run src/ui/MalwareWorkspace.test.tsx src/ui/LogJobsWorkspace.test.tsx src/ui/ProjectMalware.test.tsx src/ui/ProjectsWorkspace.test.tsx src/ui/DashboardScoresAlerts.test.tsx src/ui/TerminalBackdrop.test.tsx src/ui/scene-performance.test.ts` | 0 | `7` files and `34` tests passed. |
+| `npm run build` | 0 | TypeScript build, Vite production build, and strict-CSP asset check passed. Vite reported the existing bundle-size advisory for the 568.44 kB globe scene chunk. |
+| `git diff --check` | 0 | No whitespace errors. Git emitted only line-ending normalization notices for CRLF files. |
+
+Warnings in pytest were deprecation/reflection and Windows temporary-directory cleanup warnings; all
+listed tests passed. GitHub import checks used the test transport. The shared Code/Log/Malware
+execution gate was verified through the focused job-manager suites; it limits in-process project
+scan concurrency to one, while each manager retains its bounded queue. No production runtime,
+resource profile, live domain posture check, external service, or deployment was exercised.
+
+### Workflow coverage matrix
+
+| Area | Integrated behavior | Verification |
+| --- | --- | --- |
+| Code assessment | Uses the shared project registry and rejects expired upload sources. | Code job and project API suites. |
+| Malware triage | Can select an approved project; scans remain static and are disabled for expired sources. | Malware workspace and malware project scan suites. |
+| Log analysis | Can select an approved project and analyze its configured log locations. | Log workspace and log job/project API suites. |
+| Upload retention | Expired sources are hidden from new assessments, remain addressable as history, and can be replaced by a versioned upload. | Upload session and project upload suites. |
+| Resource limits | Code, project Log, and project Malware jobs share one in-process execution permit; queues remain bounded. | Job manager suites; no 1 GB production load test was run. |
+| Dashboard score | Local formula fallback reports an actual computed score when isolated scoring is unavailable. | Dashboard alert tests. |
+| Globe UI | Shared globe scene includes coarse continents, orbital paths, navigation symbols, mobile geometry reduction, and reduced-motion/WebGL fallbacks. | Scene and performance tests; production browser/device matrix not run. |
 \n

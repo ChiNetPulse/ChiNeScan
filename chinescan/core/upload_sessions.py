@@ -13,7 +13,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import uuid4
 
-from chinescan.core.projects import ProjectError, ProjectService
+from chinescan.core.projects import (
+    ProjectError,
+    ProjectService,
+    _has_link_component,
+    safe_project_tree,
+)
 from chinescan.core.storage.sqlite import SQLiteRepository
 
 MAX_FILES = 2_000
@@ -298,45 +303,88 @@ class UploadSessionManager:
     def cleanup_expired_sources(self) -> int:
         removed = 0
         now = datetime.now(UTC)
-        active = {
-            str(job.get("project_id"))
-            for job in self.repository.list_records("code_job")
-            if job.get("status") in {"queued", "running"}
-        }
-        active.update(
-            str(job.get("project_id"))
-            for job in self.repository.list_records("log_job")
-            if job.get("status") in {"queued", "running"}
-        )
+        active = self._active_project_ids()
+        candidates = []
         for item in self.repository.list_records("project"):
-            if (
-                item.get("kind") not in {"upload", "github"}
-                or item.get("source_status") != "available"
-            ):
+            if item.get("kind") not in {"upload", "github"} or item.get("source_status") not in {
+                "available",
+                "cleaning",
+            }:
                 continue
             try:
-                expired = datetime.fromisoformat(str(item.get("source_expires_at"))) <= now
+                expires_at = datetime.fromisoformat(str(item.get("source_expires_at")))
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=UTC)
+                expired = expires_at <= now
             except (TypeError, ValueError):
                 continue
-            if not expired or str(item.get("project_id")) in active:
+            if expired and str(item.get("project_id")) not in active:
+                candidates.append(item)
+
+        # Keep each maintenance pass bounded, even when a deployment has accumulated
+        # many old projects while the service was offline.
+        for item in candidates[:25]:
+            project_id = str(item.get("project_id", ""))
+            if not project_id:
                 continue
-            root = Path(str(item.get("root", ""))).resolve(strict=False)
+            item["source_status"] = "cleaning"
+            self.repository.save("project", project_id, item)
+            # Closing the race with a job submitted just before the cleaning state
+            # became visible: resolvers reject new jobs once this state is persisted.
+            if project_id in self._active_project_ids():
+                item["source_status"] = "available"
+                self.repository.save("project", project_id, item)
+                continue
+
+            root = Path(str(item.get("root", ""))).absolute()
             managed = (
                 self.projects.managed_upload_directory
                 if item.get("kind") == "upload"
                 else self.projects.managed_import_directory
             )
             if managed is None:
+                item["source_status"] = "available"
+                self.repository.save("project", project_id, item)
                 continue
             managed = managed.resolve(strict=False)
-            if root == managed or managed not in root.parents or root.parent != managed:
+            if (
+                root == managed
+                or managed not in root.parents
+                or root.parent != managed
+                or _has_link_component(root)
+            ):
+                item["source_status"] = "available"
+                self.repository.save("project", project_id, item)
+                _LOGGER.warning(
+                    "project_source_cleanup_failed", extra={"operation": "path_validation"}
+                )
                 continue
-            if root.exists():
-                shutil.rmtree(root, ignore_errors=True)
+
+            try:
+                if root.exists():
+                    if not safe_project_tree(root):
+                        raise OSError("unsafe project tree")
+                    shutil.rmtree(root)
+            except OSError:
+                item["source_status"] = "available"
+                self.repository.save("project", project_id, item)
+                _LOGGER.warning(
+                    "project_source_cleanup_failed", extra={"operation": "remove_source"}
+                )
+                continue
             item["source_status"] = "expired"
             self.repository.save("project", str(item["project_id"]), item)
             removed += 1
         return removed
+
+    def _active_project_ids(self) -> set[str]:
+        active_types = ("code_job", "log_job", "project_malware_job")
+        return {
+            str(job.get("project_id"))
+            for record_type in active_types
+            for job in self.repository.list_records(record_type)
+            if job.get("status") in {"queued", "running"} and job.get("project_id")
+        }
 
     def _remove(self, record: dict[str, Any]) -> None:
         directory = Path(str(record.get("staging_directory", ""))).resolve(strict=False)

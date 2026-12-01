@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, UnauthorizedError } from '../api';
-import type { ApprovedFolder, CaseSummary, LogAlert, LogEvent, LogJob, LogSource, LogSourceRegistryStatus, LogTimeline, Page } from '../types';
+import type { ApprovedFolder, CaseSummary, LogAlert, LogEvent, LogJob, LogSource, LogSourceRegistryStatus, LogTimeline, Page, ProjectDetail, ProjectSummary } from '../types';
 import { FolderApprovalPicker } from './FolderApprovalPicker';
+import { ProjectLogs } from './ProjectsWorkspace';
 
 export function LogJobsWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [sources, setSources] = useState<LogSource[]>([]);
@@ -25,6 +26,10 @@ export function LogJobsWorkspace({ onUnauthorized }: { onUnauthorized: () => voi
   const [timelineOffset, setTimelineOffset] = useState(0);
   const [alertSeverity, setAlertSeverity] = useState('');
   const [eventSource, setEventSource] = useState('');
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [projectId, setProjectId] = useState('');
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [projectError, setProjectError] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -34,6 +39,39 @@ export function LogJobsWorkspace({ onUnauthorized }: { onUnauthorized: () => voi
     } catch (reason) { if (reason instanceof UnauthorizedError) onUnauthorized(); else setError(reason instanceof Error ? reason.message : 'Unable to load log analyses.'); }
   }, [onUnauthorized]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let mounted = true;
+    void api.projects().then((items) => {
+      if (!mounted) return;
+      setProjects(items);
+      setProjectId((current) => items.some((item) => item.project_id === current) ? current : items[0]?.project_id ?? '');
+      setProjectError('');
+    }).catch((reason: unknown) => {
+      if (!mounted) return;
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else setProjectError(reason instanceof Error ? reason.message : 'Approved projects could not be loaded.');
+    });
+    return () => { mounted = false; };
+  }, [onUnauthorized]);
+  useEffect(() => {
+    if (!projectId) { setProject(null); return; }
+    let mounted = true;
+    setProject(null);
+    void api.project(projectId).then((value) => { if (mounted) { setProject(value); setProjectError(''); } }).catch((reason: unknown) => {
+      if (!mounted) return;
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else { setProject(null); setProjectError(reason instanceof Error ? reason.message : 'Project details could not be loaded.'); }
+    });
+    return () => { mounted = false; };
+  }, [projectId, onUnauthorized]);
+  const refreshProject = useCallback(async () => {
+    if (!projectId) return;
+    try { setProject(await api.project(projectId)); }
+    catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else setProjectError(reason instanceof Error ? reason.message : 'Project details could not be refreshed.');
+    }
+  }, [onUnauthorized, projectId]);
   const active = jobs?.items.some((job) => job.status === 'queued' || job.status === 'running') ?? false;
   useEffect(() => { if (!active) return; const timer = window.setTimeout(() => void load(), 2000); return () => window.clearTimeout(timer); }, [active, jobs, load]);
 
@@ -89,6 +127,12 @@ export function LogJobsWorkspace({ onUnauthorized }: { onUnauthorized: () => voi
   return <section className="panel table-panel" aria-label="Log analysis">
     <div className="panel-heading"><div><h2>Local log analysis</h2><p>Configured local sources · bounded read-only ingestion · no uploads</p></div><span className="data-chip">Operator configured</span></div>
     {error && <div className="alert-error" role="alert"><span>!</span><div><strong>Log analysis</strong><p>{error}</p></div></div>}{notice && <p role="status" className="case-notice">{notice}</p>}
+    <section aria-label="Approved project logs">
+      <label className="project-picker-label">Approved project<select aria-label="Approved project for log analysis" value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">Select a project</option>{projects.map((item) => <option key={item.project_id} value={item.project_id}>{item.name}{item.source_version && item.source_version > 1 ? ` · v${item.source_version}` : ''}{item.source_status && item.source_status !== 'available' ? ` (${item.source_status})` : ''}</option>)}</select></label>
+      {projectError && <p role="alert" className="alert-error">{projectError}</p>}
+      {project && <ProjectLogs key={project.project_id} projectId={project.project_id} locations={project.log_locations ?? []} sourceAvailable={project.source_status !== 'expired' && project.source_status !== 'cleaning' && project.source_status !== 'unavailable'} onUnauthorized={onUnauthorized} onChanged={refreshProject}/>}
+      {!projectId && !projectError && <p className="empty-copy">No approved projects are available. Add a project in Projects to configure project log locations.</p>}
+    </section>
     <form onSubmit={start} className="job-start-form"><label htmlFor="approved-log-source">Approved log source</label><select id="approved-log-source" value={selectedSource} onChange={(event) => setSelectedSource(event.target.value)} required><option value="">Select a source</option>{sources.map((source) => <option key={source.source_id} value={source.source_id}>{source.display_name}</option>)}</select><button className="primary-button" disabled={!selectedSource || busy || sources.length === 0}>{busy ? 'Starting…' : 'Analyze logs'}</button></form>
     <div className="project-actions"><button className="secondary-button" onClick={() => setFolderPickerOpen(true)}>Select folder</button>{approvedFolder && <><span role="status">Approved log folder: {approvedFolder.name}</span><button className="primary-button" disabled={busy || !approvedFolder.log_location_id} onClick={() => void analyzeApprovedFolder()}>{busy ? 'Starting…' : 'Analyze selected folder'}</button></>}</div>
     {!sources.length && <div className="empty-state"><h3>{registryStatus?.status === 'missing' ? 'Registry file not found' : registryStatus?.status === 'unreadable' ? 'Registry file is unreadable' : registryStatus?.status === 'invalid' ? 'Registry file is invalid' : registryStatus?.status === 'empty' ? 'Registry is valid but has no sources' : 'No approved log sources'}</h3><p>{registryStatus?.reason ?? 'Configure sources in the operator log-source file, then reload this page.'}</p></div>}

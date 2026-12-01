@@ -931,12 +931,15 @@ def create_app(
     }
     governed_domain_worker.adapters = execution_governance.adapters
     log_location_service = LogLocationService(repository, project_service)
+    project_scan_gate = threading.Semaphore(1)
     log_jobs = LogJobManager(
-        repository, db_lock, log_registry, project_locations=log_location_service
+        repository, db_lock, log_registry, project_locations=log_location_service,
+        execution_gate=project_scan_gate,
     )
     malware_acknowledgements = MalwareAcknowledgements(repository)
     project_malware_jobs = ProjectMalwareJobs(
-        repository, ProjectMalwareScanner(repository, project_service, active_settings)
+        repository, ProjectMalwareScanner(repository, project_service, active_settings),
+        execution_gate=project_scan_gate,
     )
     github_imports = GitHubImportService(
         repository,
@@ -950,6 +953,7 @@ def create_app(
         db_lock,
         project_service,
         reports_dir=active_settings.reports_dir,
+        execution_gate=project_scan_gate,
         bounds=ScanBounds(
             max_files=active_settings.max_files,
             max_total_bytes=active_settings.max_total_bytes,

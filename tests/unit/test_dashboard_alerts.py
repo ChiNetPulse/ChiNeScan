@@ -99,6 +99,27 @@ def test_malware_triage_is_scored_and_persisted_alert_refresh_is_idempotent(
     repository.close()
 
 
+def test_scoring_fallback_uses_persisted_inputs_and_keeps_empty_state_honest():
+    scored = DashboardIntelligence._fallback_score(
+        {
+            "module": "Code Assessment",
+            "checks_completed": 1,
+            "checks_total": 2,
+            "findings": [{"severity": "high", "confidence": 0.8, "age_days": 0}],
+        }
+    )
+    assert scored["score"] == 55
+    assert scored["checks_completed"] == 1
+    assert scored["finding_penalty"] == 20
+    assert "persisted assessment inputs" in scored["why_this_score"]
+
+    empty = DashboardIntelligence._fallback_score(
+        {"module": "Log Analysis", "checks_completed": 0, "checks_total": 0, "findings": []}
+    )
+    assert empty["score"] is None
+    assert "no checks have completed" in empty["why_this_score"]
+
+
 def test_security_signal_persists_without_tenant_repository_access(tmp_path):
     repository, alerts = _service(tmp_path)
     intelligence = DashboardIntelligence(repository, alerts)
@@ -118,8 +139,8 @@ def test_security_signal_persists_without_tenant_repository_access(tmp_path):
     repository.close()
 
 
-def test_unavailable_scoring_engine_still_returns_inputs_and_a_breakdown():
-    result = DashboardIntelligence._unavailable_score(
+def test_python_score_fallback_uses_persisted_inputs_and_a_breakdown():
+    result = DashboardIntelligence._fallback_score(
         {
             "module": "Code Assessment",
             "checks_completed": 1,
@@ -127,7 +148,7 @@ def test_unavailable_scoring_engine_still_returns_inputs_and_a_breakdown():
             "findings": [{"severity": "critical", "confidence": 0.8, "age_days": 60}],
         }
     )
-    assert result["score"] is None
+    assert result["score"] == 51
     assert result["checks_not_assessed"] == 2
     assert result["findings"][0]["penalty"] == 16.0
     assert result["inputs"]["findings"][0]["severity"] == "critical"
