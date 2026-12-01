@@ -2158,7 +2158,7 @@ class SQLiteRepository(Repository):
                 )
         if group_by not in allowed_groups.get(record_type, set()):
             raise ValueError("record summary field is not allowed")
-        field = func.json_extract(records.c.payload, f"$.{group_by}")
+        field = records.c.payload[group_by].as_string()
         conditions = [records.c.record_type == record_type]
         owner = self._owned_record()
         conditions.append(owner)

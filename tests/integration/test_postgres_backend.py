@@ -16,8 +16,12 @@ def test_postgres_backend_connects_to_reviewed_baseline(tmp_path):
 
     url = os.environ.get("CHINESCAN_TEST_POSTGRES_URL")
     if not url:
+        if os.environ.get("CI"):
+            pytest.fail("CI must provide CHINESCAN_TEST_POSTGRES_URL for PostgreSQL acceptance.")
         pytest.skip("Set CHINESCAN_TEST_POSTGRES_URL for PostgreSQL acceptance.")
     if importlib.util.find_spec("psycopg") is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must install psycopg for PostgreSQL acceptance.")
         pytest.skip("Install the optional postgres extra for PostgreSQL acceptance.")
 
     repository = PostgresRepository(url, storage_root=tmp_path)
@@ -51,7 +55,94 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
     """Exercise all trigger operation paths in one rollback-only transaction."""
 
     inputs = _acceptance_inputs()
+    cleanup_values: dict[str, str] | None = None
+    admin_url = os.environ.get("CHINESCAN_TEST_POSTGRES_ADMIN_URL")
+    if inputs is None and admin_url and os.environ.get("CHINESCAN_TEST_POSTGRES_URL"):
+        if importlib.util.find_spec("psycopg") is None:
+            if os.environ.get("CI"):
+                pytest.fail("CI must install psycopg for PostgreSQL acceptance.")
+            pytest.skip("Install the optional postgres extra for PostgreSQL acceptance.")
+        from sqlalchemy import create_engine
+
+        from chinescan.core.storage.postgres import postgresql_driver_url
+
+        admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
+        suffix = uuid4().hex[:8]
+        cleanup_values = {
+            "user_id": str(uuid4()),
+            "organization_id": str(uuid4()),
+            "engagement_id": str(uuid4()),
+            "asset_id": str(uuid4()),
+        }
+        now = "2030-01-01T00:00:00+00:00"
+        with admin_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.users
+                        (id, email_normalized, display_name, status, platform_role,
+                         auth_epoch, created_at, updated_at)
+                    VALUES (:user_id, :email, 'Scope Guard User', 'active', 'user',
+                            'epoch-sg', :ts, :ts)
+                    """
+                ),
+                {
+                    "user_id": cleanup_values["user_id"],
+                    "email": f"scope-guard-{suffix}@example.test",
+                    "ts": now,
+                },
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.organizations
+                        (id, name, slug, status, owner_user_id, created_at, updated_at)
+                    VALUES (:organization_id, 'Scope Guard Org', :slug, 'active',
+                            :user_id, :ts, :ts)
+                    """
+                ),
+                {**cleanup_values, "slug": f"scope-guard-{suffix}", "ts": now},
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.organization_memberships
+                        (id, organization_id, user_id, role, status, created_at, updated_at)
+                    VALUES (:id, :organization_id, :user_id, 'owner', 'active', :ts, :ts)
+                    """
+                ),
+                {**cleanup_values, "id": str(uuid4()), "ts": now},
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.engagements
+                        (id, organization_id, client_id, name, description, status,
+                         created_at, updated_at)
+                    VALUES (:engagement_id, :organization_id, NULL, 'SG Engagement',
+                            'test', 'active', :ts, :ts)
+                    """
+                ),
+                {**cleanup_values, "ts": now},
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.engagement_assets
+                        (id, organization_id, engagement_id, client_id, asset_type,
+                         target, description, status, created_by, created_at, updated_at)
+                    VALUES (:asset_id, :organization_id, :engagement_id, NULL,
+                            'domain', 'scope-guard.example', 'test', 'active',
+                            :user_id, :ts, :ts)
+                    """
+                ),
+                {**cleanup_values, "ts": now},
+            )
+        admin_engine.dispose()
+        inputs = (os.environ["CHINESCAN_TEST_POSTGRES_URL"], cleanup_values)
     if inputs is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must provide PostgreSQL scope guard acceptance inputs.")
         pytest.skip("Set PostgreSQL acceptance URL, psycopg, and scoped fixture IDs.")
     url, values = inputs
     repository = PostgresRepository(url, storage_root=tmp_path)
@@ -202,6 +293,24 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                 transaction.rollback()
     finally:
         repository.close()
+        if cleanup_values is not None and admin_url:
+            from sqlalchemy import create_engine
+
+            from chinescan.core.storage.postgres import postgresql_driver_url
+
+            admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
+            try:
+                with admin_engine.begin() as conn:
+                    conn.execute(
+                        text("DELETE FROM public.organizations WHERE id = :organization_id"),
+                        cleanup_values,
+                    )
+                    conn.execute(
+                        text("DELETE FROM public.users WHERE id = :user_id"),
+                        cleanup_values,
+                    )
+            finally:
+                admin_engine.dispose()
 
 
 def test_postgres_backend_identity_binding_blocks_cross_organization_reads(tmp_path):

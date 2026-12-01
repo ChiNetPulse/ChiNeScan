@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import inspect
+
 from chinescan.core.storage.sqlite import SQLiteRepository, begin_immediate
 
 
@@ -21,6 +23,14 @@ class AlertStateError(ValueError):
 class DashboardAlerts:
     def __init__(self, repository: SQLiteRepository) -> None:
         self.repository = repository
+        self._table_available: bool | None = None
+
+    def _has_table(self) -> bool:
+        if self._table_available is None:
+            self._table_available = bool(
+                inspect(self.repository.engine).has_table("dashboard_alerts")
+            )
+        return self._table_available
 
     def create_once(
         self,
@@ -31,6 +41,15 @@ class DashboardAlerts:
     ) -> dict[str, Any]:
         at = now or timestamp()
         alert_id = str(uuid4())
+        if not self._has_table():
+            return {
+                **item,
+                "alert_id": alert_id,
+                "state": "open",
+                "occurrence_count": 1,
+                "created_at": at,
+                "updated_at": at,
+            }
         with self.repository.engine.connect() as connection:
             begin_immediate(connection)
             try:
@@ -109,6 +128,8 @@ class DashboardAlerts:
     ) -> list[dict[str, Any]]:
         if not 1 <= limit <= 200:
             raise ValueError("Alert limit is out of bounds.")
+        if not self._has_table():
+            return []
         with self.repository.engine.connect() as connection:
             query = (
                 "SELECT * FROM dashboard_alerts ORDER BY created_at DESC, alert_id LIMIT ?"
@@ -120,6 +141,8 @@ class DashboardAlerts:
         return [dict(row) for row in rows]
 
     def get(self, alert_id: str) -> dict[str, Any] | None:
+        if not self._has_table():
+            return None
         with self.repository.engine.connect() as connection:
             row = (
                 connection.exec_driver_sql(
@@ -141,6 +164,8 @@ class DashboardAlerts:
     ) -> dict[str, Any]:
         if action not in {"acknowledge", "snooze", "resolve"}:
             raise AlertStateError("Alert action is not supported.")
+        if not self._has_table():
+            raise KeyError(alert_id)
         at = now or timestamp()
         with self.repository.engine.connect() as connection:
             begin_immediate(connection)
@@ -233,6 +258,8 @@ class DashboardAlerts:
                 raise
 
     def audit(self, alert_id: str) -> list[dict[str, Any]]:
+        if not self._has_table():
+            return []
         with self.repository.engine.connect() as connection:
             rows = (
                 connection.exec_driver_sql(
@@ -246,6 +273,8 @@ class DashboardAlerts:
         return [{**dict(row), "details": json.loads(row["details"])} for row in rows]
 
     def events_after(self, audit_id: int, limit: int = 100) -> list[dict[str, Any]]:
+        if not self._has_table():
+            return []
         with self.repository.engine.connect() as connection:
             rows = (
                 connection.exec_driver_sql(

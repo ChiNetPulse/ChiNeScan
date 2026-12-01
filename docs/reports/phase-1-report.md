@@ -2109,7 +2109,8 @@ The separately referenced “Stage 6” artifact was not found in tracked projec
 
 This run records local verification for project workflow integration and the production repair
 changes in `C:\GitHub\Chinescan`. Python commands used the required Python 3.12 launcher. The
-application was not connected to or deployed on a production server; no commit or push was made.
+application was not connected to or deployed on a production server. Repair commit `ac4ee374`
+was created and merged with fetched `origin/main`; push/deployment status is recorded at delivery.
 
 | Command | Exit | Exact result |
 | --- | ---: | --- |
@@ -2119,6 +2120,8 @@ application was not connected to or deployed on a production server; no commit o
 | `py -3.12 -m pytest tests/unit/test_upload_sessions.py tests/unit/test_first_superuser_org_and_upload.py::test_upload_folder_filters_secrets_validates_paths_and_cleans_up tests/unit/test_dashboard_alerts.py -q` | 0 | `12 passed, 13 warnings in 33.78s` |
 | `py -3.12 -m pytest tests/unit/test_malware_project_scan.py tests/unit/test_log_jobs.py tests/unit/test_projects.py::test_project_logs_api_end_to_end tests/unit/test_github_import.py -q` | 0 | `106 passed, 54 warnings in 187.56s` |
 | `py -3.12 -m pytest tests/unit/test_projects.py tests/unit/test_tenant_repository_security.py tests/unit/test_authorization_matrix_complete.py -q` | 0 | `43 passed, 49 warnings in 174.65s` |
+| `py -3.12 -m ruff check chinescan/core/dashboard_intelligence.py chinescan/core/malware_project_scan.py chinescan/core/projects.py chinescan/core/upload_sessions.py chinescan/web/app.py chinescan/web/code_jobs.py chinescan/web/log_jobs.py tests/unit/test_dashboard_alerts.py tests/unit/test_first_superuser_org_and_upload.py tests/unit/test_upload_sessions.py` | 0 | `All checks passed!` on the merged tree. |
+| `py -3.12 -m pytest tests/unit/test_web_api.py tests/unit/test_projects.py tests/unit/test_tenant_repository_security.py tests/unit/test_authorization_matrix_complete.py -q` | 0 | `107 passed, 104 warnings in 504.84s` on the merged tree. |
 | `npm run typecheck` | 0 | TypeScript check succeeded. |
 | `npx vitest run src/ui/MalwareWorkspace.test.tsx src/ui/LogJobsWorkspace.test.tsx src/ui/ProjectMalware.test.tsx src/ui/ProjectsWorkspace.test.tsx src/ui/DashboardScoresAlerts.test.tsx src/ui/TerminalBackdrop.test.tsx src/ui/scene-performance.test.ts` | 0 | `7` files and `34` tests passed. |
 | `npm run build` | 0 | TypeScript build, Vite production build, and strict-CSP asset check passed. Vite reported the existing bundle-size advisory for the 568.44 kB globe scene chunk. |
