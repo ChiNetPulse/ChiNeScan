@@ -16,7 +16,8 @@ from chinescan.core.projects import (
     ProjectFileRegistry,
 )
 from chinescan.core.projects import safe_project_tree as safe_project_tree
-from chinescan.core.report_store import ReportStoreError, save_scan_reports
+from chinescan.core.report_store import ReportStoreError, save_scan_report_payloads
+from chinescan.core.reporting import load_scan_data_payloads
 from chinescan.core.storage.sqlite import SQLiteRepository
 
 TERMINAL = {"succeeded", "failed", "interrupted"}
@@ -147,6 +148,11 @@ class CodeJobManager:
             acquired = False
             try:
                 _name, root = self.registry.resolve(job["project_id"])
+                if not safe_project_tree(root):
+                    raise ProjectError(
+                        "unsafe_project_tree",
+                        "Project contains a linked or unsafe path entry.",
+                    )
                 self.execution_gate.acquire()
                 acquired = True
                 _transition(job, "running")
@@ -159,6 +165,7 @@ class CodeJobManager:
                     project_id=job["project_id"],
                 ).scan(root)
                 # Scan persistence must have completed before linking it to the job.
+                report_payloads: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None = None
                 with self.lock:
                     persisted = self.repository.get("scan", result.scan_id)
                     project_record = self.repository.get("project", job["project_id"])
@@ -167,13 +174,15 @@ class CodeJobManager:
                         project_record["last_scan_refs"] = list(dict.fromkeys(refs))[:10]
                         self.repository.save("project", job["project_id"], project_record)
                     if persisted is not None and self.reports_dir is not None:
-                        try:
-                            paths = save_scan_reports(
-                                self.repository, result.scan_id, self.reports_dir
-                            )
-                            job["reports"] = [str(path) for path in paths]
-                        except ReportStoreError:
-                            job["warning"] = "Scan reports could not be saved."
+                        report_payloads = load_scan_data_payloads(self.repository, result.scan_id)
+                if report_payloads is not None and self.reports_dir is not None:
+                    try:
+                        paths = save_scan_report_payloads(
+                            *report_payloads, self.reports_dir, scan_id=result.scan_id
+                        )
+                        job["reports"] = [str(path) for path in paths]
+                    except ReportStoreError:
+                        job["warning"] = "Scan reports could not be saved."
                 if persisted is None:
                     raise RuntimeError("Scan result persistence did not complete.")
                 _transition(job, "succeeded")

@@ -15,7 +15,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -596,6 +596,10 @@ class Session:
 class SessionStore:
     """Opaque sessions persisted to SQLite when engine is provided."""
 
+    AUTH_CACHE_SECONDS = 30.0
+    LAST_SEEN_WRITE_INTERVAL_SECONDS = 60.0
+    MAX_CACHED_SESSIONS = 4096
+
     def __init__(
         self,
         ttl_seconds: int = SESSION_ABSOLUTE_TTL_SECONDS,
@@ -609,6 +613,7 @@ class SessionStore:
         self._clock = clock
         self._engine = engine
         self._sessions: dict[str, Session] = {}
+        self._validated_cache: dict[str, tuple[Session, float]] = {}
         self._lock = threading.RLock()
 
     @staticmethod
@@ -630,6 +635,8 @@ class SessionStore:
             last_seen_at=now,
         )
         token_hash = self._key(token)
+        with self._lock:
+            self._validated_cache.pop(token_hash, None)
         if self._engine is not None and user_id is not None:
             from sqlalchemy import or_
 
@@ -665,6 +672,8 @@ class SessionStore:
                 except Exception:
                     connection.rollback()
                     raise
+            with self._lock:
+                self._remember_validated(token_hash, session, now)
             return token, session
         with self._lock:
             expired = [key for key, value in self._sessions.items() if value.expires_at <= now]
@@ -682,6 +691,19 @@ class SessionStore:
         key = self._key(token)
         now = self._clock()
         if self._engine is not None:
+            with self._lock:
+                cached = self._validated_cache.get(key)
+                if cached is not None:
+                    session, cached_until = cached
+                    if (
+                        cached_until > now
+                        and session.expires_at > now
+                        and session.last_seen_at + self.idle_ttl_seconds > now
+                    ):
+                        refreshed = replace(session, last_seen_at=now)
+                        self._validated_cache[key] = (refreshed, cached_until)
+                        return refreshed
+                    self._validated_cache.pop(key, None)
             from sqlalchemy import select, update
 
             from chinescan.core.storage.sqlite import user_sessions
@@ -705,13 +727,17 @@ class SessionStore:
                         )
                         connection.commit()
                         return None
-                    connection.execute(
-                        update(user_sessions)
-                        .where(user_sessions.c.token_hash == key)
-                        .values(last_seen_at=now)
+                    should_write_last_seen = (
+                        now - row.last_seen_at >= self.LAST_SEEN_WRITE_INTERVAL_SECONDS
                     )
+                    if should_write_last_seen:
+                        connection.execute(
+                            update(user_sessions)
+                            .where(user_sessions.c.token_hash == key)
+                            .values(last_seen_at=now)
+                        )
                     connection.commit()
-                    return Session(
+                    session = Session(
                         email=row.email_normalized,
                         csrf_token=row.csrf_token,
                         expires_at=row.expires_at,
@@ -720,6 +746,9 @@ class SessionStore:
                         created_at=row.created_at,
                         last_seen_at=now,
                     )
+                    with self._lock:
+                        self._remember_validated(key, session, now)
+                    return session
                 except Exception:
                     connection.rollback()
                     raise
@@ -734,6 +763,23 @@ class SessionStore:
                 session.last_seen_at = now
             return session
 
+    def _remember_validated(self, key: str, session: Session, now: float) -> None:
+        """Keep the session cache bounded and no older than its configured window."""
+        if len(self._validated_cache) >= self.MAX_CACHED_SESSIONS:
+            expired = [
+                cached_key
+                for cached_key, (_cached_session, cached_until) in self._validated_cache.items()
+                if cached_until <= now
+            ]
+            for cached_key in expired:
+                self._validated_cache.pop(cached_key, None)
+            if len(self._validated_cache) >= self.MAX_CACHED_SESSIONS:
+                self._validated_cache.pop(next(iter(self._validated_cache)))
+        self._validated_cache[key] = (
+            replace(session),
+            min(now + self.AUTH_CACHE_SECONDS, session.expires_at),
+        )
+
     def rotate(
         self, old_token: str | None, email: str, auth_epoch: str, user_id: str | None = None
     ) -> tuple[str, Session]:
@@ -744,6 +790,8 @@ class SessionStore:
         if not token:
             return
         key = self._key(token)
+        with self._lock:
+            self._validated_cache.pop(key, None)
         if self._engine is not None:
             from sqlalchemy import update
 
@@ -774,6 +822,9 @@ class SessionStore:
                     .values(revoked_at=self._clock())
                 )
         with self._lock:
+            for key, (session, _expires_at) in list(self._validated_cache.items()):
+                if session.user_id == user_id:
+                    self._validated_cache.pop(key, None)
             stale = [k for k, v in self._sessions.items() if v.user_id == user_id]
             for k in stale:
                 del self._sessions[k]
@@ -791,6 +842,7 @@ class SessionStore:
                     .values(revoked_at=self._clock())
                 )
         with self._lock:
+            self._validated_cache.clear()
             self._sessions.clear()
 
 

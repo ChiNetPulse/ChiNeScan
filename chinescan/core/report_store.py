@@ -3,8 +3,16 @@
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-from chinescan.core.reporting import ReportingError, render_report, scan_data
+from chinescan.core.models.finding import Finding
+from chinescan.core.models.investigation import Scan
+from chinescan.core.reporting import (
+    ReportingError,
+    decode_scan_data_payloads,
+    render_report,
+    scan_data,
+)
 from chinescan.core.storage.repository import Repository
 
 
@@ -33,6 +41,21 @@ def save_scan_reports(
 ) -> list[Path]:
     try:
         scan, findings = scan_data(repository, scan_id)
+        return save_scan_report_data(scan, findings, reports_dir, scan_id=scan_id, now=now)
+    except (ReportingError, OSError) as exc:
+        raise ReportStoreError(str(exc)) from exc
+
+
+def save_scan_report_data(
+    scan: Scan,
+    findings: list[Finding],
+    reports_dir: Path,
+    *,
+    scan_id: str,
+    now: datetime | None = None,
+) -> list[Path]:
+    """Render and write already-loaded data without holding a repository lock."""
+    try:
         json_text = render_report(scan, findings, "json")
         markdown_text = render_report(scan, findings, "markdown")
         timestamp = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -53,4 +76,20 @@ def save_scan_reports(
                     suffix += 1
         return paths
     except (ReportingError, OSError) as exc:
+        raise ReportStoreError(str(exc)) from exc
+
+
+def save_scan_report_payloads(
+    scan_payload: dict[str, Any],
+    finding_payloads: dict[str, dict[str, Any]],
+    reports_dir: Path,
+    *,
+    scan_id: str,
+    now: datetime | None = None,
+) -> list[Path]:
+    """Validate, render, and write detached payloads without a repository lock."""
+    try:
+        scan, findings = decode_scan_data_payloads(scan_payload, finding_payloads)
+        return save_scan_report_data(scan, findings, reports_dir, scan_id=scan_id, now=now)
+    except ReportingError as exc:
         raise ReportStoreError(str(exc)) from exc

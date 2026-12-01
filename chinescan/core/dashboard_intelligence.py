@@ -51,7 +51,10 @@ class DashboardIntelligence:
         findings: dict[str, list[dict[str, Any]]] = {
             str(module["name"]): [] for module in capabilities
         }
-        for scan in self.repository.list_records("scan"):
+        records_by_type = self.repository.list_record_types(
+            ["scan", "finding", "malware_analysis"]
+        )
+        for scan in records_by_type["scan"]:
             module = _module_for_scanner(str(scan.get("scanner", "")))
             if str(scan.get("status", "")).casefold() in {
                 "complete",
@@ -75,7 +78,7 @@ class DashboardIntelligence:
                     + len(coverage.get("not_assessed", []))
                 )
                 completed[module] = completed.get(module, 0) + checks
-        for finding in self.repository.list_records("finding"):
+        for finding in records_by_type["finding"]:
             module_name = _module_for_scanner(str(finding.get("scanner", "")))
             occurred = (
                 finding.get("created_at")
@@ -105,7 +108,7 @@ class DashboardIntelligence:
                     "age_days": age,
                 }
             )
-        for analysis in self.repository.list_records("malware_analysis"):
+        for analysis in records_by_type["malware_analysis"]:
             status = str(analysis.get("status", "")).casefold()
             if status not in {"complete", "completed", "partial", "succeeded"}:
                 continue
@@ -223,7 +226,10 @@ class DashboardIntelligence:
     ) -> list[dict[str, Any]]:
         repeated_signals = list(extra_signals or [])
         signals = list(repeated_signals)
-        for finding in self.repository.list_records("finding"):
+        records_by_type = self.repository.list_record_types(
+            ["finding", "scan", "malware_analysis", "authorization_guard_block"]
+        )
+        for finding in records_by_type["finding"]:
             if str(finding.get("severity", "")).casefold() == "critical":
                 identifier = str(finding.get("finding_id", ""))[:255]
                 if identifier:
@@ -235,7 +241,7 @@ class DashboardIntelligence:
                             "module": _module_for_scanner(str(finding.get("scanner", ""))),
                         }
                     )
-        for scan in self.repository.list_records("scan"):
+        for scan in records_by_type["scan"]:
             if str(scan.get("status", "")).casefold() in {"failed", "error", "scan_failed"}:
                 identifier = str(scan.get("scan_id", ""))[:255]
                 if identifier:
@@ -247,7 +253,7 @@ class DashboardIntelligence:
                             "module": _module_for_scanner(str(scan.get("scanner", ""))),
                         }
                     )
-        for analysis in self.repository.list_records("malware_analysis"):
+        for analysis in records_by_type["malware_analysis"]:
             result = analysis.get("result") or {}
             if isinstance(result, dict) and (
                 result.get("findings")
@@ -264,7 +270,7 @@ class DashboardIntelligence:
                             "module": "Malware Triage",
                         }
                     )
-        for record in self.repository.list_records("authorization_guard_block"):
+        for record in records_by_type["authorization_guard_block"]:
             identifier = str(record.get("event_id", record.get("record_id", "")))[:255]
             if identifier:
                 signals.append(

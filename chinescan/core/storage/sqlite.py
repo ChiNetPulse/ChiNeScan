@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -38,6 +39,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.engine.reflection import Inspector
 
 from chinescan.core.errors import StorageError
+from chinescan.core.request_metrics import record_db_round_trip
 from chinescan.core.storage.repository import Repository
 
 
@@ -1405,6 +1407,31 @@ class SQLiteRepository(Repository):
         self._local_operator_organization_id: str | None = None
         self._local_operator_user_id: str | None = None
         self._bound_authorizations: list[Any] = []
+        event.listen(self.engine, "before_cursor_execute", self._before_cursor_execute)
+        event.listen(self.engine, "after_cursor_execute", self._after_cursor_execute)
+
+    @staticmethod
+    def _before_cursor_execute(
+        _connection: Any,
+        _cursor: Any,
+        _statement: str,
+        _parameters: Any,
+        context: Any,
+        _executemany: bool,
+    ) -> None:
+        context._chinescan_query_started = time.monotonic()
+
+    @staticmethod
+    def _after_cursor_execute(
+        _connection: Any,
+        _cursor: Any,
+        _statement: str,
+        _parameters: Any,
+        context: Any,
+        _executemany: bool,
+    ) -> None:
+        started = getattr(context, "_chinescan_query_started", None)
+        record_db_round_trip(time.monotonic() - started if started is not None else 0.0)
 
     @contextmanager
     def identity_context(self, user_id: str) -> Iterator[None]:
@@ -1489,6 +1516,27 @@ class SQLiteRepository(Repository):
             finally:
                 self._organization_write_access.reset(write_token)
                 self._organization_principal_id.reset(token)
+
+    @contextmanager
+    def authorized_request_context(
+        self, organization_id: str, user_id: str, *, write: bool = False
+    ) -> Iterator[None]:
+        """Bind an authorization already checked by the HTTP middleware.
+
+        Unlike ``member_context``, this only sets contextvars and performs no
+        database access. Callers must validate membership and role first.
+        """
+        if not organization_id or not user_id:
+            raise StorageError("An authenticated organization membership is required.")
+        organization_token = self._organization_context.set(organization_id)
+        principal_token = self._organization_principal_id.set(user_id)
+        write_token = self._organization_write_access.set(write)
+        try:
+            yield
+        finally:
+            self._organization_write_access.reset(write_token)
+            self._organization_principal_id.reset(principal_token)
+            self._organization_context.reset(organization_token)
 
     @contextmanager
     def local_operator_context(self) -> Iterator[None]:
@@ -2079,6 +2127,21 @@ class SQLiteRepository(Repository):
             rows = connection.execute(select(records.c.payload).where(*conditions)).all()
         return [dict(row[0]) for row in rows]
 
+    def list_record_types(self, record_types: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """Load several record types with one connection checkout and query."""
+        unique_types = list(dict.fromkeys(record_types))
+        result = {record_type: [] for record_type in unique_types}
+        if not unique_types:
+            return result
+        conditions = [records.c.record_type.in_(unique_types), self._owned_record()]
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(records.c.record_type, records.c.payload).where(*conditions)
+            ).all()
+        for row in rows:
+            result[str(row[0])].append(dict(row[1]))
+        return result
+
     def page_records(
         self,
         record_type: str,
@@ -2121,18 +2184,22 @@ class SQLiteRepository(Repository):
             )
         ordering = sort_value.desc() if descending else sort_value.asc()
         with self.engine.connect() as connection:
-            total = int(
-                connection.execute(
-                    select(func.count()).select_from(records).where(*conditions)
-                ).scalar_one()
-            )
             rows = connection.execute(
-                select(records.c.payload)
+                select(records.c.payload, func.count().over().label("total"))
                 .where(*conditions)
                 .order_by(ordering, records.c.record_id.asc())
                 .limit(limit)
                 .offset(offset)
             ).all()
+            total = (
+                int(rows[0][1])
+                if rows
+                else int(
+                    connection.execute(
+                        select(func.count()).select_from(records).where(*conditions)
+                    ).scalar_one()
+                )
+            )
         return [dict(row[0]) for row in rows], total
 
     @overload
