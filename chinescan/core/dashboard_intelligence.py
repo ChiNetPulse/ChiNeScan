@@ -214,8 +214,7 @@ class DashboardIntelligence:
                 ),
             },
             "why_this_score": (
-                f"{explanation} Based on {completed} checks, "
-                f"{not_assessed} not assessed."
+                f"{explanation} Based on {completed} checks, {not_assessed} not assessed."
             ),
         }
 
