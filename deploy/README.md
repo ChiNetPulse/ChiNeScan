@@ -17,7 +17,7 @@ database migration or scanner setup is run by these scripts.
    scp .env opc@SERVER:.chinescan.env
    ssh opc@SERVER 'chmod 0600 ~/.chinescan.env && sudo install -d -o root -g root -m 0750 /etc/chinescan && sudo install -o root -g root -m 0600 ~/.chinescan.env /etc/chinescan/chinescan.env && rm -f ~/.chinescan.env'
    scp deploy/setup.sh opc@SERVER:.chinescan-setup.sh
-   ssh opc@SERVER 'sudo env CHINESCAN_REPO_URL=https://github.com/ChiNetPulse/ChiNeScan.git CHINESCAN_DEPLOY_REF=BRANCH bash /home/opc/.chinescan-setup.sh; result=$?; rm -f /home/opc/.chinescan-setup.sh; exit $result'
+   ssh opc@SERVER 'sudo env CHINESCAN_REPO_URL=https://github.com/ChiNetPulse/ChiNeScan.git CHINESCAN_DEPLOY_REF=main bash /home/opc/.chinescan-setup.sh; result=$?; rm -f /home/opc/.chinescan-setup.sh; exit $result'
    ```
 
    The script clones the configured repository and branch when
@@ -35,7 +35,7 @@ branch and restores the previous commit if dependency sync or health check
 fails:
 
 ```bash
-sudo env CHINESCAN_DEPLOY_REF=BRANCH bash /opt/chinescan/deploy/update.sh
+sudo env CHINESCAN_DEPLOY_REF=main bash /opt/chinescan/deploy/update.sh
 ```
 
 ## Rebuild on a new VM
