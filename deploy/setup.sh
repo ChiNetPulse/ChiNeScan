@@ -18,7 +18,15 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $(id -u) -eq 0 ]] || die 'Run this script as root (sudo bash deploy/setup.sh).'
 [[ -n $DEPLOY_REF && $DEPLOY_REF != -* ]] || die 'CHINESCAN_DEPLOY_REF must be a branch name.'
 
-dnf install -y git nginx curl ca-certificates firewalld policycoreutils-python-utils util-linux
+dnf install -y git nginx curl ca-certificates firewalld policycoreutils-python-utils util-linux \
+  python3-pip augeas-libs
+
+if [[ ! -x /opt/certbot/bin/certbot ]]; then
+  python3 -m venv /opt/certbot
+fi
+/opt/certbot/bin/pip install --upgrade pip certbot certbot-nginx
+ln -sfn /opt/certbot/bin/certbot /usr/bin/certbot
+[[ -x /usr/bin/certbot ]] || die 'Certbot was not installed at /usr/bin/certbot.'
 
 if ! getent group "$APP_GROUP" >/dev/null; then groupadd --system "$APP_GROUP"; fi
 if ! id "$APP_USER" >/dev/null 2>&1; then

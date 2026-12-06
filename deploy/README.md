@@ -5,6 +5,10 @@ Nginx. It supports x86_64 and aarch64, uses the frozen `uv.lock`, and keeps the
 backend on loopback port 8765. The app currently serves `/api/health`. No
 database migration or scanner setup is run by these scripts.
 
+The API hostname is `api.chinescan.net`. The VM currently uses the reserved
+public IP `92.6.245.11`; DNS for the `api` record must point to that IP before
+issuing a certificate. The frontend's Vercel rewrite targets this API hostname.
+
 ## First deploy
 
 1. Ensure the local `.env` contains a real `CHINESCAN_DATABASE_URL` for the
@@ -22,13 +26,31 @@ database migration or scanner setup is run by these scripts.
 
    The script clones the configured repository and branch when
    `/opt/chinescan` is empty. The server must have Git access to that repo.
-3. The script installs Git, Nginx, firewalld and SELinux tools with `dnf`, a
-   pinned `uv`, managed Python 3.12, locked production dependencies plus the
-   PostgreSQL extra, systemd and Nginx configuration. It enables firewalld
-   HTTP/HTTPS services and the SELinux `httpd_can_network_connect` boolean.
+3. The script installs Git, Nginx, firewalld, SELinux tools, `python3-pip`,
+   and `augeas-libs` with `dnf`; installs Certbot and its Nginx plugin in
+   `/opt/certbot`; and links `/usr/bin/certbot` to that virtualenv. It also
+   installs pinned `uv`, managed Python 3.12, locked production dependencies
+   plus the PostgreSQL extra, systemd and the API-host Nginx configuration.
+   It enables firewalld HTTP/HTTPS services and the SELinux
+   `httpd_can_network_connect` boolean.
    It labels the uv-managed Python 3.12 executable `bin_t` persistently so the
    enforcing systemd service can execute it from `/var/lib/chinescan`.
-   HTTPS is not configured; issue certificates only after DNS is switched.
+4. After `api.chinescan.net` resolves to `92.6.245.11` and TCP port 80 is
+   reachable, issue the certificate and let the Nginx plugin install TLS:
+
+   ```bash
+   sudo /usr/bin/certbot --nginx -d api.chinescan.net
+   ```
+
+   The repository's `deploy/oracle/nginx-chinescan.conf.template` documents
+   the intended TLS proxy headers, including the loopback Host and frontend
+   origin map. Capture and reconcile the live TLS block after Certbot runs.
+5. To renew daily at 03:00, add this root cron entry (Certbot skips renewal
+   until a certificate is due):
+
+   ```cron
+   0 3 * * * root /usr/bin/certbot renew --quiet --deploy-hook "systemctl reload nginx"
+   ```
 
 ## Redeploy
 
@@ -45,10 +67,14 @@ sudo env CHINESCAN_DEPLOY_REF=main bash /opt/chinescan/deploy/update.sh
 Provision Oracle Linux 9 on x86_64 or aarch64 with outbound HTTPS and SSH
 access. Install/copy the protected env file as above, then run `setup.sh` with
 the repository URL and branch. For an ARM A1 VM use the same commands;
-`uv` selects the architecture-specific binary and Python build. Check OCI VCN
-security lists or network security groups for inbound TCP 80 and 443, and
-reserve/attach a stable public IP. This runbook does not change OCI networking,
-DNS, Supabase, or certificates.
+`uv` selects the architecture-specific binary and Python build.
+
+The reserved public IP is `92.6.245.11`. To move it, detach the reserved
+public IP from the old instance's VNIC private IP in the OCI Console, then
+attach that same reserved IP to the new instance's VNIC private IP. Update the
+instance's VNIC association; do not create a replacement public IP. Check OCI
+VCN security lists or network security groups for inbound TCP 80 and 443.
+This runbook does not change OCI networking, DNS, Supabase, or certificates.
 
 ## Secrets and operations
 
