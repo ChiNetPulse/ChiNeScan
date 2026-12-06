@@ -600,6 +600,11 @@ class GitHubImportService:
         )
         self._worker.start()
 
+    @property
+    def worker_running(self) -> bool:
+        """Whether this process currently has a live import worker thread."""
+        return self._worker is not None and self._worker.is_alive()
+
     def stop_worker(self) -> None:
         self._stopping.set()
         with self._lock:

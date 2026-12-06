@@ -7,18 +7,34 @@ transaction code while the schema is migrated through Alembic.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.pool import QueuePool
 
 from chinescan.core.errors import StorageError
+from chinescan.core.request_metrics import record_db_round_trip, record_pool_checkout
 from chinescan.core.storage.sqlite import SQLiteRepository, metadata
 
 POSTGRES_BACKEND_ROLE = "chinescan_backend"
+
+
+class TimedQueuePool(QueuePool):
+    """QueuePool that attributes connection-acquisition wait to the active request."""
+
+    def _do_get(self) -> Any:
+        started = time.monotonic()
+        try:
+            return super()._do_get()
+        finally:
+            record_pool_checkout(time.monotonic() - started)
 
 
 def postgresql_driver_url(database_url: str) -> str:
@@ -48,8 +64,19 @@ class PostgresRepository(SQLiteRepository):
             pool_pre_ping=True,
             pool_size=5,
             max_overflow=2,
+            poolclass=TimedQueuePool,
             connect_args={"application_name": "chinescan"},
         )
+        original_do_ping = self.engine.dialect.do_ping
+
+        def measured_do_ping(connection: DBAPIConnection) -> bool:
+            started = time.monotonic()
+            try:
+                return original_do_ping(connection)
+            finally:
+                record_db_round_trip(time.monotonic() - started)
+
+        vars(self.engine.dialect)["do_ping"] = measured_do_ping
         self._initialize_context()
         event.listen(self.engine, "begin", self._apply_transaction_context)
 
@@ -65,11 +92,21 @@ class PostgresRepository(SQLiteRepository):
             "chinescan.organization_id": self._current_organization_id() or "",
             "chinescan.write_access": "true" if self._organization_write_access.get() else "false",
         }
-        for setting, value in values.items():
-            connection.execute(
-                text("SELECT set_config(:setting, :value, true)"),
-                {"setting": setting, "value": value},
-            )
+        connection.execute(
+            text(
+                "SELECT set_config(:user_setting, :user_value, true), "
+                "set_config(:organization_setting, :organization_value, true), "
+                "set_config(:write_setting, :write_value, true)"
+            ),
+            {
+                "user_setting": "chinescan.user_id",
+                "user_value": values["chinescan.user_id"],
+                "organization_setting": "chinescan.organization_id",
+                "organization_value": values["chinescan.organization_id"],
+                "write_setting": "chinescan.write_access",
+                "write_value": values["chinescan.write_access"],
+            },
+        )
 
     @contextmanager
     def member_context(

@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -31,13 +32,20 @@ from sqlalchemy import (
     event,
     func,
     inspect,
+    literal,
+    null,
     or_,
     select,
+    union_all,
+)
+from sqlalchemy import (
+    cast as sql_cast,
 )
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.engine.reflection import Inspector
 
 from chinescan.core.errors import StorageError
+from chinescan.core.request_metrics import record_db_round_trip
 from chinescan.core.storage.repository import Repository
 
 
@@ -1405,6 +1413,31 @@ class SQLiteRepository(Repository):
         self._local_operator_organization_id: str | None = None
         self._local_operator_user_id: str | None = None
         self._bound_authorizations: list[Any] = []
+        event.listen(self.engine, "before_cursor_execute", self._before_cursor_execute)
+        event.listen(self.engine, "after_cursor_execute", self._after_cursor_execute)
+
+    @staticmethod
+    def _before_cursor_execute(
+        _connection: Any,
+        _cursor: Any,
+        _statement: str,
+        _parameters: Any,
+        context: Any,
+        _executemany: bool,
+    ) -> None:
+        context._chinescan_query_started = time.monotonic()
+
+    @staticmethod
+    def _after_cursor_execute(
+        _connection: Any,
+        _cursor: Any,
+        _statement: str,
+        _parameters: Any,
+        context: Any,
+        _executemany: bool,
+    ) -> None:
+        started = getattr(context, "_chinescan_query_started", None)
+        record_db_round_trip(time.monotonic() - started if started is not None else 0.0)
 
     @contextmanager
     def identity_context(self, user_id: str) -> Iterator[None]:
@@ -1489,6 +1522,27 @@ class SQLiteRepository(Repository):
             finally:
                 self._organization_write_access.reset(write_token)
                 self._organization_principal_id.reset(token)
+
+    @contextmanager
+    def authorized_request_context(
+        self, organization_id: str, user_id: str, *, write: bool = False
+    ) -> Iterator[None]:
+        """Bind an authorization already checked by the HTTP middleware.
+
+        Unlike ``member_context``, this only sets contextvars and performs no
+        database access. Callers must validate membership and role first.
+        """
+        if not organization_id or not user_id:
+            raise StorageError("An authenticated organization membership is required.")
+        organization_token = self._organization_context.set(organization_id)
+        principal_token = self._organization_principal_id.set(user_id)
+        write_token = self._organization_write_access.set(write)
+        try:
+            yield
+        finally:
+            self._organization_write_access.reset(write_token)
+            self._organization_principal_id.reset(principal_token)
+            self._organization_context.reset(organization_token)
 
     @contextmanager
     def local_operator_context(self) -> Iterator[None]:
@@ -2079,6 +2133,28 @@ class SQLiteRepository(Repository):
             rows = connection.execute(select(records.c.payload).where(*conditions)).all()
         return [dict(row[0]) for row in rows]
 
+    def list_record_types(
+        self,
+        record_types: list[str],
+        *,
+        connection: Connection | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Load several record types with one connection checkout and query."""
+        unique_types = list(dict.fromkeys(record_types))
+        result: dict[str, list[dict[str, Any]]] = {record_type: [] for record_type in unique_types}
+        if not unique_types:
+            return result
+        conditions = [records.c.record_type.in_(unique_types), self._owned_record()]
+        statement = select(records.c.record_type, records.c.payload).where(*conditions)
+        if connection is None:
+            with self.engine.connect() as owned_connection:
+                rows = owned_connection.execute(statement).all()
+        else:
+            rows = connection.execute(statement).all()
+        for row in rows:
+            result[str(row[0])].append(dict(row[1]))
+        return result
+
     def page_records(
         self,
         record_type: str,
@@ -2121,19 +2197,174 @@ class SQLiteRepository(Repository):
             )
         ordering = sort_value.desc() if descending else sort_value.asc()
         with self.engine.connect() as connection:
-            total = int(
-                connection.execute(
-                    select(func.count()).select_from(records).where(*conditions)
-                ).scalar_one()
-            )
             rows = connection.execute(
-                select(records.c.payload)
+                select(records.c.payload, func.count().over().label("total"))
                 .where(*conditions)
                 .order_by(ordering, records.c.record_id.asc())
                 .limit(limit)
                 .offset(offset)
             ).all()
+            total = (
+                int(rows[0][1])
+                if rows
+                else int(
+                    connection.execute(
+                        select(func.count()).select_from(records).where(*conditions)
+                    ).scalar_one()
+                )
+            )
         return [dict(row[0]) for row in rows], total
+
+    def overview_snapshot(
+        self,
+    ) -> tuple[
+        list[dict[str, Any]],
+        int,
+        int,
+        dict[str, int],
+        dict[str, int],
+        list[dict[str, Any]],
+    ]:
+        """Fetch every overview input in one SQL round trip."""
+        scan_owner = self._owned_record()
+        finding_owner = self._owned_record()
+        scan_count = (
+            select(func.count())
+            .select_from(records)
+            .where(records.c.record_type == "scan", scan_owner)
+            .scalar_subquery()
+        )
+        finding_count = (
+            select(func.count())
+            .select_from(records)
+            .where(records.c.record_type == "finding", finding_owner)
+            .scalar_subquery()
+        )
+        null_payload = sql_cast(null(), JSON)
+        null_key = sql_cast(null(), String)
+        zero = literal(0)
+        stats = select(
+            literal("stats"), null_key, null_payload, null_key, zero, scan_count, finding_count
+        )
+        scans = (
+            select(
+                literal("scan"),
+                records.c.record_id,
+                records.c.payload,
+                null_key,
+                zero,
+                zero,
+                zero,
+            )
+            .where(records.c.record_type == "scan", self._owned_record())
+            .order_by(records.c.payload["started_at"].as_string().desc(), records.c.record_id.asc())
+            .limit(5)
+        )
+        severity_order = case(
+            (func.lower(records.c.payload["severity"].as_string()) == "critical", 5),
+            (func.lower(records.c.payload["severity"].as_string()) == "high", 4),
+            (func.lower(records.c.payload["severity"].as_string()) == "medium", 3),
+            (func.lower(records.c.payload["severity"].as_string()) == "low", 2),
+            (func.lower(records.c.payload["severity"].as_string()) == "info", 1),
+            else_=0,
+        )
+        top_findings = (
+            select(
+                literal("finding"),
+                records.c.record_id,
+                records.c.payload,
+                null_key,
+                zero,
+                zero,
+                zero,
+            )
+            .where(records.c.record_type == "finding", self._owned_record())
+            .order_by(severity_order.desc(), records.c.record_id.asc())
+            .limit(100)
+        )
+        severity_field = records.c.payload["severity"].as_string()
+        severity_groups = (
+            select(
+                literal("severity"),
+                null_key,
+                null_payload,
+                severity_field,
+                func.count(),
+                zero,
+                zero,
+            )
+            .where(
+                records.c.record_type == "finding",
+                severity_field.is_not(None),
+                self._owned_record(),
+            )
+            .group_by(severity_field)
+        )
+        verdict_field = records.c.payload["verdict"].as_string()
+        verdict_groups = (
+            select(
+                literal("verdict"),
+                null_key,
+                null_payload,
+                verdict_field,
+                func.count(),
+                zero,
+                zero,
+            )
+            .where(
+                records.c.record_type == "finding",
+                verdict_field.is_not(None),
+                self._owned_record(),
+            )
+            .group_by(verdict_field)
+        )
+        scan_page = scans.subquery("overview_scan_page")
+        finding_page = top_findings.subquery("overview_finding_page")
+        statement = union_all(
+            stats,
+            select(*scan_page.c),
+            select(*finding_page.c),
+            severity_groups,
+            verdict_groups,
+        )
+        scan_rows: list[tuple[str, dict[str, Any]]] = []
+        scan_total = 0
+        finding_total = 0
+        grouped_severity: dict[str, int] = {}
+        grouped_verdict: dict[str, int] = {}
+        finding_rows: list[tuple[str, dict[str, Any]]] = []
+        with self.engine.connect() as connection:
+            rows = connection.execute(statement).all()
+        for row in rows:
+            values = cast(tuple[object, object, object, object, object, object, object], row)
+            kind, record_id, payload, key, value, row_scan_count, row_finding_count = values
+            if kind == "stats":
+                scan_total = int(cast(int, row_scan_count))
+                finding_total = int(cast(int, row_finding_count))
+            elif kind == "scan":
+                scan_rows.append((str(record_id), dict(cast(dict[str, Any], payload))))
+            elif kind == "finding":
+                finding_rows.append((str(record_id), dict(cast(dict[str, Any], payload))))
+            elif kind == "severity" and key is not None:
+                grouped_severity[str(key)] = int(cast(int, value))
+            elif kind == "verdict" and key is not None:
+                grouped_verdict[str(key)] = int(cast(int, value))
+        scan_rows.sort(key=lambda item: item[0])
+        scan_rows.sort(key=lambda item: str(item[1].get("started_at", "")), reverse=True)
+        finding_rank = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
+        finding_rows.sort(key=lambda item: item[0])
+        finding_rows.sort(
+            key=lambda item: finding_rank.get(str(item[1].get("severity", "")).casefold(), 0),
+            reverse=True,
+        )
+        return (
+            [payload for _record_id, payload in scan_rows],
+            scan_total,
+            finding_total,
+            grouped_severity,
+            grouped_verdict,
+            [payload for _record_id, payload in finding_rows],
+        )
 
     @overload
     def count_records(self, record_type: str, *, group_by: None = None) -> int: ...
