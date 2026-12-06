@@ -93,7 +93,14 @@ if ! grep -Eq '^CHINESCAN_DATABASE_URL=.+$' "$ENV_FILE"; then
 fi
 
 install -o root -g root -m 0644 "$APP_DIR/deploy/chinescan.service" "$SERVICE_FILE"
-install -o root -g root -m 0644 "$APP_DIR/deploy/nginx.conf" "$NGINX_FILE"
+if [[ -s /etc/letsencrypt/live/api.chinescan.net/fullchain.pem && \
+      -s /etc/letsencrypt/live/api.chinescan.net/privkey.pem ]]; then
+  install -o root -g root -m 0644 "$APP_DIR/deploy/nginx.conf" "$NGINX_FILE"
+else
+  install -o root -g root -m 0644 \
+    "$APP_DIR/deploy/oracle/nginx-chinescan-http-bootstrap.conf.template" \
+    "$NGINX_FILE"
+fi
 nginx -t
 
 systemctl enable --now firewalld

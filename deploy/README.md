@@ -42,9 +42,9 @@ issuing a certificate. The frontend's Vercel rewrite targets this API hostname.
    sudo /usr/bin/certbot --nginx -d api.chinescan.net
    ```
 
-   The repository's `deploy/oracle/nginx-chinescan.conf.template` documents
-   the intended TLS proxy headers, including the loopback Host and frontend
-   origin map. Capture and reconcile the live TLS block after Certbot runs.
+   The TLS templates in `deploy/nginx.conf` and
+   `deploy/oracle/nginx-chinescan.conf.template` mirror the Certbot-managed
+   live server block, including its loopback Host header.
 5. To renew daily at 03:00, add this root cron entry (Certbot skips renewal
    until a certificate is due):
 
