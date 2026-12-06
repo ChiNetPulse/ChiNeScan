@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+cd /
 
 APP_DIR=/opt/chinescan
 APP_USER=chinescan
@@ -10,9 +11,16 @@ HEALTH_URL=http://127.0.0.1:8765/api/health
 [[ -d "$APP_DIR/.git" ]] || { echo "Missing Git checkout: $APP_DIR" >&2; exit 1; }
 
 as_app() { runuser -u "$APP_USER" -- "$@"; }
+as_app_clean() {
+  as_app env -C "$APP_DIR" \
+    HOME=/var/lib/chinescan \
+    XDG_CACHE_HOME=/var/lib/chinescan/.cache \
+    UV_CACHE_DIR=/var/lib/chinescan/.cache/uv \
+    UV_PYTHON_INSTALL_DIR=/var/lib/chinescan/python \
+    UV_NO_CONFIG=1 "$@"
+}
 sync_app() {
-  as_app env UV_PYTHON_INSTALL_DIR=/var/lib/chinescan/uv-python \
-    UV_CACHE_DIR=/var/lib/chinescan/uv-cache /usr/local/bin/uv --directory "$APP_DIR" sync \
+  as_app_clean /usr/local/bin/uv sync \
     --frozen --no-dev --extra postgres --python 3.12
 }
 wait_healthy() {

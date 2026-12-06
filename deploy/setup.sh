@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+cd /
 
 APP_USER=chinescan
 APP_GROUP=chinescan
@@ -23,11 +24,24 @@ if ! getent group "$APP_GROUP" >/dev/null; then groupadd --system "$APP_GROUP"; 
 if ! id "$APP_USER" >/dev/null 2>&1; then
   useradd --system --gid "$APP_GROUP" --home-dir "$DATA_DIR" --create-home \
     --shell /sbin/nologin "$APP_USER"
+else
+  usermod --home "$DATA_DIR" --shell /sbin/nologin "$APP_USER"
 fi
-install -d -o "$APP_USER" -g "$APP_GROUP" -m 0750 "$APP_DIR" "$DATA_DIR" "$DATA_DIR/reports"
+install -d -o "$APP_USER" -g "$APP_GROUP" -m 0750 \
+  "$APP_DIR" "$DATA_DIR" "$DATA_DIR/reports" "$DATA_DIR/.cache" \
+  "$DATA_DIR/.cache/uv" "$DATA_DIR/python"
 install -d -o root -g root -m 0750 "$ENV_DIR"
 
-if ! command -v uv >/dev/null 2>&1 || [[ $(uv --version) != "uv $UV_VERSION" ]]; then
+as_chinescan() {
+  runuser -u "$APP_USER" -- env -C "$APP_DIR" \
+    HOME="$DATA_DIR" \
+    XDG_CACHE_HOME="$DATA_DIR/.cache" \
+    UV_CACHE_DIR="$DATA_DIR/.cache/uv" \
+    UV_PYTHON_INSTALL_DIR="$DATA_DIR/python" \
+    UV_NO_CONFIG=1 "$@"
+}
+
+if [[ ! -x /usr/local/bin/uv ]] || [[ $(as_chinescan /usr/local/bin/uv --version) != "uv $UV_VERSION" ]]; then
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT
   curl --proto '=https' --tlsv1.2 -fsSL \
@@ -37,6 +51,8 @@ if ! command -v uv >/dev/null 2>&1 || [[ $(uv --version) != "uv $UV_VERSION" ]];
   rm -f "$installer"
   trap - EXIT
 fi
+chmod 0755 /usr/local/bin/uv
+[[ -x /usr/local/bin/uv ]] || die '/usr/local/bin/uv is not executable.'
 
 if [[ -d "$APP_DIR/.git" ]]; then
   runuser -u "$APP_USER" -- git -C "$APP_DIR" fetch --prune origin "$DEPLOY_REF"
@@ -49,10 +65,10 @@ else
 fi
 
 [[ -f "$APP_DIR/pyproject.toml" && -f "$APP_DIR/uv.lock" ]] || die 'Checkout is missing pyproject.toml or uv.lock.'
-runuser -u "$APP_USER" -- env UV_PYTHON_INSTALL_DIR="$DATA_DIR/uv-python" \
-  UV_CACHE_DIR="$DATA_DIR/uv-cache" /usr/local/bin/uv python install 3.12
-runuser -u "$APP_USER" -- env UV_PYTHON_INSTALL_DIR="$DATA_DIR/uv-python" \
-  UV_CACHE_DIR="$DATA_DIR/uv-cache" /usr/local/bin/uv --directory "$APP_DIR" sync --frozen --no-dev \
+chown -R "$APP_USER:$APP_GROUP" "$APP_DIR"
+chmod 0750 "$APP_DIR"
+as_chinescan /usr/local/bin/uv python install 3.12
+as_chinescan /usr/local/bin/uv sync --frozen --no-dev \
   --extra postgres --python 3.12
 
 [[ -f "$ENV_FILE" ]] || die "Create $ENV_FILE with the required CHINESCAN_DATABASE_URL before first start."
