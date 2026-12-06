@@ -71,6 +71,12 @@ as_chinescan /usr/local/bin/uv python install 3.12
 as_chinescan /usr/local/bin/uv sync --frozen --no-dev \
   --extra postgres --python 3.12
 
+python_exec_context="$DATA_DIR/python/cpython-3\\.12\\.[0-9]+-linux-.*/bin/python3\\.12"
+if ! semanage fcontext -a -t bin_t "$python_exec_context" >/dev/null 2>&1; then
+  semanage fcontext -m -t bin_t "$python_exec_context"
+fi
+restorecon -RF "$DATA_DIR/python"
+
 [[ -f "$ENV_FILE" ]] || die "Create $ENV_FILE with the required CHINESCAN_DATABASE_URL before first start."
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"

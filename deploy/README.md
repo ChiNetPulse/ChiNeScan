@@ -26,6 +26,8 @@ database migration or scanner setup is run by these scripts.
    pinned `uv`, managed Python 3.12, locked production dependencies plus the
    PostgreSQL extra, systemd and Nginx configuration. It enables firewalld
    HTTP/HTTPS services and the SELinux `httpd_can_network_connect` boolean.
+   It labels the uv-managed Python 3.12 executable `bin_t` persistently so the
+   enforcing systemd service can execute it from `/var/lib/chinescan`.
    HTTPS is not configured; issue certificates only after DNS is switched.
 
 ## Redeploy
