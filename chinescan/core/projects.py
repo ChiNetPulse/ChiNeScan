@@ -596,7 +596,8 @@ class ProjectService:
         return self._public(item)
 
     def list(self) -> list[dict[str, Any]]:
-        stored = self.repository.list_records("project")
+        records_by_type = self.repository.list_record_types(["project", "scan"])
+        stored = records_by_type["project"]
         file_items = self.legacy.list()
         by_id = {item["project_id"]: item for item in stored}
         for item in file_items:
@@ -610,7 +611,7 @@ class ProjectService:
                     "created_at": "",
                     "last_scan_refs": [],
                 }
-        scans = self.repository.list_records("scan")
+        scans = records_by_type["scan"]
         summaries = []
         for item in sorted(by_id.values(), key=lambda p: _name_key(p["name"])):
             refs = sorted(
@@ -847,12 +848,27 @@ class ProjectService:
         return decision.path
 
     def code_projects(self) -> builtins.list[dict[str, str]]:
-        """Legacy response shape retained for the existing Code assessments page."""
+        """Return registered project metadata without resolving or walking project trees."""
         available = []
-        for item in self.list():
-            try:
-                self.resolve(str(item["project_id"]))
-            except ProjectError:
+        by_id = {
+            str(item.get("project_id")): item for item in self.repository.list_records("project")
+        }
+        for item in self.legacy.list():
+            if item["project_id"] not in by_id:
+                by_id[item["project_id"]] = {
+                    "project_id": item["project_id"],
+                    "name": item["name"],
+                    "kind": "local",
+                    "root": item["root"],
+                    "configured_by": "file",
+                    "source_status": "available",
+                }
+        for item in sorted(by_id.values(), key=lambda value: str(value.get("name", "")).casefold()):
+            if item.get("source_status", "available") != "available":
+                continue
+            if item.get("kind") in {"upload", "github"} and _source_expired(item):
+                continue
+            if not Path(str(item.get("root", ""))).is_dir():
                 continue
             available.append(
                 {

@@ -90,16 +90,35 @@ def redact_finding_payload(finding: Finding, *, chain_scan: bool = False) -> dic
 
 def scan_data(repository: Repository, scan_id: str) -> tuple[Scan, list[Finding]]:
     """Load and validate the scan and its normalized findings."""
+    scan_payload, finding_payloads = load_scan_data_payloads(repository, scan_id)
+    return decode_scan_data_payloads(scan_payload, finding_payloads)
+
+
+def load_scan_data_payloads(
+    repository: Repository, scan_id: str
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Load only persisted payloads so callers can release locks before rendering."""
     payload = repository.get("scan", scan_id)
     if payload is None:
         raise ReportingError(f"Scan not found: {scan_id}")
     try:
+        finding_ids = Scan.model_validate(payload).finding_ids
+    except (ValueError, TypeError) as exc:
+        raise ReportingError("Stored scan data is invalid.") from exc
+    return payload, repository.get_many("finding", finding_ids)
+
+
+def decode_scan_data_payloads(
+    payload: dict[str, Any], finding_payloads: dict[str, dict[str, Any]]
+) -> tuple[Scan, list[Finding]]:
+    """Validate raw scan payloads after repository locks have been released."""
+    try:
         scan = Scan.model_validate(payload)
-        findings: list[Finding] = []
-        for finding_id in scan.finding_ids:
-            finding_payload = repository.get("finding", finding_id)
-            if finding_payload is not None:
-                findings.append(Finding.model_validate(finding_payload))
+        findings = [
+            Finding.model_validate(finding_payloads[finding_id])
+            for finding_id in scan.finding_ids
+            if finding_id in finding_payloads
+        ]
     except (ValueError, TypeError) as exc:
         raise ReportingError("Stored scan data is invalid.") from exc
     return scan, findings

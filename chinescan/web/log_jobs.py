@@ -7,6 +7,7 @@ import tomllib
 import uuid
 from collections import deque
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -239,7 +240,7 @@ class LogJobManager:
     def __init__(
         self,
         repository: SQLiteRepository,
-        lock: threading.RLock,
+        lock: AbstractContextManager[Any],
         registry: LogSourceRegistry,
         *,
         queue_limit: int = 4,

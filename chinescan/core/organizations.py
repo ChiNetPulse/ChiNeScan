@@ -345,6 +345,8 @@ class OrganizationService:
                     )
                 )
             self.repository._local_operator_organization_id = org["id"]
+            if hasattr(self.repository, "_local_operator_user_id"):
+                self.repository._local_operator_user_id = user["id"]
             return user, org
 
     def get_active_user(self, user_id: str) -> dict[str, Any] | None:
@@ -353,6 +355,69 @@ class OrganizationService:
                 select(users).where(users.c.id == user_id, users.c.status == "active")
             ).first()
             return _dict(row) or None
+
+    def request_authorization(
+        self, user_id: str, requested_organization_id: str | None
+    ) -> dict[str, Any] | None:
+        """Read the active user and all usable memberships in one round trip."""
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    users.c.auth_epoch,
+                    users.c.status.label("user_status"),
+                    users.c.platform_role,
+                    organizations.c.id.label("organization_id"),
+                    organizations.c.slug,
+                    organizations.c.status.label("organization_status"),
+                    organization_memberships.c.role,
+                    organization_memberships.c.status.label("membership_status"),
+                )
+                .select_from(users)
+                .outerjoin(
+                    organization_memberships,
+                    and_(
+                        organization_memberships.c.user_id == users.c.id,
+                        organization_memberships.c.status == "active",
+                    ),
+                )
+                .outerjoin(
+                    organizations,
+                    and_(
+                        organizations.c.id == organization_memberships.c.organization_id,
+                        organizations.c.status == "active",
+                    ),
+                )
+                .where(users.c.id == user_id, users.c.status == "active")
+            ).all()
+        if not rows:
+            return None
+        personal_slug = f"personal-{user_id.replace('-', '')[:20]}"
+        active = [row for row in rows if row.organization_id and row.role in ORG_ROLES]
+        personal = next((row for row in active if row.slug == personal_slug), None)
+        if personal is None:
+            personal = next(
+                (
+                    row
+                    for row in active
+                    if row.slug == "chinescan-administration" and row.platform_role == "superuser"
+                ),
+                None,
+            )
+        selected = (
+            next(
+                (row for row in active if row.organization_id == requested_organization_id),
+                None,
+            )
+            if requested_organization_id
+            else personal
+        )
+        user_row = rows[0]
+        return {
+            "auth_epoch": user_row.auth_epoch,
+            "organization_id": selected.organization_id if selected else None,
+            "membership_role": selected.role if selected else None,
+            "personal_organization_id": personal.organization_id if personal else None,
+        }
 
     def membership_context(self, user_id: str, requested_organization_id: str | None) -> str | None:
         organization_id = requested_organization_id or self.personal_organization_id(user_id)

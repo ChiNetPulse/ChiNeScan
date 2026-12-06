@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
 
 from chinescan.core.storage.sqlite import SQLiteRepository, begin_immediate
 
@@ -23,7 +24,9 @@ class AlertStateError(ValueError):
 class DashboardAlerts:
     def __init__(self, repository: SQLiteRepository) -> None:
         self.repository = repository
-        self._table_available: bool | None = None
+        self._table_available: bool | None = bool(
+            inspect(self.repository.engine).has_table("dashboard_alerts")
+        )
 
     def _has_table(self) -> bool:
         if self._table_available is None:
@@ -124,21 +127,61 @@ class DashboardAlerts:
         return dict(row)
 
     def list_alerts(
-        self, *, limit: int = 100, include_resolved: bool = False
+        self,
+        *,
+        limit: int = 100,
+        include_resolved: bool = False,
+        connection: Connection | None = None,
     ) -> list[dict[str, Any]]:
         if not 1 <= limit <= 200:
             raise ValueError("Alert limit is out of bounds.")
         if not self._has_table():
             return []
-        with self.repository.engine.connect() as connection:
-            query = (
-                "SELECT * FROM dashboard_alerts ORDER BY created_at DESC, alert_id LIMIT ?"
-                if include_resolved
-                else "SELECT * FROM dashboard_alerts WHERE state <> 'resolved' "
-                "ORDER BY created_at DESC, alert_id LIMIT ?"
-            )
-            rows = connection.exec_driver_sql(query, (limit,)).mappings().all()
+        where = "" if include_resolved else "WHERE state <> 'resolved' "
+        statement = text(
+            f"SELECT * FROM dashboard_alerts {where}ORDER BY created_at DESC, alert_id LIMIT :limit"
+        )
+        if connection is None:
+            with self.repository.engine.connect() as owned_connection:
+                rows = owned_connection.execute(statement, {"limit": limit}).mappings().all()
+        else:
+            rows = connection.execute(statement, {"limit": limit}).mappings().all()
         return [dict(row) for row in rows]
+
+    def list_alerts_and_fingerprints(
+        self,
+        *,
+        limit: int = 100,
+        include_resolved: bool = False,
+        connection: Connection,
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        """Fetch the visible page and deduplication keys in one SQL round trip."""
+        if not 1 <= limit <= 200:
+            raise ValueError("Alert limit is out of bounds.")
+        if not self._has_table():
+            return [], set()
+        page_filter = "" if include_resolved else "WHERE state <> 'resolved' "
+        statement = text(
+            "SELECT 'fingerprint' AS row_kind, fingerprint, NULL AS alert_id, "
+            "NULL AS rule_id, NULL AS title, NULL AS description, NULL AS severity, "
+            "NULL AS module, NULL AS state, NULL AS occurrence_count, NULL AS created_at, "
+            "NULL AS updated_at, NULL AS acknowledged_at, NULL AS snoozed_until, "
+            "NULL AS resolved_at FROM dashboard_alerts "
+            "UNION ALL SELECT 'alert' AS row_kind, fingerprint, alert_id, rule_id, title, "
+            "description, severity, module, state, occurrence_count, created_at, updated_at, "
+            "acknowledged_at, snoozed_until, resolved_at FROM (SELECT * FROM dashboard_alerts "
+            f"{page_filter}ORDER BY created_at DESC, alert_id LIMIT :limit) AS alert_page "
+            "ORDER BY row_kind, created_at DESC, alert_id"
+        )
+        rows = connection.execute(statement, {"limit": limit}).mappings().all()
+        fingerprints: set[str] = set()
+        alerts: list[dict[str, Any]] = []
+        for row in rows:
+            if row["row_kind"] == "fingerprint":
+                fingerprints.add(str(row["fingerprint"]))
+            else:
+                alerts.append({key: value for key, value in row.items() if key != "row_kind"})
+        return alerts, fingerprints
 
     def get(self, alert_id: str) -> dict[str, Any] | None:
         if not self._has_table():

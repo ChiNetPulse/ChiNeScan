@@ -6,15 +6,14 @@ import hashlib
 import json
 import os
 import stat
-import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from pathspec import GitIgnoreSpec
 
@@ -835,7 +834,7 @@ class CodeScanService:
         scanners: list[FindingScanner],
         repository: Repository | None = None,
         max_workers: int = 3,
-        repository_lock: threading.RLock | None = None,
+        repository_lock: AbstractContextManager[Any] | None = None,
         bounds: ScanBounds | None = None,
         project_id: str | None = None,
     ) -> None:

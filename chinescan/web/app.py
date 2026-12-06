@@ -27,6 +27,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Match
@@ -106,9 +107,10 @@ from chinescan.core.models.investigation import (
 from chinescan.core.orchestration.code_scan import ScanBounds
 from chinescan.core.organizations import OrganizationService
 from chinescan.core.projects import ProjectError, ProjectService
-from chinescan.core.report_store import ReportStoreError, save_scan_reports
+from chinescan.core.report_store import ReportStoreError, save_scan_report_payloads
 from chinescan.core.reporting import (
     ReportingError,
+    load_scan_data_payloads,
     redact_finding_payload,
     render_case_report,
     render_report,
@@ -117,6 +119,12 @@ from chinescan.core.reporting import (
 from chinescan.core.repository_assessment import (
     RepositoryAssessmentService,
     RepositorySnapshotStore,
+)
+from chinescan.core.request_metrics import (
+    RequestMetrics,
+    record_lock_wait,
+    reset_current_request_metrics,
+    set_current_request_metrics,
 )
 from chinescan.core.storage.postgres import PostgresRepository
 from chinescan.core.storage.sqlite import SQLiteRepository
@@ -163,6 +171,7 @@ from chinescan.web.organization_api import create_organization_router
 from chinescan.web.phase6_api import create_phase6_router
 from chinescan.web.rate_limit import InProcessRateLimiter
 from chinescan.web.repository_execution_api import create_repository_router
+from chinescan.web.request_auth import RequestAuthorizationCache
 
 COOKIE_NAME = "chinescan_session"
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -170,6 +179,30 @@ MAX_SCAN_REPORT_FINDINGS = 10_000
 MAX_SCAN_REPORT_BYTES = 20 * 1024 * 1024
 PROJECT_OPERATION_RATE_LIMIT = 20
 PROJECT_OPERATION_RATE_WINDOW_SECONDS = 60
+
+
+class TimedRLock:
+    """RLock wrapper that records wait time in the current request context."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        started = time.monotonic()
+        acquired = self._lock.acquire(blocking, timeout)
+        if acquired:
+            record_lock_wait(time.monotonic() - started)
+        return acquired
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def __enter__(self) -> TimedRLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
 
 
 class LoginRequest(BaseModel):
@@ -706,7 +739,8 @@ def create_app(
     dashboard_alerts = DashboardAlerts(repository)
     dashboard_intelligence = DashboardIntelligence(repository, dashboard_alerts)
     auth_failure_windows: dict[str, deque[float]] = {}
-    db_lock = threading.RLock()
+    db_lock = TimedRLock()
+    authorization_cache = RequestAuthorizationCache()
     absolute_ttl_seconds = (
         session_ttl_seconds
         if session_ttl_seconds is not None
@@ -714,6 +748,20 @@ def create_app(
     )
     idle_ttl_seconds = active_settings.session_idle_ttl_seconds
     sessions = SessionStore(absolute_ttl_seconds, idle_ttl_seconds, engine=repository.engine)
+
+    def invalidate_session(token: str | None) -> None:
+        if token:
+            authorization_cache.invalidate_token_hash(hashlib.sha256(token.encode()).hexdigest())
+        sessions.revoke(token)
+
+    def invalidate_user_sessions(user_id: str) -> None:
+        authorization_cache.invalidate_user(user_id)
+        sessions.revoke_user_sessions(user_id)
+
+    def invalidate_all_sessions() -> None:
+        authorization_cache.clear()
+        sessions.revoke_all()
+
     credentials = Path(credential_path)
     try:
         migrate_legacy_operator(credentials)
@@ -1040,7 +1088,21 @@ def create_app(
                 started_local_workers.append(manager)
         if start_governed_worker and os.environ.get("CHINESCAN_STANDALONE_WORKER") != "1":
             governed_domain_worker.start()
-        github_imports.start_worker()
+        github_import_worker_started = False
+        if active_settings.github_import_enabled:
+            try:
+                with credentials.open("rb"):
+                    pass
+            except OSError:
+                _application.state.github_import_worker_ready = False
+                logging.getLogger("chinescan.worker").warning(
+                    "github_import_worker_start_denied",
+                    extra={"worker": "GitHubImportService"},
+                )
+            else:
+                github_imports.start_worker()
+                github_import_worker_started = True
+                _application.state.github_import_worker_ready = True
         upload_sessions_started = False
         try:
             upload_sessions.start()
@@ -1067,7 +1129,8 @@ def create_app(
             governed_domain_worker.stop()
             if upload_sessions_started:
                 upload_sessions.stop()
-            github_imports.stop_worker()
+            if github_import_worker_started:
+                github_imports.stop_worker()
             for manager in reversed(started_local_workers):
                 stop = getattr(manager, "stop", None) or getattr(manager, "stop_worker", None)
                 if stop is not None:
@@ -1104,6 +1167,7 @@ def create_app(
     application.state.malware_evidence_store = malware_evidence_store
     application.state.project_malware_job_manager = project_malware_jobs
     application.state.github_import_manager = github_imports
+    application.state.github_import_worker_ready = not active_settings.github_import_enabled
     application.state.dashboard_alerts = dashboard_alerts
     application.state.dashboard_intelligence = dashboard_intelligence
     application.state.organization_service = organization_service
@@ -1113,6 +1177,7 @@ def create_app(
     application.state.governed_domain_worker = governed_domain_worker
     application.state.nmap_adapter = nmap_adapter
     application.state.session_store = sessions
+    application.state.request_authorization_cache = authorization_cache
     application.state.local_operator_user_id = organization_service.operator_user_id
     application.state.started_at = time.monotonic()
     application.state.diagnostic_errors = []
@@ -1325,6 +1390,39 @@ def create_app(
             "/api/auth/invitations/accept",
         } or (path == "/api/auth/first-superuser/setup" and request.method == "POST")
         unsupported_version_alias = path.startswith("/api/v") and not path.startswith("/api/v1/")
+        organization_member_resource = path in {
+            "/api/scans",
+            "/api/cases",
+            "/api/findings",
+            "/api/reports",
+        } or any(
+            path.startswith(prefix)
+            for prefix in ("/api/scans/", "/api/cases/", "/api/findings/", "/api/reports/")
+        )
+        operator_only_prefixes = (
+            "/api/projects",
+            "/api/code",
+            "/api/log",
+            "/api/malware",
+            "/api/chain",
+            "/api/alerts",
+            "/api/dashboard",
+            "/api/github",
+            "/api/fs",
+            "/api/organization-migration-report",
+            "/api/organization-bootstrap-report",
+        )
+        authorization_kind = (
+            "identity"
+            if identity_api
+            else "organization"
+            if organization_api
+            else "member"
+            if organization_member_resource
+            else "operator"
+            if path.startswith(operator_only_prefixes)
+            else "local"
+        )
         has_matching_api_route = any(
             getattr(route, "name", None) != "frontend"
             and route.matches(request.scope)[0] is not Match.NONE
@@ -1337,16 +1435,87 @@ def create_app(
             and not unsupported_version_alias
             and not public_auth_api
         )
-        session = (
-            sessions.get(request.cookies.get(COOKIE_NAME)) if requires_middleware_session else None
+        metrics = RequestMetrics()
+        metrics_token = set_current_request_metrics(metrics)
+        token = request.cookies.get(COOKIE_NAME) if requires_middleware_session else None
+        cache_key = (
+            hashlib.sha256(token.encode()).hexdigest() if token else "",
+            request.headers.get("x-chinescan-organization-id", ""),
+            authorization_kind,
+            request.method,
+            request.method in {"POST", "PUT", "PATCH", "DELETE"},
         )
+        cached_authorization = authorization_cache.get(cache_key) if token else None
+        metrics.auth_cache_hit = cached_authorization is not None
+        validation_started = time.monotonic()
+        session = (
+            cached_authorization.session
+            if cached_authorization is not None
+            else await run_in_threadpool(sessions.get, token)
+            if requires_middleware_session
+            else None
+        )
+        metrics.session_validation_ms += (time.monotonic() - validation_started) * 1000
+        request_authorization: dict[str, Any] | None = None
+        organization_checked = (
+            path.startswith("/api/")
+            and has_matching_api_route
+            and path != "/api/health"
+            and not unsupported_version_alias
+            and not (organization_api or identity_api or public_auth_api)
+        )
+        if session is not None and session.user_id and cached_authorization is None:
+            authorization_started = time.monotonic()
+            with repository.identity_context(session.user_id):
+                if organization_checked:
+                    persistent_user = await run_in_threadpool(
+                        organization_service.request_authorization,
+                        session.user_id,
+                        request.headers.get("x-chinescan-organization-id"),
+                    )
+                else:
+                    persistent_user = await run_in_threadpool(
+                        organization_service.get_active_user, session.user_id
+                    )
+            if organization_checked:
+                request_authorization = persistent_user
+            if not persistent_user or not secrets.compare_digest(
+                persistent_user["auth_epoch"], session.auth_epoch
+            ):
+                await run_in_threadpool(invalidate_session, token)
+                session = None
+            if organization_checked:
+                metrics.organization_authorization_ms += (
+                    time.monotonic() - authorization_started
+                ) * 1000
+        request.state.authenticated_session = session
         identity_scope = (
             repository.identity_context(session.user_id)
             if session is not None and session.user_id
             else nullcontext()
         )
+
+        async def dispatch() -> Response:
+            handler_started = time.monotonic()
+            try:
+                return await call_next(request)
+            finally:
+                metrics.route_handler_ms += (time.monotonic() - handler_started) * 1000
+
         with identity_scope:
-            if (
+            if cached_authorization is not None:
+                organization_id = cached_authorization.organization_id
+                request.state.organization_id = organization_id
+                if organization_id and session is not None and session.user_id:
+                    with repository.authorized_request_context(
+                        organization_id,
+                        session.user_id,
+                        write=request.method in {"POST", "PUT", "PATCH", "DELETE"},
+                    ):
+                        response = await dispatch()
+                else:
+                    response = await dispatch()
+            elif (
                 path.startswith("/api/")
                 and has_matching_api_route
                 and path != "/api/health"
@@ -1359,6 +1528,7 @@ def create_app(
                     )
                     denied.headers["X-Request-ID"] = request_id
                     denied.headers["X-API-Version"] = "1"
+                    reset_current_request_metrics(metrics_token)
                     return denied
                 if not session.user_id:
                     denied = JSONResponse(
@@ -1366,34 +1536,8 @@ def create_app(
                     )
                     denied.headers["X-Request-ID"] = request_id
                     denied.headers["X-API-Version"] = "1"
+                    reset_current_request_metrics(metrics_token)
                     return denied
-                organization_member_resource = path in {
-                    "/api/scans",
-                    "/api/cases",
-                    "/api/findings",
-                    "/api/reports",
-                } or any(
-                    path.startswith(prefix)
-                    for prefix in (
-                        "/api/scans/",
-                        "/api/cases/",
-                        "/api/findings/",
-                        "/api/reports/",
-                    )
-                )
-                operator_only_prefixes = (
-                    "/api/projects",
-                    "/api/code",
-                    "/api/log",
-                    "/api/malware",
-                    "/api/chain",
-                    "/api/alerts",
-                    "/api/dashboard",
-                    "/api/github",
-                    "/api/fs",
-                    "/api/organization-migration-report",
-                    "/api/organization-bootstrap-report",
-                )
                 if not organization_member_resource and (
                     not organization_service.operator_user_id
                     or session.user_id != organization_service.operator_user_id
@@ -1403,33 +1547,41 @@ def create_app(
                     )
                     denied.headers["X-Request-ID"] = request_id
                     denied.headers["X-API-Version"] = "1"
+                    reset_current_request_metrics(metrics_token)
                     return denied
-                selected = request.headers.get("x-chinescan-organization-id")
-                organization_id = organization_service.membership_context(session.user_id, selected)
+                if request_authorization is None:
+                    denied = JSONResponse(
+                        status_code=404, content={"detail": "Resource not found."}
+                    )
+                    denied.headers["X-Request-ID"] = request_id
+                    denied.headers["X-API-Version"] = "1"
+                    reset_current_request_metrics(metrics_token)
+                    return denied
+                organization_id = request_authorization.get("organization_id")
                 if organization_id is None:
                     denied = JSONResponse(
                         status_code=404, content={"detail": "Resource not found."}
                     )
                     denied.headers["X-Request-ID"] = request_id
                     denied.headers["X-API-Version"] = "1"
+                    reset_current_request_metrics(metrics_token)
                     return denied
                 if path.startswith(operator_only_prefixes):
-                    personal_id = organization_service.personal_organization_id(session.user_id)
+                    personal_id = request_authorization.get("personal_organization_id")
                     if not personal_id or organization_id != personal_id:
                         denied = JSONResponse(
                             status_code=404, content={"detail": "Resource not found."}
                         )
                         denied.headers["X-Request-ID"] = request_id
                         denied.headers["X-API-Version"] = "1"
+                        reset_current_request_metrics(metrics_token)
                         return denied
                 request.state.organization_id = organization_id
                 organization_scoped_resource = organization_member_resource or path.startswith(
                     operator_only_prefixes
                 )
                 if organization_scoped_resource:
-                    membership_role = organization_service.membership_role(
-                        session.user_id, organization_id
-                    )
+                    membership_role = request_authorization.get("membership_role")
                     if request.method in {
                         "POST",
                         "PUT",
@@ -1446,18 +1598,23 @@ def create_app(
                         )
                         denied.headers["X-Request-ID"] = request_id
                         denied.headers["X-API-Version"] = "1"
+                        reset_current_request_metrics(metrics_token)
                         return denied
-                    authorization_scope = repository.member_context(
-                        organization_id,
-                        session.user_id,
-                        write=request.method in {"POST", "PUT", "PATCH", "DELETE"},
-                    )
-                else:
-                    authorization_scope = repository.organization_context(organization_id)
-                with authorization_scope:
-                    response = await call_next(request)
+                authorization_cache.put(cache_key, session, organization_id, session.user_id)
+                with repository.authorized_request_context(
+                    organization_id,
+                    session.user_id,
+                    write=request.method in {"POST", "PUT", "PATCH", "DELETE"},
+                ):
+                    response = await dispatch()
             else:
-                response = await call_next(request)
+                response = await dispatch()
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and path.startswith("/api/organizations")
+            and response.status_code < 400
+        ):
+            authorization_cache.clear()
         response.headers["X-Request-ID"] = request_id
         response.headers["X-API-Version"] = "1"
         route = request.scope.get("route")
@@ -1476,6 +1633,7 @@ def create_app(
             )
             del error_ring[:-50]
         duration_ms = round((time.monotonic() - started) * 1000, 2)
+        metrics_snapshot = metrics.snapshot()
         access_logger = logging.getLogger("chinescan.access")
         access_logger.info(
             "request_complete",
@@ -1485,6 +1643,10 @@ def create_app(
                 "route": getattr(route, "path", request.url.path),
                 "status": response.status_code,
                 "duration_ms": duration_ms,
+                "db_round_trips": metrics_snapshot["db_round_trips"],
+                "db_query_ms": metrics_snapshot["db_query_ms"],
+                "pool_checkouts": metrics_snapshot["pool_checkouts"],
+                "auth_cache_hit": metrics_snapshot["auth_cache_hit"],
             },
         )
         if duration_ms >= 1000:
@@ -1496,6 +1658,7 @@ def create_app(
                     "route": getattr(route, "path", request.url.path),
                     "status": response.status_code,
                     "duration_ms": duration_ms,
+                    **metrics_snapshot,
                 },
             )
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -1509,10 +1672,11 @@ def create_app(
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "private, no-store"
+        reset_current_request_metrics(metrics_token)
         return response
 
-    def current_session(token: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> Session:
-        session = sessions.get(token)
+    def current_session(request: Request) -> Session:
+        session: Session | None = getattr(request.state, "authenticated_session", None)
         if session is None:
             raise HTTPException(status_code=401, detail="Authentication required.")
         if (
@@ -1522,14 +1686,6 @@ def create_app(
             and operator_status(credentials) == "active"
         ):
             identity_service.migrate_operator_credentials(credentials, session.user_id)
-        persistent_user = (
-            organization_service.get_active_user(session.user_id) if session.user_id else None
-        )
-        if not persistent_user or not secrets.compare_digest(
-            persistent_user["auth_epoch"], session.auth_epoch
-        ):
-            sessions.revoke(token)
-            raise HTTPException(status_code=401, detail="Authentication required.")
         return session
 
     diagnostics_throttle = LoginThrottle(limit=12, window_seconds=60)
@@ -1635,7 +1791,11 @@ def create_app(
         return session
 
     organization_router = create_organization_router(
-        organization_service, current_session, require_csrf, identity=identity_service
+        organization_service,
+        current_session,
+        require_csrf,
+        identity=identity_service,
+        invalidate_authorization=authorization_cache.invalidate_user,
     )
     application.router.routes.extend(organization_router.routes)
 
@@ -1889,6 +2049,20 @@ def create_app(
                 detail={"code": "feature_disabled", "message": "GitHub import is disabled."},
             )
 
+    def github_import_worker_available() -> None:
+        github_import_enabled()
+        if not application.state.github_import_worker_ready and not github_imports.worker_running:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "worker_unavailable",
+                    "message": (
+                        "The local import worker is unavailable; configure the local operator "
+                        "and restart."
+                    ),
+                },
+            )
+
     github_import_throttle = LoginThrottle(limit=10, window_seconds=60)
 
     def github_import_error(exc: GitHubImportError) -> HTTPException:
@@ -1949,7 +2123,7 @@ def create_app(
         request: Request,
         session: Session = Depends(require_csrf),  # noqa: B008
     ) -> dict[str, Any]:
-        github_import_enabled()
+        github_import_worker_available()
         allow_github_import(request)
         try:
             return github_imports.start(
@@ -2000,8 +2174,8 @@ def create_app(
         )
 
     @application.get("/api/auth/session", response_model=AuthStatusResponse)
-    def auth_session(token: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
-        session = sessions.get(token)
+    def auth_session(request: Request) -> dict[str, Any]:
+        session = getattr(request.state, "authenticated_session", None)
         if session is not None:
             if (
                 session.user_id
@@ -2016,7 +2190,7 @@ def create_app(
             if not persistent_user or not secrets.compare_digest(
                 persistent_user["auth_epoch"], session.auth_epoch
             ):
-                sessions.revoke(token)
+                invalidate_session(request.cookies.get(COOKIE_NAME))
                 session = None
         email = session.email if session else None
         local, separator, domain = email.partition("@") if email else ("", "", "")
@@ -2104,7 +2278,7 @@ def create_app(
                 raise lockout_response(retry)
             raise HTTPException(status_code=401, detail="Invalid email or password.")
         auth_lockout.succeed(keys)
-        sessions.revoke(request.cookies.get(COOKIE_NAME))
+        invalidate_session(request.cookies.get(COOKIE_NAME))
         opaque, session = sessions.create(
             user["email_normalized"], user["auth_epoch"], user_id=user["id"]
         )
@@ -2204,7 +2378,7 @@ def create_app(
             identity_service.migrate_operator_credentials(
                 credentials, organization_service.operator_user_id
             )
-        sessions.revoke_all()
+        invalidate_all_sessions()
         return {"status": "Password reset. Sign in with your new password."}
 
     @application.post(
@@ -2242,7 +2416,7 @@ def create_app(
                 status_code=400, detail="Account setup cannot be completed."
             ) from None
         auth_lockout.succeed(keys)
-        sessions.revoke_user_sessions(user_id)
+        invalidate_user_sessions(user_id)
         opaque, session = sessions.create(
             user["email_normalized"], user["auth_epoch"], user_id=user_id
         )
@@ -2265,7 +2439,7 @@ def create_app(
         _session: Session = Depends(require_csrf),  # noqa: B008
         token: str | None = Cookie(default=None, alias=COOKIE_NAME),
     ) -> dict[str, str]:
-        sessions.revoke(token)
+        invalidate_session(token)
         response.delete_cookie(
             COOKIE_NAME, path="/", secure=secure_cookie, httponly=True, samesite="strict"
         )
@@ -2284,7 +2458,9 @@ def create_app(
         if retry:
             raise lockout_response(retry)
         authenticated_user_id: str | None = None
-        existing_session = sessions.get(token)
+        existing_session = getattr(request.state, "authenticated_session", None)
+        if existing_session is None and token:
+            existing_session = sessions.get(token)
         if existing_session and existing_session.user_id:
             active = organization_service.get_active_user(existing_session.user_id)
             if active and secrets.compare_digest(active["auth_epoch"], existing_session.auth_epoch):
@@ -2340,7 +2516,7 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from None
         if new_epoch is None:
             raise HTTPException(status_code=401, detail="Current password is invalid.")
-        sessions.revoke_user_sessions(session.user_id)
+        invalidate_user_sessions(session.user_id)
         opaque, rotated = sessions.create(session.email, new_epoch, user_id=session.user_id)
         response.set_cookie(
             COOKIE_NAME,
@@ -2429,6 +2605,7 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from None
         if updated is None:
             raise HTTPException(status_code=404, detail="Resource not found.")
+        invalidate_user_sessions(user_id)
         return {
             key: updated[key]
             for key in ("id", "email_normalized", "display_name", "status", "updated_at")
@@ -2437,15 +2614,14 @@ def create_app(
     @application.get("/api/overview", response_model=OverviewResponse)
     def overview(_session: Session = Depends(current_session)) -> dict[str, Any]:  # noqa: B008
         with db_lock:
-            scan_page, scan_count = repository.page_records(
-                "scan", limit=5, offset=0, sort_by="started_at", descending=True
-            )
-            finding_count = repository.count_records("finding")
-            grouped = repository.count_records("finding", group_by="severity")
-            grouped_verdict = repository.count_records("finding", group_by="verdict")
-            top_findings, _ = repository.page_records(
-                "finding", limit=100, offset=0, sort_by="severity", descending=True
-            )
+            (
+                scan_page,
+                scan_count,
+                finding_count,
+                grouped,
+                grouped_verdict,
+                top_findings,
+            ) = repository.overview_snapshot()
         counts = {severity.value: int(grouped.get(severity.value, 0)) for severity in Severity}
         verdict_counts = {
             name: int(grouped_verdict.get(name, 0)) for name in ("confirmed", "likely", "lead")
@@ -3032,8 +3208,23 @@ def create_app(
         include_resolved: bool = False,
         _session: Session = Depends(current_session),  # noqa: B008
     ) -> list[dict[str, Any]]:
-        dashboard_intelligence.refresh_alerts()
-        return dashboard_alerts.list_alerts(limit=limit, include_resolved=include_resolved)
+        with repository.engine.connect() as connection:
+            current_alerts, fingerprints = dashboard_alerts.list_alerts_and_fingerprints(
+                limit=limit,
+                include_resolved=include_resolved,
+                connection=connection,
+            )
+            added = dashboard_intelligence.refresh_alerts(
+                connection=connection,
+                existing_fingerprints=fingerprints,
+            )
+            if added:
+                current_alerts = dashboard_alerts.list_alerts(
+                    limit=limit,
+                    include_resolved=include_resolved,
+                    connection=connection,
+                )
+        return current_alerts
 
     @application.get("/api/alerts/{alert_id}/audit")
     def dashboard_alert_audit(
@@ -3799,6 +3990,7 @@ def create_app(
             if len(body) > MAX_EXTERNAL_REPORT_BYTES:
                 raise HTTPException(status_code=413, detail="Report exceeds the 2 MB import limit.")
         try:
+            report_payloads: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None = None
             with db_lock:
                 scan_payload = repository.get("scan", scan_id)
                 if scan_payload is None:
@@ -3833,7 +4025,16 @@ def create_app(
                 )
                 repository.save("scan", scan_id, scan_record.model_dump(mode="json"))
                 try:
-                    save_scan_reports(repository, scan_id, active_settings.reports_dir)
+                    report_payloads = load_scan_data_payloads(repository, scan_id)
+                except ReportingError:
+                    report_payloads = None
+            if report_payloads is not None:
+                try:
+                    save_scan_report_payloads(
+                        *report_payloads,
+                        active_settings.reports_dir,
+                        scan_id=scan_id,
+                    )
                 except ReportStoreError:
                     pass
             return {"scan_id": scan_id, "imported": len(added), "source": "scanity"}

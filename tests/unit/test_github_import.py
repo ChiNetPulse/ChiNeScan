@@ -755,6 +755,28 @@ def test_cli_import_requires_yes_after_printing_path_free_preview(
     assert str(tmp_path) not in result.output
 
 
+def test_missing_operator_keeps_app_available_when_github_import_is_enabled(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    app_instance = create_app(
+        tmp_path / "records.sqlite3",
+        tmp_path / "missing-operator.json",
+        serve_frontend=False,
+        settings=Settings(
+            _env_file=None,
+            database_path=tmp_path / "records.sqlite3",
+            github_import_enabled=True,
+        ),
+    )
+    with TestClient(
+        app_instance, base_url="http://127.0.0.1", client=("127.0.0.1", 50180)
+    ) as client:
+        assert client.get("/api/health").status_code == 200
+        assert app_instance.state.github_import_worker_ready is False
+        assert app_instance.state.project_malware_job_manager._thread is None
+        assert "github_import_worker_start_denied" in caplog.text
+
+
 def test_cli_preview_matches_api_canonical_url_and_ref(
     tmp_path, local_operator_credentials
 ) -> None:
