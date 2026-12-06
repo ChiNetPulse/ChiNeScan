@@ -2282,39 +2282,41 @@ class SQLiteRepository(Repository):
             .order_by(severity_order.desc(), records.c.record_id.asc())
             .limit(100)
         )
+        severity_field = records.c.payload["severity"].as_string()
         severity_groups = (
             select(
                 literal("severity"),
                 null_key,
                 null_payload,
-                records.c.payload["severity"].as_string(),
+                severity_field,
                 func.count(),
                 zero,
                 zero,
             )
             .where(
                 records.c.record_type == "finding",
-                records.c.payload["severity"].as_string().is_not(None),
+                severity_field.is_not(None),
                 self._owned_record(),
             )
-            .group_by(records.c.payload["severity"].as_string())
+            .group_by(severity_field)
         )
+        verdict_field = records.c.payload["verdict"].as_string()
         verdict_groups = (
             select(
                 literal("verdict"),
                 null_key,
                 null_payload,
-                records.c.payload["verdict"].as_string(),
+                verdict_field,
                 func.count(),
                 zero,
                 zero,
             )
             .where(
                 records.c.record_type == "finding",
-                records.c.payload["verdict"].as_string().is_not(None),
+                verdict_field.is_not(None),
                 self._owned_record(),
             )
-            .group_by(records.c.payload["verdict"].as_string())
+            .group_by(verdict_field)
         )
         scan_page = scans.subquery("overview_scan_page")
         finding_page = top_findings.subquery("overview_finding_page")
