@@ -137,9 +137,11 @@ class DashboardAlerts:
             raise ValueError("Alert limit is out of bounds.")
         if not self._has_table():
             return []
-        where = "" if include_resolved else "WHERE state <> 'resolved' "
         statement = text(
-            f"SELECT * FROM dashboard_alerts {where}ORDER BY created_at DESC, alert_id LIMIT :limit"
+            "SELECT * FROM dashboard_alerts ORDER BY created_at DESC, alert_id LIMIT :limit"
+            if include_resolved
+            else "SELECT * FROM dashboard_alerts WHERE state <> 'resolved' "
+            "ORDER BY created_at DESC, alert_id LIMIT :limit"
         )
         if connection is None:
             with self.repository.engine.connect() as owned_connection:
@@ -160,7 +162,6 @@ class DashboardAlerts:
             raise ValueError("Alert limit is out of bounds.")
         if not self._has_table():
             return [], set()
-        page_filter = "" if include_resolved else "WHERE state <> 'resolved' "
         statement = text(
             "SELECT 'fingerprint' AS row_kind, fingerprint, NULL AS alert_id, "
             "NULL AS rule_id, NULL AS title, NULL AS description, NULL AS severity, "
@@ -170,10 +171,17 @@ class DashboardAlerts:
             "UNION ALL SELECT 'alert' AS row_kind, fingerprint, alert_id, rule_id, title, "
             "description, severity, module, state, occurrence_count, created_at, updated_at, "
             "acknowledged_at, snoozed_until, resolved_at FROM (SELECT * FROM dashboard_alerts "
-            f"{page_filter}ORDER BY created_at DESC, alert_id LIMIT :limit) AS alert_page "
+            "WHERE (:include_resolved = 1 OR state <> 'resolved') "
+            "ORDER BY created_at DESC, alert_id LIMIT :limit) AS alert_page "
             "ORDER BY row_kind, created_at DESC, alert_id"
         )
-        rows = connection.execute(statement, {"limit": limit}).mappings().all()
+        rows = (
+            connection.execute(
+                statement, {"include_resolved": 1 if include_resolved else 0, "limit": limit}
+            )
+            .mappings()
+            .all()
+        )
         fingerprints: set[str] = set()
         alerts: list[dict[str, Any]] = []
         for row in rows:
