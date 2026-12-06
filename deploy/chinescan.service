@@ -1,0 +1,30 @@
+[Unit]
+Description=ChineScan FastAPI backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chinescan
+Group=chinescan
+WorkingDirectory=/opt/chinescan
+EnvironmentFile=/etc/chinescan/chinescan.env
+Environment=HOME=/var/lib/chinescan
+Environment=XDG_CACHE_HOME=/var/lib/chinescan/.cache
+Environment=UV_CACHE_DIR=/var/lib/chinescan/.cache/uv
+Environment=UV_PYTHON_INSTALL_DIR=/var/lib/chinescan/python
+Environment=UV_NO_CONFIG=1
+ExecStart=/opt/chinescan/.venv/bin/chinescan web serve --host 127.0.0.1 --port 8765 --secure-cookie
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/chinescan
+MemoryMax=700M
+TasksMax=128
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
