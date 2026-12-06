@@ -2145,3 +2145,29 @@ resource profile, live domain posture check, external service, or deployment was
 | Dashboard score | Local formula fallback reports an actual computed score when isolated scoring is unavailable. | Dashboard alert tests. |
 | Globe UI | Shared globe scene includes coarse continents, orbital paths, navigation symbols, mobile geometry reduction, and reduced-motion/WebGL fallbacks. | Scene and performance tests; production browser/device matrix not run. |
 \n
+
+## Oracle Frankfurt deployment preparation — 2026-12-06
+
+The Oracle Linux 9 deployment files were added on branch `codex/deploy-frankfurt`. The
+server was inspected over SSH without making changes: it is Oracle Linux Server 9.8,
+`opc` has passwordless sudo, no ChineScan service is installed, and
+`/etc/chinescan/chinescan.env` is absent. The local `.env` was confirmed ignored by
+Git. At inspection it contained `CHINESCAN_ETHERSCAN_KEY` but no
+`CHINESCAN_DATABASE_URL`; the latter is required for the requested Supabase backend.
+No env file was transferred and the VM deployment was held until that value is added
+locally. No DNS, OCI networking, Supabase, or VM service state was changed.
+
+| Check | Exact result |
+| --- | --- |
+| Python runtime | `py -3.12 --version` → `Python 3.12.10`; `uv --version` → `uv 0.13.10 (e3e7c1eac 2026-11-24 x86_64-pc-windows-msvc)`. |
+| Deployment shell syntax | `& 'C:\Program Files\Git\bin\bash.exe' -n deploy/setup.sh` and the corresponding `deploy/update.sh` command both exited `0`. |
+| Diff whitespace | `git diff --check` exited `0`. |
+| Dependency audit after lock update | `uv run --locked --python 3.12 --extra dev --extra postgres pip-audit --skip-editable` → `No known vulnerabilities found`; the local editable `chinescan-engine` distribution is reported as not published on PyPI and is not audited by pip-audit. |
+| GitHub CI | `gh workflow run ci.yml --ref codex/deploy-frankfurt`; run [47676334738](https://github.com/ChiNetPulse/ChiNeScan/actions/runs/47676334738) passed for code commit `8b732f69`. All eight jobs succeeded. |
+| Full Python/PostgreSQL quality job | `1028 passed, 10 skipped, 5 deselected, 2 xfailed, 403 warnings in 796.01s`; measured coverage `80.28%`, meeting the configured 80% threshold. Ruff, Ruff format, strict mypy, pip-audit, and Bandit passed. |
+| Container security checks | Build, configuration scan, and final image scan passed after pinning Debian OpenSSL runtime packages to the fixed security release. The unpatched `bsdutils` advisory was excluded by the workflow's fixable-only scan. |
+
+The workflow run verifies the pushed application tree; it does not verify a live Oracle
+VM. Server health, public ingress, Supabase latency, protected list endpoints, and
+restart behavior remain untested pending the required database URL and successful
+first deployment. No reboot was performed.
