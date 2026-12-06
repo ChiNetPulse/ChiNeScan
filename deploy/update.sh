@@ -12,7 +12,7 @@ HEALTH_URL=http://127.0.0.1:8765/api/health
 as_app() { runuser -u "$APP_USER" -- "$@"; }
 sync_app() {
   as_app env UV_PYTHON_INSTALL_DIR=/var/lib/chinescan/uv-python \
-    UV_CACHE_DIR=/var/lib/chinescan/uv-cache uv --directory "$APP_DIR" sync \
+    UV_CACHE_DIR=/var/lib/chinescan/uv-cache /usr/local/bin/uv --directory "$APP_DIR" sync \
     --frozen --no-dev --extra postgres --python 3.12
 }
 wait_healthy() {

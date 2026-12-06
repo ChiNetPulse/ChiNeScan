@@ -50,9 +50,9 @@ fi
 
 [[ -f "$APP_DIR/pyproject.toml" && -f "$APP_DIR/uv.lock" ]] || die 'Checkout is missing pyproject.toml or uv.lock.'
 runuser -u "$APP_USER" -- env UV_PYTHON_INSTALL_DIR="$DATA_DIR/uv-python" \
-  UV_CACHE_DIR="$DATA_DIR/uv-cache" uv python install 3.12
+  UV_CACHE_DIR="$DATA_DIR/uv-cache" /usr/local/bin/uv python install 3.12
 runuser -u "$APP_USER" -- env UV_PYTHON_INSTALL_DIR="$DATA_DIR/uv-python" \
-  UV_CACHE_DIR="$DATA_DIR/uv-cache" uv --directory "$APP_DIR" sync --frozen --no-dev \
+  UV_CACHE_DIR="$DATA_DIR/uv-cache" /usr/local/bin/uv --directory "$APP_DIR" sync --frozen --no-dev \
   --extra postgres --python 3.12
 
 [[ -f "$ENV_FILE" ]] || die "Create $ENV_FILE with the required CHINESCAN_DATABASE_URL before first start."
