@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+APP_USER=chinescan
+APP_GROUP=chinescan
+APP_DIR=/opt/chinescan
+DATA_DIR=/var/lib/chinescan
+ENV_DIR=/etc/chinescan
+ENV_FILE=$ENV_DIR/chinescan.env
+SERVICE_FILE=/etc/systemd/system/chinescan.service
+NGINX_FILE=/etc/nginx/conf.d/chinescan.conf
+REPO_URL=${CHINESCAN_REPO_URL:-https://github.com/ChiNetPulse/ChiNeScan.git}
+DEPLOY_REF=${CHINESCAN_DEPLOY_REF:-main}
+UV_VERSION=${CHINESCAN_UV_VERSION:-0.13.13}
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+[[ $(id -u) -eq 0 ]] || die 'Run this script as root (sudo bash deploy/setup.sh).'
+[[ -n $DEPLOY_REF && $DEPLOY_REF != -* ]] || die 'CHINESCAN_DEPLOY_REF must be a branch name.'
+
+dnf install -y git nginx curl ca-certificates firewalld policycoreutils-python-utils util-linux
+
+if ! getent group "$APP_GROUP" >/dev/null; then groupadd --system "$APP_GROUP"; fi
+if ! id "$APP_USER" >/dev/null 2>&1; then
+  useradd --system --gid "$APP_GROUP" --home-dir "$DATA_DIR" --create-home \
+    --shell /sbin/nologin "$APP_USER"
+fi
+install -d -o "$APP_USER" -g "$APP_GROUP" -m 0750 "$APP_DIR" "$DATA_DIR" "$DATA_DIR/reports"
+install -d -o root -g root -m 0750 "$ENV_DIR"
+
+if ! command -v uv >/dev/null 2>&1 || [[ $(uv --version) != "uv $UV_VERSION" ]]; then
+  installer=$(mktemp)
+  trap 'rm -f "$installer"' EXIT
+  curl --proto '=https' --tlsv1.2 -fsSL \
+    "https://releases.astral.sh/github/uv/releases/download/$UV_VERSION/uv-installer.sh" \
+    -o "$installer"
+  env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh "$installer"
+  rm -f "$installer"
+  trap - EXIT
+fi
+
+if [[ -d "$APP_DIR/.git" ]]; then
+  runuser -u "$APP_USER" -- git -C "$APP_DIR" fetch --prune origin "$DEPLOY_REF"
+  runuser -u "$APP_USER" -- git -C "$APP_DIR" checkout -B "$DEPLOY_REF" "origin/$DEPLOY_REF"
+else
+  [[ -z $(find "$APP_DIR" -mindepth 1 -maxdepth 1 -print -quit) ]] || \
+    die "$APP_DIR exists and is not an empty Git checkout."
+  runuser -u "$APP_USER" -- git clone --branch "$DEPLOY_REF" --single-branch \
+    "$REPO_URL" "$APP_DIR"
+fi
+
+[[ -f "$APP_DIR/pyproject.toml" && -f "$APP_DIR/uv.lock" ]] || die 'Checkout is missing pyproject.toml or uv.lock.'
+runuser -u "$APP_USER" -- env UV_PYTHON_INSTALL_DIR="$DATA_DIR/uv-python" \
+  UV_CACHE_DIR="$DATA_DIR/uv-cache" uv python install 3.12
+runuser -u "$APP_USER" -- env UV_PYTHON_INSTALL_DIR="$DATA_DIR/uv-python" \
+  UV_CACHE_DIR="$DATA_DIR/uv-cache" uv --directory "$APP_DIR" sync --frozen --no-dev \
+  --extra postgres --python 3.12
+
+[[ -f "$ENV_FILE" ]] || die "Create $ENV_FILE with the required CHINESCAN_DATABASE_URL before first start."
+chown root:root "$ENV_FILE"
+chmod 0600 "$ENV_FILE"
+if ! grep -Eq '^CHINESCAN_DATABASE_URL=.+$' "$ENV_FILE"; then
+  die "$ENV_FILE must contain a non-empty CHINESCAN_DATABASE_URL. File contents were not displayed."
+fi
+
+install -o root -g root -m 0644 "$APP_DIR/deploy/chinescan.service" "$SERVICE_FILE"
+install -o root -g root -m 0644 "$APP_DIR/deploy/nginx.conf" "$NGINX_FILE"
+nginx -t
+
+systemctl enable --now firewalld
+firewall-cmd --permanent --add-service=http
+firewall-cmd --permanent --add-service=https
+firewall-cmd --reload
+setsebool -P httpd_can_network_connect 1
+
+systemctl daemon-reload
+systemctl enable chinescan.service nginx.service
+systemctl restart chinescan.service
+systemctl reload nginx.service || systemctl start nginx.service
+
+printf 'ChineScan deployment files installed for ref %s. Checking local health...\n' "$DEPLOY_REF"
+for attempt in $(seq 1 30); do
+  if curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8765/api/health >/dev/null; then
+    printf 'Health check passed at http://127.0.0.1:8765/api/health\n'
+    exit 0
+  fi
+  sleep 2
+done
+systemctl --no-pager --full status chinescan.service || true
+journalctl -u chinescan.service -n 50 --no-pager || true
+die 'Health check failed; inspect the service output above.'
