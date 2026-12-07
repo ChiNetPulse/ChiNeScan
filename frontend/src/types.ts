@@ -62,22 +62,50 @@ export type Finding = {
   why_not_higher?: string | null;
   what_would_raise_it?: string | null;
 };
-export type WebsiteAuditCheck = { status: 'passed' | 'failed' | 'not assessed' | 'skipped-with-reason' | string; reason: string };
+
 export type WebsiteAuditResult = {
   scan_id: string;
   target: string;
+  authorization_id: string;
   status: string;
   http_status: number | null;
   headers: Record<string, string>;
   findings: Finding[];
   redirect_chain: Array<{ url: string; status: number; location: string | null; headers: Record<string, string> }>;
-  cookies: Array<{ name: string; secure: boolean; httponly: boolean; samesite: string | null; prefix_correct: boolean; domain_scope: { type: string; domain: string }; persistent: boolean; max_age: number | null; expires: string | null; missing_flags: string[] }>;
+  cookies: Array<{
+    name: string; secure: boolean; httponly: boolean; samesite: string | null;
+    prefix_correct: boolean; domain_scope: { type: string; domain: string };
+    persistent: boolean; max_age: number | null; expires: string | null; missing_flags: string[];
+  }>;
   checks: Record<string, WebsiteAuditCheck>;
   http_redirect: Record<string, unknown>;
   hsts_policy: Record<string, unknown>;
   robots_txt: Record<string, unknown>;
   security_txt: Record<string, unknown>;
   deferred_checks: string[];
+};
+
+export type WebsiteAuditCheck = {
+  status: 'passed' | 'failed' | 'not assessed' | 'skipped-with-reason' | string;
+  reason: string;
+};
+
+export type SSLAnalysisResult = {
+  scan_id: string;
+  target: string;
+  port: number;
+  authorization_id: string;
+  status: string;
+  certificate_expires_at: string | null;
+  issuer: string | null;
+  subject: string | null;
+  subject_alt_names: string[];
+  protocol_version: string | null;
+  cipher_name: string | null;
+  cipher_bits: number | null;
+  chain_valid: boolean;
+  chain_error: string | null;
+  findings: Finding[];
 };
 export type Page<T> = { items: T[]; total: number; total_stored?: number; limit: number; offset: number };
 export type Organization = { id: string; name: string; slug: string; status: string; owner_user_id: string; role: string; membership_id?: string; created_at: string; updated_at: string };

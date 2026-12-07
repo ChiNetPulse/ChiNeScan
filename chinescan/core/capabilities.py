@@ -13,8 +13,12 @@ def module_capabilities() -> list[dict[str, object]]:
     return [
         {
             "name": "Network Scanner",
-            "status": "planned",
-            "does_today": "No network scanner is implemented.",
+            "status": "partial",
+            "does_today": (
+                "Governed Nmap host discovery, bounded TCP port assessment, and service "
+                "identification are implemented but disabled by default; execution requires "
+                "a configured Nmap binary and hardened worker/network isolation."
+            ),
             "not_assessed": ["Ports, services, and network exposure"],
             "authorization_guards": planned_guards,
         },

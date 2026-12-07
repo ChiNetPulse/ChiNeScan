@@ -158,7 +158,8 @@ def test_modules_endpoint_is_authenticated_and_reports_planned_guards(tmp_path):
     response = client.get("/api/modules")
     assert response.status_code == 200
     modules = {item["name"]: item for item in response.json()}
-    assert modules["Network Scanner"]["status"] == "planned"
+    assert modules["Network Scanner"]["status"] == "partial"
+    assert "disabled by default" in modules["Network Scanner"]["does_today"]
     assert (
         "explicit target authorization"
         in " ".join(modules["Network Scanner"]["authorization_guards"]).casefold()

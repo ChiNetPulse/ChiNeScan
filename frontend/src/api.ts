@@ -1,4 +1,4 @@
-import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogEvidence, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, Organization, OrganizationInvitation, OrganizationMember, TotpStatus, Client, Engagement, EngagementAssignment, EngagementAsset, ScopeRevisionRecord, AuthorizationRecord, ApprovalRecord, ExecutionJob, ExecutionProvenance, RepositoryAsset, RegisteredLocalProject, RepositoryQuota, RepositoryRetention, ExecutionQuota, GlobalExecutionDiagnostics, MalwareEvidence, Phase6Status, Phase6Policy, Phase6Hold, Phase6AuditEvent, WebsiteAuditResult } from './types';
+import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogEvidence, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, Organization, OrganizationInvitation, OrganizationMember, TotpStatus, Client, Engagement, EngagementAssignment, EngagementAsset, ScopeRevisionRecord, AuthorizationRecord, ApprovalRecord, ExecutionJob, ExecutionProvenance, RepositoryAsset, RegisteredLocalProject, RepositoryQuota, RepositoryRetention, ExecutionQuota, GlobalExecutionDiagnostics, MalwareEvidence, Phase6Status, Phase6Policy, Phase6Hold, Phase6AuditEvent, WebsiteAuditResult, SSLAnalysisResult } from './types';
 
 export function safeLocalUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.trim() !== value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
@@ -75,7 +75,8 @@ export class ApiError extends Error {
   constructor(message: string, readonly code?: string, readonly status?: number, readonly retryAfter?: string | null) { super(message); }
 }
 export const api = {
-  websiteAuditScan: (body: { target: string; assert_ownership: true }) => request<WebsiteAuditResult>('/api/website-auditor/scans', { method: 'POST', body: JSON.stringify(body) }),
+  websiteAudit: (body: { target: string; operator: string; assert_ownership: true }) => request<WebsiteAuditResult>('/api/website-auditor/scans', { method: 'POST', body: JSON.stringify(body) }),
+  sslAnalysis: (body: { hostname: string; port: number; operator: string; assert_ownership: true }) => request<SSLAnalysisResult>('/api/ssl-analyzer/scans', { method: 'POST', body: JSON.stringify(body) }),
   phase6Status: (org: string) => request<Phase6Status>(`/api/organizations/${encodeURIComponent(org)}/phase6/status`),
   phase6Policies: (org: string) => request<{ items: Phase6Policy[] }>(`/api/organizations/${encodeURIComponent(org)}/phase6/retention/policies`),
   createPhase6Policy: (org: string, body: { retention_days: number; engagement_id?: string; evidence_category?: string }) => request<{ id: string }>(`/api/organizations/${encodeURIComponent(org)}/phase6/retention/policies`, { method: 'POST', body: JSON.stringify(body) }),
@@ -181,9 +182,10 @@ export const api = {
   resetPassword: (email: string, token: string, password: string) => request<{ status: string }>('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, token, password }) }),
   logout: () => request<{ status: string }>('/api/auth/logout', { method: 'POST' }),
   overview: () => request<Overview>('/api/overview'),
-  scans: (offset: number, status: string) => {
+  scans: (offset: number, status: string, scanner = '') => {
     const query = new URLSearchParams({ limit: '20', offset: String(offset), sort: 'started_at', order: 'desc' });
     if (status) query.set('status', status);
+    if (scanner) query.set('scanner', scanner);
     return request<Page<Scan>>(`/api/scans?${query}`);
   },
   scan: (id: string) => request<Scan & { finding_ids: string[] }>(`/api/scans/${encodeURIComponent(id)}`),
