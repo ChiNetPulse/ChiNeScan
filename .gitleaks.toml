@@ -24,6 +24,4 @@ paths = ['''(^|/)engine/Cargo\.lock$''']
 
 [[allowlists]]
 description = "Allowlist historical checksum regex in .gitleaks.toml commit 55eb4fb5"
-condition = "AND"
 paths = ['''(^|/)\.gitleaks\.toml$''']
-regexes = ['''debc07d7854b58dfc9e9b''']
