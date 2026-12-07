@@ -19,9 +19,5 @@ regexTarget = "secret"
 regexes = ['''^example-fixture-password$''']
 
 [[allowlists]]
-description = "Rust lockfile crates.io SHA-256 checksums in engine/Cargo.lock"
-paths = ['''(^|/)engine/Cargo\.lock$''']
-
-[[allowlists]]
-description = "Allowlist historical checksum regex in .gitleaks.toml commit 55eb4fb5"
-paths = ['''(^|/)\.gitleaks\.toml$''']
+description = "Test-only self-signed private key fixture for local SSL analyzer loopback tests"
+paths = ['''(^|/)tests/fixtures/ssl_test_key\.pem$''']
