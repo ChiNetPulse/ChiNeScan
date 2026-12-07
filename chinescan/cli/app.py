@@ -77,6 +77,8 @@ def malware_detonate_stub(
 app.add_typer(malware_app, name="malware")
 
 app.command("domain")(commands.domain_assess)
+app.command("website-audit")(commands.website_audit)
+app.command("ssl-analyze")(commands.ssl_analyze)
 app.add_typer(chain_app, name="chain")
 app.add_typer(commands.web_app, name="web")
 

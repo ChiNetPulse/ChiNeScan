@@ -172,6 +172,8 @@ from chinescan.web.phase6_api import create_phase6_router
 from chinescan.web.rate_limit import InProcessRateLimiter
 from chinescan.web.repository_execution_api import create_repository_router
 from chinescan.web.request_auth import RequestAuthorizationCache
+from chinescan.web.ssl_analyzer_api import create_ssl_analyzer_router
+from chinescan.web.website_auditor_api import create_website_auditor_router
 
 COOKIE_NAME = "chinescan_session"
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -1827,6 +1829,16 @@ def create_app(
         require_csrf,
     )
     application.router.routes.extend(nuclei_router.routes)
+
+    website_auditor_router = create_website_auditor_router(
+        repository, organization_service, current_session, require_csrf
+    )
+    application.router.routes.extend(website_auditor_router.routes)
+
+    ssl_analyzer_router = create_ssl_analyzer_router(
+        repository, organization_service, current_session, require_csrf
+    )
+    application.router.routes.extend(ssl_analyzer_router.routes)
 
     chain_execution_router = create_chain_execution_router(
         execution_governance, governed_domain_worker, current_session, require_csrf

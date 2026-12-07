@@ -55,10 +55,12 @@ class DomainAssessmentService:
         probe: DomainProbe | None = None,
         *,
         scan_options: dict[str, str | int | float | bool] | None = None,
+        scanner_name: str | None = None,
     ) -> None:
         self.repository = repository
         self.probe = probe or NetworkDomainProbe()
         self.scan_options = scan_options or {}
+        self.scanner_name = scanner_name or self.probe.name
 
     def assess(self, grant: AuthorizationGrant) -> DomainScanResult:
         started = datetime.now(UTC)
@@ -86,7 +88,7 @@ class DomainAssessmentService:
             Scan(
                 scan_id=scan_id,
                 target_id=target_id,
-                scanner=self.probe.name,
+                scanner=self.scanner_name,
                 started_at=started,
                 status="running",
                 scan_options=self.scan_options,
@@ -96,7 +98,10 @@ class DomainAssessmentService:
         stopped: ExecutionStopped | ExecutionCancelled | None = None
         try:
             probe_result = self.probe.assess(grant.target, grant.profile)
-            findings = tuple(_finding(grant.target, item) for item in probe_result.findings)
+            findings = tuple(
+                _finding(grant.target, item, scanner=self.scanner_name)
+                for item in probe_result.findings
+            )
             status = "partial" if probe_result.errors else "complete"
             failures = {
                 f"probe_{index}": error for index, error in enumerate(probe_result.errors, 1)
@@ -125,7 +130,7 @@ class DomainAssessmentService:
             Scan(
                 scan_id=scan_id,
                 target_id=target_id,
-                scanner=self.probe.name,
+                scanner=self.scanner_name,
                 started_at=started,
                 finished_at=finished,
                 status=status,
@@ -151,7 +156,9 @@ class DomainAssessmentService:
         )
 
 
-def _finding(hostname: str, item: tuple[str, str, str, str]) -> Finding:
+def _finding(
+    hostname: str, item: tuple[str, str, str, str], *, scanner: str = "builtin-domain-posture"
+) -> Finding:
     rule_id, title, severity_text, description = item
     fingerprint = hashlib.sha256(f"{hostname}|{rule_id}".encode()).hexdigest()
     severity = Severity(severity_text)
@@ -166,7 +173,7 @@ def _finding(hostname: str, item: tuple[str, str, str, str]) -> Finding:
         fingerprint=fingerprint,
         category=category,
         confidence=Confidence.POSSIBLE,
-        scanner="builtin-domain-posture",
+        scanner=scanner,
         rule_id=rule_id,
         location=f"https://{hostname}/",
         tags=["candidate", "authorized-domain-assessment", "heuristic"],

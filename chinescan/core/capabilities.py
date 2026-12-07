@@ -20,17 +20,36 @@ def module_capabilities() -> list[dict[str, object]]:
         },
         {
             "name": "Website Auditor",
-            "status": "planned",
-            "does_today": "No website auditor is implemented.",
-            "not_assessed": ["Web application behavior and headers"],
-            "authorization_guards": planned_guards,
+            "status": "partial",
+            "does_today": (
+                "Explicitly authorized, bounded HTTP HEAD checks for HTTPS response security "
+                "headers (HSTS, CSP, and X-Content-Type-Options)."
+            ),
+            "not_assessed": [
+                "TLS redirect behavior",
+                "Directory listing and exposed repository paths",
+                "Application behavior and active vulnerability templates",
+            ],
+            "authorization_guards": [
+                "Exact-host ownership assertion or time-bounded authorization document",
+                "Public DNS addresses only; no redirects or private destinations",
+            ],
         },
         {
             "name": "SSL Analyzer",
-            "status": "planned",
-            "does_today": "No remote TLS analyzer is implemented.",
-            "not_assessed": ["Certificate chain and negotiated TLS configuration"],
-            "authorization_guards": planned_guards,
+            "status": "partial",
+            "does_today": (
+                "One bounded, explicitly authorized TLS handshake reports the validated peer "
+                "certificate, negotiated protocol, and cipher."
+            ),
+            "not_assessed": [
+                "Certificate details are unavailable when validation fails during the handshake",
+                "Cipher suites not selected by the single default handshake",
+            ],
+            "authorization_guards": [
+                "Exact-host ownership assertion or time-bounded authorization document",
+                "Public DNS addresses only; one connection attempt, five-second timeout",
+            ],
         },
         {
             "name": "File Analyzer",
