@@ -80,6 +80,7 @@ from chinescan.core.storage.recovery import (
 from chinescan.core.storage.sqlite import SQLiteRepository
 from chinescan.core.trends import scan_history_trends
 from chinescan.core.verdict import VERDICT_CAVEAT
+from chinescan.domain_assessment.authorization import AuthorizationError, authorize_target
 from chinescan.domain_assessment.probe import ProbeSettings
 from chinescan.log_analysis.ingest import LogIngestionError
 from chinescan.log_analysis.service import LogAnalysisService
@@ -116,6 +117,7 @@ from chinescan.web.auth import (
     verify_operator,
     verify_operator_totp,
 )
+from chinescan.website_auditor.service import WebsiteAuditService, normalize_website_target
 
 
 def version() -> None:
@@ -1810,6 +1812,48 @@ def domain_assess(
             f"scan: {result.get('scan_id') or 'unavailable'}"
         )
     if result["status"] != "completed":
+        raise typer.Exit(code=1)
+
+
+def website_audit(
+    target: str = typer.Argument(..., help="Authorized hostname or root HTTP(S) URL."),  # noqa: B008
+    operator: str | None = typer.Option(None, "--operator", help="Granting operator name."),  # noqa: B008
+    i_own_this_target: bool = typer.Option(
+        False, "--i-own-this-target", help="Explicitly assert ownership of this exact hostname."
+    ),
+    authorization_file: Path | None = typer.Option(  # noqa: B008
+        None, "--authorization-file", help="Local JSON authorization for the exact hostname."
+    ),  # noqa: B008
+    output_format: str = typer.Option("human", "--format", help="Output format: human or json."),  # noqa: B008
+) -> None:
+    """Check a public website's HTTP security headers after exact-host authorization."""
+    if output_format not in {"human", "json"}:
+        raise typer.BadParameter("must be 'human' or 'json'")
+    try:
+        hostname = normalize_website_target(target)
+        grant = authorize_target(
+            hostname,
+            profile="light",
+            operator=operator,
+            assert_ownership=i_own_this_target,
+            authorization_file=authorization_file,
+        )
+        repository = _local_cli_repository(_settings().database_path)
+        try:
+            result = WebsiteAuditService(repository).audit(target, grant)
+        finally:
+            repository.close()
+    except (AuthorizationError, StorageError) as exc:
+        typer.echo(str(redact(str(exc))), err=True)
+        raise typer.Exit(code=2) from exc
+    if output_format == "json":
+        typer.echo(json.dumps(result.summary(), ensure_ascii=False, sort_keys=True))
+    else:
+        typer.echo(
+            f"Website header assessment {result.scan_id}: {result.status} "
+            f"({result.target}); {len(result.findings)} finding(s)"
+        )
+    if result.status != "complete":
         raise typer.Exit(code=1)
 
 

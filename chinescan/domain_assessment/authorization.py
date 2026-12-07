@@ -101,6 +101,23 @@ def authorize_target(
         raise AuthorizationError("authorization file could not be read as valid JSON") from exc
     if not isinstance(document, dict):
         raise AuthorizationError("authorization file must contain a JSON object")
+    return authorize_target_document(hostname, profile=profile, document=document, now=current)
+
+
+def authorize_target_document(
+    target: str,
+    *,
+    profile: str,
+    document: dict[str, object],
+    now: datetime | None = None,
+) -> AuthorizationGrant:
+    """Validate an in-memory authorization document using the file grant rules."""
+    hostname = normalize_hostname(target)
+    if profile not in {"light", "deep"}:
+        raise AuthorizationError("profile must be light or deep")
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        raise AuthorizationError("authorization time must include a timezone")
     try:
         scope = normalize_hostname(str(document["target"]))
         granted_operator = str(document["granted_by"]).strip()

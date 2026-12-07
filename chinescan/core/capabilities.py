@@ -20,10 +20,20 @@ def module_capabilities() -> list[dict[str, object]]:
         },
         {
             "name": "Website Auditor",
-            "status": "planned",
-            "does_today": "No website auditor is implemented.",
-            "not_assessed": ["Web application behavior and headers"],
-            "authorization_guards": planned_guards,
+            "status": "partial",
+            "does_today": (
+                "Explicitly authorized, bounded HTTP HEAD checks for HTTPS response security "
+                "headers (HSTS, CSP, and X-Content-Type-Options)."
+            ),
+            "not_assessed": [
+                "TLS redirect behavior",
+                "Directory listing and exposed repository paths",
+                "Application behavior and active vulnerability templates",
+            ],
+            "authorization_guards": [
+                "Exact-host ownership assertion or time-bounded authorization document",
+                "Public DNS addresses only; no redirects or private destinations",
+            ],
         },
         {
             "name": "SSL Analyzer",

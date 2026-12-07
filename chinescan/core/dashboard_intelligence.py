@@ -31,6 +31,8 @@ def _module_for_scanner(scanner: str) -> str:
         return "Network Scanner"
     if normalized == "nuclei" or normalized.startswith("nuclei:"):
         return "Website Auditor"
+    if "website-auditor" in normalized:
+        return "Website Auditor"
     if "malware" in normalized:
         return "Malware Triage"
     if "log" in normalized:
