@@ -133,6 +133,8 @@ def test_backup_includes_committed_wal_data_and_never_creates_missing_source(
         bundle = tmp_path / "wal-backup"
         result = backup_database(source, bundle)
         assert result.verification.verified
+        assert not (bundle / "database.sqlite3-wal").exists()
+        assert not (bundle / "database.sqlite3-shm").exists()
         restored = tmp_path / "wal-restored.sqlite3"
         restore_backup(bundle, restored)
         reopened = sqlite3.connect(f"file:{restored.as_posix()}?mode=ro", uri=True)
