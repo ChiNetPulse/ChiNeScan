@@ -33,6 +33,8 @@ def _module_for_scanner(scanner: str) -> str:
         return "Website Auditor"
     if "website-auditor" in normalized:
         return "Website Auditor"
+    if "ssl-analyzer" in normalized:
+        return "SSL Analyzer"
     if "malware" in normalized:
         return "Malware Triage"
     if "log" in normalized:

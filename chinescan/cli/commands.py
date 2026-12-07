@@ -95,6 +95,7 @@ from chinescan.scanners.external import (
     TrivyScanner,
 )
 from chinescan.scanners.indicators import IndicatorScanner
+from chinescan.ssl_analysis.service import SSLAnalysisError, SSLAnalyzerService
 from chinescan.web.app import create_app
 from chinescan.web.auth import (
     CredentialError,
@@ -1852,6 +1853,49 @@ def website_audit(
         typer.echo(
             f"Website header assessment {result.scan_id}: {result.status} "
             f"({result.target}); {len(result.findings)} finding(s)"
+        )
+    if result.status != "complete":
+        raise typer.Exit(code=1)
+
+
+def ssl_analyze(
+    hostname: str = typer.Argument(..., help="Authorized fully qualified hostname."),  # noqa: B008
+    port: int = typer.Option(443, "--port", min=1, max=65535),
+    operator: str | None = typer.Option(None, "--operator", help="Granting operator name."),  # noqa: B008
+    i_own_this_target: bool = typer.Option(
+        False, "--i-own-this-target", help="Explicitly assert ownership of this exact hostname."
+    ),
+    authorization_file: Path | None = typer.Option(  # noqa: B008
+        None, "--authorization-file", help="Local JSON authorization for the exact hostname."
+    ),  # noqa: B008
+    output_format: str = typer.Option("human", "--format", help="Output format: human or json."),  # noqa: B008
+) -> None:
+    """Perform one bounded TLS handshake after exact-host authorization."""
+    if output_format not in {"human", "json"}:
+        raise typer.BadParameter("must be 'human' or 'json'")
+    try:
+        grant = authorize_target(
+            hostname,
+            profile="light",
+            operator=operator,
+            assert_ownership=i_own_this_target,
+            authorization_file=authorization_file,
+        )
+        repository = _local_cli_repository(_settings().database_path)
+        try:
+            result = SSLAnalyzerService(repository).analyze(hostname, grant, port=port)
+        finally:
+            repository.close()
+    except (AuthorizationError, SSLAnalysisError, StorageError, ValueError) as exc:
+        typer.echo(str(redact(str(exc))), err=True)
+        raise typer.Exit(code=2) from exc
+    if output_format == "json":
+        typer.echo(json.dumps(result.summary(), ensure_ascii=False, sort_keys=True))
+    else:
+        typer.echo(
+            f"TLS analysis {result.scan_id}: {result.status} ({result.target}:{result.port}); "
+            f"protocol={result.protocol_version or 'unavailable'}; "
+            f"findings={len(result.findings)}"
         )
     if result.status != "complete":
         raise typer.Exit(code=1)
