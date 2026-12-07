@@ -62,6 +62,35 @@ export type Finding = {
   why_not_higher?: string | null;
   what_would_raise_it?: string | null;
 };
+
+export type WebsiteAuditResult = {
+  scan_id: string;
+  target: string;
+  authorization_id: string;
+  status: string;
+  http_status: number | null;
+  headers: Record<string, string>;
+  findings: Finding[];
+  deferred_checks: string[];
+};
+
+export type SSLAnalysisResult = {
+  scan_id: string;
+  target: string;
+  port: number;
+  authorization_id: string;
+  status: string;
+  certificate_expires_at: string | null;
+  issuer: string | null;
+  subject: string | null;
+  subject_alt_names: string[];
+  protocol_version: string | null;
+  cipher_name: string | null;
+  cipher_bits: number | null;
+  chain_valid: boolean;
+  chain_error: string | null;
+  findings: Finding[];
+};
 export type Page<T> = { items: T[]; total: number; total_stored?: number; limit: number; offset: number };
 export type Organization = { id: string; name: string; slug: string; status: string; owner_user_id: string; role: string; membership_id?: string; created_at: string; updated_at: string };
 export type OrganizationMember = { id: string; organization_id: string; user_id: string; role: string; status: string; email_normalized: string; display_name: string; created_at: string; updated_at: string };
