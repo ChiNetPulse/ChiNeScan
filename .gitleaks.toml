@@ -17,3 +17,10 @@ condition = "AND"
 paths = ['''(^|/)fixtures/sample-python-project/app\.py$''']
 regexTarget = "secret"
 regexes = ['''^example-fixture-password$''']
+
+[[allowlists]]
+description = "Crates.io SHA-256 checksum for serde_json 1.0.157 in engine/Cargo.lock"
+condition = "AND"
+paths = ['''(^|/)engine/Cargo\.lock$''']
+regexTarget = "secret"
+regexes = ['''^debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc$''']
