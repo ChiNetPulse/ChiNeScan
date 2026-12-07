@@ -1711,7 +1711,9 @@ def backup_database(
             _run_backup(source, target, cancel_event=cancel_event, timeout_seconds=timeout_seconds)
             journal_mode = target.execute("PRAGMA journal_mode=DELETE").fetchone()
             if journal_mode is None or str(journal_mode[0]).lower() != "delete":
-                raise RecoveryError("Backup database could not be normalized to a single-file journal.")
+                raise RecoveryError(
+                    "Backup database could not be normalized to a single-file journal."
+                )
         finally:
             if target is not None:
                 target.close()
