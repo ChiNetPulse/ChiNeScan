@@ -136,11 +136,7 @@ class SSLAnalyzerService:
             certificate_expires_at=expires_at,
             issuer=_flatten_certificate_name(certificate.get("issuer", ())),
             subject=_flatten_certificate_name(certificate.get("subject", ())),
-            subject_alt_names=[
-                str(value)[:253]
-                for kind, value in certificate.get("subjectAltName", ())[:MAX_CERTIFICATE_NAMES]
-                if kind == "DNS"
-            ],
+            subject_alt_names=_extract_dns_subject_alt_names(certificate.get("subjectAltName")),
             protocol_version=protocol,
             cipher_name=cipher_name[:128],
             cipher_bits=int(cipher_bits),
@@ -273,6 +269,16 @@ def _flatten_certificate_name(value: object) -> str:
         return ""
     fields = [str(pair[0][1]) for pair in value if isinstance(pair, tuple) and pair]
     return ", ".join(fields)[:512]
+
+
+def _extract_dns_subject_alt_names(value: object) -> list[str]:
+    if not isinstance(value, (tuple, list)):
+        return []
+    names: list[str] = []
+    for entry in value[:MAX_CERTIFICATE_NAMES]:
+        if isinstance(entry, (tuple, list)) and len(entry) == 2 and entry[0] == "DNS":
+            names.append(str(entry[1])[:253])
+    return names
 
 
 def _finding(hostname: str, port: int, rule_id: str, title: str, severity: Severity) -> Finding:
