@@ -71,7 +71,23 @@ export type WebsiteAuditResult = {
   http_status: number | null;
   headers: Record<string, string>;
   findings: Finding[];
+  redirect_chain: Array<{ url: string; status: number; location: string | null; headers: Record<string, string> }>;
+  cookies: Array<{
+    name: string; secure: boolean; httponly: boolean; samesite: string | null;
+    prefix_correct: boolean; domain_scope: { type: string; domain: string };
+    persistent: boolean; max_age: number | null; expires: string | null; missing_flags: string[];
+  }>;
+  checks: Record<string, WebsiteAuditCheck>;
+  http_redirect: Record<string, unknown>;
+  hsts_policy: Record<string, unknown>;
+  robots_txt: Record<string, unknown>;
+  security_txt: Record<string, unknown>;
   deferred_checks: string[];
+};
+
+export type WebsiteAuditCheck = {
+  status: 'passed' | 'failed' | 'not assessed' | 'skipped-with-reason' | string;
+  reason: string;
 };
 
 export type SSLAnalysisResult = {

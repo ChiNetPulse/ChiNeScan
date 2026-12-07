@@ -7,6 +7,11 @@ from chinescan.core.models.common import Severity
 from chinescan.domain_assessment.probe import NetworkDomainProbe, ProbeResult
 from chinescan.web.app import create_app
 from chinescan.web.auth import create_operator
+from chinescan.website_auditor.service import (
+    parse_hsts_policy,
+    parse_robots_resource,
+    parse_security_resource,
+)
 
 
 def _client(tmp_path):
@@ -98,6 +103,16 @@ def test_website_auditor_persists_findings_and_scores_after_authorized_probe(tmp
         )
 
     monkeypatch.setattr(NetworkDomainProbe, "assess", local_probe)
+    monkeypatch.setattr(
+        NetworkDomainProbe,
+        "probe_http_redirect",
+        lambda *_args: {"status": "not assessed", "reason": "mocked HTTP result"},
+    )
+    monkeypatch.setattr(
+        NetworkDomainProbe,
+        "fetch_text_resource",
+        lambda _self, _hostname, _path: {"status": "missing", "http_status": 404},
+    )
     response = client.post(
         "/api/website-auditor/scans",
         json={"target": "https://example.com/", "authorization_document": _authorization()},
@@ -117,3 +132,49 @@ def test_website_auditor_persists_findings_and_scores_after_authorized_probe(tmp
     assert scores["Website Auditor"]["score"] is not None
     assert scores["Website Auditor"]["score"] > 0
     assert scores["Code Assessment"]["checks_completed"] == 0
+
+
+def test_hsts_policy_reports_adequacy_and_informational_directives():
+    policy = parse_hsts_policy("max-age=31536000; includeSubDomains; preload")
+    assert policy["adequate"] is True
+    assert policy["max_age_adequate"] is True
+    assert policy["include_subdomains"] is True
+    assert policy["preload"] is True
+    assert parse_hsts_policy("max-age=300")["adequate"] is False
+
+
+def test_security_txt_expiry_and_missing_contact_are_reported():
+    now = datetime(2026, 12, 7, tzinfo=UTC)
+    expired, findings = parse_security_resource(
+        {"status": "found", "body": "Contact: mailto:security@example.test\nExpires: Wed, 01 Jan 2025 00:00:00 GMT"},
+        now=now,
+    )
+    assert expired["expired"] is True
+    assert expired["check_status"] == "failed"
+    assert any(item.rule_id == "DAS-SECURITYTXT-003" for item in findings)
+    missing_contact, findings = parse_security_resource(
+        {"status": "found", "body": "Expires: Wed, 01 Jan 2027 00:00:00 GMT"}, now=now
+    )
+    assert missing_contact["check_status"] == "failed"
+    assert any(item.rule_id == "DAS-SECURITYTXT-002" for item in findings)
+    iso_expired, findings = parse_security_resource(
+        {"status": "found", "body": "Contact: mailto:security@example.test\nExpires: 2026-01-01T00:00:00Z"},
+        now=now,
+    )
+    assert iso_expired["expired"] is True
+    assert any(item.rule_id == "DAS-SECURITYTXT-003" for item in findings)
+    absent, findings = parse_security_resource({"status": "missing", "http_status": 404}, now=now)
+    assert absent["check_status"] == "skipped-with-reason"
+    assert findings[0].severity.value == "info"
+
+
+def test_robots_parser_lists_sitemaps_and_sensitive_disallow_as_info():
+    summary, findings = parse_robots_resource(
+        {
+            "status": "found",
+            "body": "Sitemap: https://example.test/map.xml\nDisallow: /admin-backup/\nDisallow: /public/",
+        }
+    )
+    assert summary["sitemaps"] == ["https://example.test/map.xml"]
+    assert summary["sensitive_disallows"] == ["/admin-backup/"]
+    assert len(findings) == 1 and findings[0].severity.value == "info"

@@ -27,6 +27,13 @@ describe('Website Auditor and SSL Analyzer workspaces', () => {
       : reply({
         scan_id: 'scan-1', target: 'example.com', authorization_id: 'auth-1', status: 'complete',
         http_status: 200, headers: { 'content-type': 'text/html' }, findings: [finding],
+        redirect_chain: [{ url: 'https://example.com/', status: 308, location: 'https://www.example.com/', headers: { server: 'test' } }],
+        cookies: [{ name: 'sessionid', secure: true, httponly: true, samesite: 'lax', prefix_correct: true, domain_scope: { type: 'host-only', domain: 'example.com' }, persistent: false, max_age: null, expires: null, missing_flags: [] }],
+        checks: { csp: { status: 'passed', reason: 'Evaluated on final response.' }, cookies: { status: 'passed', reason: 'Values excluded.' } },
+        http_redirect: { status: 'passed', redirects_to_https: true },
+        hsts_policy: { adequate: true, max_age: 31536000, include_subdomains: true, preload: true },
+        robots_txt: { present: true, sitemaps: ['https://example.com/sitemap.xml'], sensitive_disallows: ['/admin/'] },
+        security_txt: { present: true, contacts: ['mailto:security@example.com'], expires: '2030-01-01', expired: false },
         deferred_checks: ['TLS redirect behavior'],
       }));
     render(<WebsiteAuditorWorkspace onUnauthorized={vi.fn()} />);
@@ -40,6 +47,10 @@ describe('Website Auditor and SSL Analyzer workspaces', () => {
     expect(screen.getByText('200')).toBeInTheDocument();
     expect(screen.getByText('HSTS is missing.')).toBeInTheDocument();
     expect(screen.getByText('TLS redirect behavior')).toBeInTheDocument();
+    expect(screen.getByText('https://www.example.com/')).toBeInTheDocument();
+    expect(screen.getByText('sessionid')).toBeInTheDocument();
+    expect(screen.getByText('/admin/')).toBeInTheDocument();
+    expect(screen.getByText(/Evaluated on final response\./)).toBeInTheDocument();
     const [url] = fetchSpy.mock.calls[0];
     const postCall = fetchSpy.mock.calls.find(([requestUrl]) => String(requestUrl).includes('/api/website-auditor/scans'));
     expect(String(url)).toBe('/api/scans?limit=20&offset=0&sort=started_at&order=desc&scanner=builtin-website-auditor');

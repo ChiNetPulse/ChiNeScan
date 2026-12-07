@@ -122,6 +122,29 @@ function WebsiteAuditResultView({ result }: { result: WebsiteAuditResult }) {
     <dl><ResultValue label="Normalized target">{result.target}</ResultValue><ResultValue label="Status">{result.status}</ResultValue><ResultValue label="HTTP status">{result.http_status ?? 'Unavailable'}</ResultValue></dl>
     <h3>Selected response headers</h3>
     {Object.keys(result.headers).length ? <dl>{Object.entries(result.headers).map(([name, value]) => <ResultValue key={name} label={name}>{value}</ResultValue>)}</dl> : <p>No selected headers were returned.</p>}
+    <h3>Per-check status</h3>
+    <dl>{Object.entries(result.checks).map(([name, check]) => <ResultValue key={name} label={name.replaceAll('_', ' ')}><strong>{check.status}</strong>{check.reason ? ` — ${check.reason}` : ''}</ResultValue>)}</dl>
+    <h3>HTTP and HSTS</h3>
+    <dl>
+      {Object.entries(result.http_redirect).map(([name, value]) => <ResultValue key={`http-${name}`} label={`HTTP ${name}`}>{formatAuditValue(value)}</ResultValue>)}
+      {Object.entries(result.hsts_policy).map(([name, value]) => <ResultValue key={`hsts-${name}`} label={`HSTS ${name}`}>{formatAuditValue(value)}</ResultValue>)}
+    </dl>
+    <h3>Redirect chain</h3>
+    {result.redirect_chain.length ? <ol>{result.redirect_chain.map((hop, index) => <li key={`${hop.url}-${index}`}><span className="mono">{hop.url}</span> · HTTP {hop.status}{hop.location && <div>Location: <span className="mono">{hop.location}</span></div>}{Object.entries(hop.headers).map(([name, value]) => <div key={name}>{name}: {value}</div>)}</li>)}</ol> : <p>No redirect responses were recorded.</p>}
+    <h3>Cookies</h3>
+    {result.cookies.length ? <div className="table-scroll"><table><thead><tr><th>Name</th><th>Secure</th><th>HttpOnly</th><th>SameSite</th><th>Prefix</th><th>Domain scope</th><th>Persistence</th><th>Missing flags</th></tr></thead><tbody>{result.cookies.map((cookie, index) => <tr key={`${cookie.name}-${index}`}><td>{cookie.name}</td><td>{String(cookie.secure)}</td><td>{String(cookie.httponly)}</td><td>{cookie.samesite ?? 'missing'}</td><td>{cookie.prefix_correct ? 'valid' : 'invalid'}</td><td>{cookie.domain_scope.type}: {cookie.domain_scope.domain}</td><td>{cookie.persistent ? `persistent${cookie.max_age === null ? '' : ` (Max-Age ${cookie.max_age})`}` : 'session'}</td><td>{cookie.missing_flags.join(', ') || '—'}</td></tr>)}</tbody></table></div> : <p>No cookies were observed.</p>}
+    <h3>robots.txt</h3>
+    <dl>
+      <ResultValue label="Present">{String(result.robots_txt.present ?? false)}</ResultValue>
+      <ResultValue label="Sitemaps">{formatAuditValue(result.robots_txt.sitemaps)}</ResultValue>
+      <ResultValue label="Sensitive-looking Disallow paths">{formatAuditValue(result.robots_txt.sensitive_disallows)}</ResultValue>
+    </dl>
+    <h3>security.txt</h3>
+    <dl>
+      <ResultValue label="Present">{String(result.security_txt.present ?? false)}</ResultValue>
+      <ResultValue label="Contact">{formatAuditValue(result.security_txt.contacts)}</ResultValue>
+      <ResultValue label="Expires">{formatAuditValue(result.security_txt.expires)}{result.security_txt.expired ? ' (expired)' : ''}</ResultValue>
+    </dl>
     <FindingList findings={result.findings} />
     <h3>Deferred checks</h3>
     {result.deferred_checks.length ? <ul>{result.deferred_checks.map((item) => <li key={item}>{item}</li>)}</ul> : <p>None reported.</p>}
@@ -150,7 +173,11 @@ function SSLAnalysisResultView({ result }: { result: SSLAnalysisResult }) {
 function FindingList({ findings }: { findings: Finding[] }) {
   return <>
     <h3>Findings</h3>
-    {findings.length ? <ul className="security-findings">{findings.map((finding) => <li key={finding.finding_id}><span className={`severity-pill ${finding.severity}`}>{finding.severity}</span><div><strong>{finding.title}</strong><p>{finding.description ?? finding.title}</p></div></li>)}</ul> : <p>No findings were returned.</p>}
+    {findings.length ? (
+      <ul className="security-findings">{findings.map((finding) => (
+        <li key={finding.finding_id}><span className={`severity-pill ${finding.severity}`}>{finding.severity}</span><div><strong>{finding.title}</strong><p>{finding.description ?? finding.title}</p></div></li>
+      ))}</ul>
+    ) : <p>No findings were returned.</p>}
   </>;
 }
 
@@ -163,4 +190,11 @@ function RecentScans({ scans }: { scans: Scan[] }) {
 
 function ResultValue({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+function formatAuditValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return 'Not provided';
+  if (Array.isArray(value)) return value.length ? value.map(String).join(', ') : 'None';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
 }

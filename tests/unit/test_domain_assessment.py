@@ -19,7 +19,10 @@ from chinescan.domain_assessment.probe import (
     ProbeResult,
     ProbeSettings,
     _head_request,
+    _header_findings,
+    _http_request,
     _is_public_address,
+    parse_set_cookie_headers,
     _tls_context,
 )
 from chinescan.domain_assessment.service import DomainAssessmentService
@@ -221,8 +224,248 @@ def test_network_probe_caps_destinations_and_profile_requests(monkeypatch) -> No
     assert len(light.addresses) == MAX_ADDRESSES
     assert requests == [(light.addresses[0], True)]
     requests.clear()
-    probe.assess("example.com", "deep")
+    deep = probe.assess("example.com", "deep")
     assert requests == [(address, True) for address in light.addresses]
+    assert "Redirect loop detected" not in deep.errors
+
+
+def test_deep_profile_uses_independent_loop_state_per_pinned_address(monkeypatch) -> None:
+    records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (f"1.1.1.{i}", 0)) for i in (1, 2)]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: records)
+    requested: list[str] = []
+
+    def fake_head(address: str, _hostname: str, *, tls: bool, timeout_seconds: float):
+        assert tls and timeout_seconds == 3.0
+        requested.append(address)
+        return 200, {}, {}
+
+    monkeypatch.setattr("chinescan.domain_assessment.probe._head_request", fake_head)
+    result = NetworkDomainProbe().assess("example.com", "deep")
+    assert requested == ["1.1.1.1", "1.1.1.2"]
+    assert "Redirect loop detected" not in result.errors
+
+
+def _mock_redirect_probe(monkeypatch, responses, dns=None):
+    dns = dns or {"example.com": "8.8.8.8", "www.example.com": "8.8.4.4"}
+    requested: list[tuple[str, str]] = []
+
+    def fake_dns(hostname, *_args, **_kwargs):
+        address = dns.get(hostname)
+        if address is None:
+            raise socket.gaierror("not found")
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        return [(family, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    def fake_head(address, hostname, *, tls, timeout_seconds, request_path="/"):
+        assert tls
+        assert timeout_seconds == 3.0
+        requested.append((hostname, request_path))
+        status, headers = responses[(hostname, request_path)]
+        return status, headers, {}
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_dns)
+    monkeypatch.setattr("chinescan.domain_assessment.probe._head_request", fake_head)
+    return NetworkDomainProbe(ProbeSettings(max_addresses=1)).assess("example.com", "light"), requested
+
+
+def test_redirect_chain_follows_authorized_apex_to_www(monkeypatch) -> None:
+    result, requested = _mock_redirect_probe(
+        monkeypatch,
+        {
+            ("example.com", "/"): (308, {"location": "https://www.example.com/"}),
+            ("www.example.com", "/"): (200, {"content-security-policy": "default-src 'self'"}),
+        },
+    )
+    assert requested == [("example.com", "/"), ("www.example.com", "/")]
+    assert [hop["status"] for hop in result.redirect_chain] == [308, 200]
+    assert result.headers == {"content-security-policy": "default-src 'self'"}
+
+
+def test_out_of_scope_redirect_is_recorded_but_not_requested(monkeypatch) -> None:
+    result, requested = _mock_redirect_probe(
+        monkeypatch,
+        {("example.com", "/"): (301, {"location": "https://attacker.test/"})},
+    )
+    assert requested == [("example.com", "/")]
+    assert any("attacker.test" in error and "not followed" in error for error in result.errors)
+    assert result.redirect_chain[0]["location"] == "https://attacker.test/"
+
+
+def test_redirect_loop_is_detected_before_repeating_request(monkeypatch) -> None:
+    result, requested = _mock_redirect_probe(
+        monkeypatch,
+        {
+            ("example.com", "/"): (302, {"location": "/again"}),
+            ("example.com", "/again"): (302, {"location": "/"}),
+        },
+    )
+    assert requested == [("example.com", "/"), ("example.com", "/again")]
+    assert "Redirect loop detected" in result.errors
+
+
+def test_redirect_limit_stops_after_five_followed_hops(monkeypatch) -> None:
+    responses = {("example.com", "/"): (302, {"location": "/1"})}
+    responses.update({("example.com", f"/{i}"): (302, {"location": f"/{i + 1}"}) for i in range(1, 6)})
+    result, requested = _mock_redirect_probe(monkeypatch, responses)
+    assert len(requested) == 6
+    assert "Redirect limit exceeded (5 hops)" in result.errors
+
+
+def test_private_ip_redirect_target_is_not_requested(monkeypatch) -> None:
+    result, requested = _mock_redirect_probe(
+        monkeypatch,
+        {("example.com", "/"): (302, {"location": "https://www.example.com/"})},
+        dns={"example.com": "8.8.8.8", "www.example.com": "127.0.0.1"},
+    )
+    assert requested == [("example.com", "/")]
+    assert any("public IP" in error for error in result.errors)
+
+
+def test_nonstandard_port_redirect_is_not_requested(monkeypatch) -> None:
+    result, requested = _mock_redirect_probe(
+        monkeypatch,
+        {("example.com", "/"): (302, {"location": "https://www.example.com:8443/"})},
+    )
+    assert requested == [("example.com", "/")]
+    assert any("not followed" in error for error in result.errors)
+
+
+def test_header_findings_use_final_response_after_308(monkeypatch) -> None:
+    result, _requested = _mock_redirect_probe(
+        monkeypatch,
+        {
+            ("example.com", "/"): (308, {"location": "https://www.example.com/"}),
+            ("www.example.com", "/"): (
+                200,
+                {
+                    "strict-transport-security": "max-age=31536000",
+                    "content-security-policy": "default-src 'self'",
+                    "x-content-type-options": "nosniff",
+                    "referrer-policy": "no-referrer",
+                    "x-frame-options": "DENY",
+                },
+            ),
+        },
+    )
+    assert result.http_status == 200
+    assert result.findings == ()
+    assert result.headers["content-security-policy"] == "default-src 'self'"
+
+
+@pytest.mark.parametrize("status", [301, 308])
+def test_http_probe_reports_permanent_https_redirect(monkeypatch, status) -> None:
+    monkeypatch.setattr(
+        "chinescan.domain_assessment.probe._head_request",
+        lambda *_args, **_kwargs: (status, {"location": "https://www.example.com/"}, {}),
+    )
+    result = NetworkDomainProbe().probe_http_redirect("example.com", "8.8.8.8")
+    assert result["status"] == "passed"
+    assert result["redirects_to_https"] is True
+    assert result["http_status"] == status
+
+
+def test_http_probe_does_not_count_temporary_redirect_or_non_https(monkeypatch) -> None:
+    responses = iter(
+        [
+            (302, {"location": "https://example.com/"}, {}),
+            (301, {"location": "http://example.com/"}, {}),
+        ]
+    )
+    monkeypatch.setattr(
+        "chinescan.domain_assessment.probe._head_request",
+        lambda *_args, **_kwargs: next(responses),
+    )
+    probe = NetworkDomainProbe()
+    assert probe.probe_http_redirect("example.com", "8.8.8.8")["status"] == "failed"
+    assert probe.probe_http_redirect("example.com", "8.8.8.8")["status"] == "failed"
+
+
+def test_cookie_parser_reports_attributes_without_retaining_cookie_values() -> None:
+    cookies = parse_set_cookie_headers(
+        "sessionid=top-secret; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600\n"
+        "__Host-token=also-secret; Domain=example.com; Secure; HttpOnly",
+        "example.com",
+    )
+    assert len(cookies) == 2
+    assert cookies[0]["name"] == "sessionid"
+    assert cookies[0]["secure"] and cookies[0]["httponly"]
+    assert cookies[0]["samesite"] == "lax"
+    assert cookies[0]["persistent"] is True and cookies[0]["max_age"] == 3600
+    assert cookies[1]["prefix_correct"] is False
+    assert cookies[1]["domain_scope"] == {"type": "domain", "domain": "example.com"}
+    assert all("top-secret" not in str(cookie) and "also-secret" not in str(cookie) for cookie in cookies)
+    assert cookies[1]["missing_flags"] == ["SameSite"]
+
+
+def test_text_resource_request_caps_response_body_and_sends_get(monkeypatch) -> None:
+    class FakeSocket:
+        def __init__(self) -> None:
+            self.request = bytearray()
+            self.response = bytearray(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789"
+            )
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def settimeout(self, _timeout: float) -> None:
+            pass
+
+        def sendall(self, data: bytes) -> None:
+            self.request.extend(data)
+
+        def recv(self, count: int) -> bytes:
+            value = self.response[:count]
+            del self.response[:count]
+            return bytes(value)
+
+    fake = FakeSocket()
+    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: fake)
+    status, _headers, _certificate, body, truncated = _http_request(
+        "8.8.8.8",
+        "example.com",
+        tls=False,
+        method="GET",
+        timeout_seconds=1,
+        request_path="/robots.txt",
+        max_body_bytes=4,
+    )
+    assert status == 200 and body == b"0123" and truncated
+    assert b"GET /robots.txt HTTP/1.1" in fake.request
+
+
+def test_text_resource_client_applies_64k_cap_and_refuses_out_of_scope_redirect(monkeypatch) -> None:
+    monkeypatch.setattr("chinescan.domain_assessment.probe._resolve_public", lambda *_args: ["8.8.8.8"])
+    seen_limits: list[int] = []
+
+    def fake_http(_address, _host, **kwargs):
+        seen_limits.append(kwargs["max_body_bytes"])
+        return 200, {}, {}, b"robots", False
+
+    monkeypatch.setattr("chinescan.domain_assessment.probe._http_request", fake_http)
+    probe = NetworkDomainProbe()
+    found = probe.fetch_text_resource("example.com", "/robots.txt")
+    assert found["status"] == "found" and seen_limits == [65_536]
+
+    monkeypatch.setattr(
+        "chinescan.domain_assessment.probe._http_request",
+        lambda *_args, **_kwargs: (302, {"location": "https://outside.test/robots.txt"}, {}, b"", False),
+    )
+    blocked = probe.fetch_text_resource("example.com", "/robots.txt")
+    assert blocked["status"] == "skipped-with-reason"
+    assert len(blocked["redirect_chain"]) == 1
+
+
+def test_weak_csp_is_distinct_from_missing_csp() -> None:
+    missing = _header_findings({})
+    weak = _header_findings({"content-security-policy": "img-src https://*.example.test"})
+    assert "DAS-HTTPS-002" in {item[0] for item in missing}
+    assert "DAS-HTTPS-004" not in {item[0] for item in missing}
+    assert "DAS-HTTPS-004" in {item[0] for item in weak}
+    assert "DAS-HTTPS-002" not in {item[0] for item in weak}
 
 
 def test_probe_settings_validate_limits_and_enforce_request_spacing(monkeypatch) -> None:
