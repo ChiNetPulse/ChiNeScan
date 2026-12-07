@@ -19,8 +19,5 @@ regexTarget = "secret"
 regexes = ['''^example-fixture-password$''']
 
 [[allowlists]]
-description = "Crates.io SHA-256 checksum for serde_json 1.0.157 in engine/Cargo.lock"
-condition = "AND"
+description = "Rust lockfile crates.io SHA-256 checksums in engine/Cargo.lock"
 paths = ['''(^|/)engine/Cargo\.lock$''']
-regexTarget = "secret"
-regexes = ['''^debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc$''']
