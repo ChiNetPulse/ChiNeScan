@@ -17,3 +17,7 @@ condition = "AND"
 paths = ['''(^|/)fixtures/sample-python-project/app\.py$''']
 regexTarget = "secret"
 regexes = ['''^example-fixture-password$''']
+
+[[allowlists]]
+description = "Test-only self-signed private key fixture for local SSL analyzer loopback tests"
+paths = ['''(^|/)tests/fixtures/ssl_test_key\.pem$''']
