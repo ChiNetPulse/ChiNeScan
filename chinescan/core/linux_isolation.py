@@ -88,14 +88,16 @@ def _syscall(number: int, *arguments: int) -> int:
     libc = ctypes.CDLL(None, use_errno=True)
     syscall = libc.syscall
     syscall.restype = ctypes.c_long
-    return int(syscall(number, *arguments))
+    syscall.argtypes = [ctypes.c_long] * (len(arguments) + 1)
+    values = (ctypes.c_long(number), *(ctypes.c_long(argument) for argument in arguments))
+    return int(syscall(*values))
 
 
 def _landlock_supported() -> bool:
     if platform.machine().lower() not in {"x86_64", "amd64", "aarch64", "arm64"}:
         return False
-    # landlock_create_ruleset(0, NULL, 0) returns the supported ABI version.
-    result = _syscall(444, 0, 0, 0)
+    # LANDLOCK_CREATE_RULESET_VERSION queries the supported ABI version.
+    result = _syscall(444, 0, 0, 1)
     return result >= 1
 
 
@@ -118,7 +120,7 @@ def apply_filesystem_boundary(read_roots: tuple[str, ...], write_roots: tuple[st
         _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int)]
 
     attr = RulesetAttr(handled_rights, 0)
-    ruleset = _syscall(444, ctypes.addressof(attr), ctypes.sizeof(attr), 1)
+    ruleset = _syscall(444, ctypes.addressof(attr), ctypes.sizeof(attr), 0)
     if ruleset < 0:
         raise LinuxIsolationUnavailable("Landlock ruleset creation failed")
     try:
@@ -134,6 +136,8 @@ def apply_filesystem_boundary(read_roots: tuple[str, ...], write_roots: tuple[st
             )
             try:
                 allowed = write_access if str(path) in resolved_write_roots else read_access
+                if not path.is_dir():
+                    allowed &= 0x07
                 rule = PathBeneath(allowed, fd)
                 if _syscall(445, ruleset, 1, ctypes.addressof(rule), 0) < 0:
                     raise LinuxIsolationUnavailable("Landlock filesystem rule failed")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+import os
 import platform
 import re
 import socket
@@ -223,20 +225,65 @@ def test_apply_filesystem_boundary_installs_rules(
 ) -> None:
     root = tmp_path / "allowed"
     root.mkdir()
-    calls: list[tuple[int, ...]] = []
+    read_file = root / "readable.txt"
+    read_file.write_text("fixture", encoding="utf-8")
+    calls: list[tuple[int, tuple[int, ...]]] = []
+    rule_rights: list[int] = []
     monkeypatch.setattr(isolation, "_landlock_supported", lambda: True)
     monkeypatch.setattr(isolation, "apply_no_new_privs", lambda: calls.append((38,)))
 
     def fake_syscall(number: int, *arguments: int) -> int:
-        calls.append((number,))
+        calls.append((number, arguments))
+        if number == 445:
+            rule_rights.append(
+                ctypes.cast(arguments[2], ctypes.POINTER(ctypes.c_uint64)).contents.value
+            )
         return 10 if number == 444 else 0
 
     monkeypatch.setattr(isolation, "_syscall", fake_syscall)
     monkeypatch.setattr(isolation.os, "open", lambda *_args, **_kwargs: 42)
     monkeypatch.setattr(isolation.os, "close", lambda _fd: None)
-    apply_filesystem_boundary((str(root),), (str(root),))
-    assert calls[0] == (38,)
-    assert (444,) in calls and (445,) in calls and (446,) in calls
+    apply_filesystem_boundary((str(root), str(read_file)), (str(root),))
+    assert any(len(call) == 2 and call[0] == 444 and call[1][-1] == 0 for call in calls)
+    assert 0x3F in rule_rights
+    assert 0x05 in rule_rights
+    assert all((rights & 0x08) == 0 for rights in rule_rights if rights != 0x3F)
+    assert any(len(call) == 2 and call[0] == 446 for call in calls)
+
+
+def test_landlock_probe_uses_version_query_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[int, tuple[int, ...]]] = []
+    monkeypatch.setattr(isolation.platform, "machine", lambda: "x86_64")
+
+    def fake_syscall(number: int, *arguments: int) -> int:
+        calls.append((number, arguments))
+        return 7
+
+    monkeypatch.setattr(isolation, "_syscall", fake_syscall)
+    assert isolation._landlock_supported()
+    assert calls == [(444, (0, 0, 1))]
+
+
+def test_syscall_passes_number_and_arguments_as_c_longs(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[object] = []
+
+    class Syscall:
+        argtypes: list[object] | None = None
+        restype: object | None = None
+
+        def __call__(self, *arguments: object) -> int:
+            calls.extend(arguments)
+            return 7
+
+    function = Syscall()
+
+    class LibC:
+        syscall = function
+
+    monkeypatch.setattr(isolation.ctypes, "CDLL", lambda *_args, **_kwargs: LibC())
+    assert isolation._syscall(444, 0, 0, 1) == 7
+    assert function.argtypes == [isolation.ctypes.c_long] * 4
+    assert all(isinstance(argument, isolation.ctypes.c_long) for argument in calls)
 
 
 def test_apply_no_new_privs_delegates_to_prctl(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -420,6 +467,8 @@ def test_real_linux_worker_applies_landlock_then_seccomp() -> None:
     )
     available, reason = native_linux_available(request)
     if not available:
+        if os.environ.get("GITHUB_ACTIONS", "").casefold() == "true":
+            pytest.fail(f"hosted x86_64 Linux lacks required Landlock/seccomp controls: {reason}")
         pytest.skip(f"host does not expose required Landlock/seccomp controls: {reason}")
 
     child = r"""
@@ -427,7 +476,7 @@ import ctypes, errno
 try:
     open('/etc/passwd', encoding='utf-8').read(1)
 except OSError as exc:
-    assert exc.errno == errno.EPERM, exc.errno
+    assert exc.errno == errno.EACCES, exc.errno
 else:
     raise AssertionError('Landlock allowed an unlisted /etc file')
 libc = ctypes.CDLL(None, use_errno=True)
@@ -452,6 +501,57 @@ print('landlock-before-seccomp-ok')
     )
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     assert b"landlock-before-seccomp-ok" in result.stdout
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or platform.machine().lower() not in {"x86_64", "amd64"},
+    reason="real Linux filesystem-root checks run on x86_64 only",
+)
+def test_real_nmap_read_roots_confine_a_harmless_binary() -> None:
+    import shutil
+
+    from chinescan.web.app import _nmap_filesystem_read_roots
+
+    binary = shutil.which("cat")
+    assert binary is not None, "x86_64 Linux test host must provide the harmless cat binary"
+    declared_roots = _nmap_filesystem_read_roots(binary)
+    # Remove only unavailable roots. This narrows the declared policy and never adds access.
+    roots = tuple(
+        dict.fromkeys(str(Path(root).resolve()) for root in declared_roots if Path(root).exists())
+    )
+    assert str(Path(binary).resolve()) in roots
+    assert "/" not in roots
+    assert "/etc/passwd" not in roots
+    request = LinuxIsolationRequest(filesystem=True, filesystem_read_roots=roots)
+    available, reason = native_linux_available(request)
+    if not available:
+        if os.environ.get("GITHUB_ACTIONS", "").casefold() == "true":
+            pytest.fail(f"hosted x86_64 Linux lacks required Landlock controls: {reason}")
+        pytest.skip(f"host does not expose required Landlock controls: {reason}")
+
+    profile = IsolationProfile(
+        filesystem_isolation_required=True,
+        filesystem_read_roots=roots,
+    )
+    allowed = run_supervised_subprocess(
+        [binary, "/etc/hosts"],
+        timeout_seconds=10,
+        max_output_bytes=4096,
+        isolation_profile=profile,
+        require_hardened_isolation=True,
+    )
+    assert allowed.returncode == 0, allowed.stderr.decode("utf-8", errors="replace")
+    assert allowed.stdout
+
+    denied = run_supervised_subprocess(
+        [binary, "/etc/passwd"],
+        timeout_seconds=10,
+        max_output_bytes=4096,
+        isolation_profile=profile,
+        require_hardened_isolation=True,
+    )
+    assert denied.returncode != 0
+    assert "Permission denied" in denied.stderr.decode("utf-8", errors="replace")
 
 
 @pytest.mark.skipif(
