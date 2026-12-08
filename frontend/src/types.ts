@@ -82,6 +82,21 @@ export type AssessmentReport = {
   not_covered: NotCoveredItem[];
   controls_inventory: Array<{ function: string; controls: Record<string, string> }>;
 };
+export type FindingAssessment = {
+  severity: Severity;
+  confidence: string;
+  verdict: string;
+  bucket: TriageBucket;
+  priority_rank: number;
+  headline: string;
+  why_it_matters: string;
+  fix_steps: string[];
+  verify_steps: string[];
+  effort: 'S' | 'M' | 'L';
+  reasons: string[];
+  verify_first: string;
+  patch_safety: { safe_to_apply_blindly: boolean; reason: string };
+};
 export type Finding = {
   finding_id: string;
   title: string;
@@ -114,6 +129,7 @@ export type Finding = {
   verification_step?: string | null;
   why_not_higher?: string | null;
   what_would_raise_it?: string | null;
+  assessment?: FindingAssessment;
   triage?: FindingTriage | null;
 };
 

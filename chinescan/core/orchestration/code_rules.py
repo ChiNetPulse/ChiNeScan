@@ -739,7 +739,8 @@ def _cookie_call_has_flags(text: str, call: str) -> bool:
 
 
 _REQUEST_BODY = re.compile(
-    r"(?:\b(?:req|request)\.body\b|\bawait\s+(?:req|request)\.(?:json|formData)\s*\(\))",
+    r"(?:\b(?:req|request)\.body(?:\.getReader\s*\(\))?\b|"
+    r"\bawait\s+(?:req|request)\.(?:json|formData)\s*\(\))",
     re.I,
 )
 _REQUEST_SINK = re.compile(
@@ -836,6 +837,7 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
     relative = path.relative_to(root).as_posix()
     lines = text.splitlines()
     hits: dict[str, list[int]] = {}
+    android_metadata: dict[str, dict[int, tuple[str, bool]]] = {}
     secret_shapes = re.compile(
         r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,}|"
         r"xox[baprs]-[A-Za-z0-9-]{20,}|sk_live_[A-Za-z0-9]{16,})\b"
@@ -866,8 +868,12 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                 _line_number(text, match.start())
             )
     if path.name.casefold() in {"androidmanifest.xml", "network_security_config.xml"}:
-        for rule_id, line in _android_xml_hits(path.name.casefold(), text):
+        for rule_id, line, component_name, is_launcher in _android_xml_hits(
+            path.name.casefold(), text
+        ):
             hits.setdefault(rule_id, []).append(line)
+            if component_name:
+                android_metadata.setdefault(rule_id, {})[line] = (component_name, is_launcher)
     if path.suffix.casefold() == ".dart":
         if not re.search(r"FlutterSecureStorage", text, re.I):
             for match in re.finditer(
@@ -886,16 +892,10 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
             hits.setdefault("DART-CERTIFICATE-CHECK-DISABLED", []).append(
                 _line_number(text, match.start())
             )
-        for match in re.finditer(
-            r"\b(?:print|debugPrint|log|logger\.(?:info|warning|error))\s*\([^\n]*(?:access[_-]?token|refresh[_-]?token|\btoken\b|authorization)",
-            text,
-            re.I,
-        ):
-            excerpt = _source_line(text, _line_number(text, match.start()))
+        for line in _dart_sensitive_log_lines(text):
+            excerpt = _source_line(text, line)
             if not re.search(r"(?i)redact|mask|sanitize", excerpt):
-                hits.setdefault("DART-SENSITIVE-LOGGING", []).append(
-                    _line_number(text, match.start())
-                )
+                hits.setdefault("DART-SENSITIVE-LOGGING", []).append(line)
     titles = {
         "HARDCODED-SECRET-SHAPE": "Provider token shape in source",
         "SUPABASE-SERVICE-ROLE-CLIENT": "Supabase service-role key used in client code",
@@ -922,7 +922,17 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                 if number <= len(lines)
             )
         )[:360]
+        component_detail = next(iter(android_metadata.get(rule_id, {}).values()), None)
+        component_name, is_launcher = component_detail or ("", False)
         title = titles[rule_id]
+        if rule_id == "ANDROID-EXPORTED-NO-PERMISSION" and component_name:
+            title = (
+                f"Launcher activity {component_name} must stay exported"
+                if is_launcher
+                else f"Exported component {component_name} has no permission gate"
+            )
+        if rule_id == "ANDROID-BROAD-INTENT-FILTER" and component_name:
+            title = f"{component_name} accepts a broad app link"
         controls_by_rule = {
             "HARDCODED-SECRET-SHAPE": ["Known provider token formats: found"],
             "SUPABASE-SERVICE-ROLE-CLIENT": [
@@ -957,6 +967,15 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                 "Corresponding ENABLE ROW LEVEL SECURITY: not found",
             ],
         }
+        if component_name:
+            excerpt = f"Component android:name={component_name} | {excerpt}"[:360]
+        if rule_id == "ANDROID-CLEARTEXT-TRAFFIC" and "debug" in {
+            part.casefold() for part in Path(relative).parts
+        }:
+            controls_by_rule[rule_id] = [
+                "Debug cleartext setting: found",
+                "Main/release cleartext setting: verify separately",
+            ]
         fix_by_rule = {
             "DART-INSECURE-TOKEN-STORAGE": (
                 "Before: preferences.setString('access_token', token)",
@@ -980,12 +999,12 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
             ),
             "ANDROID-EXPORTED-NO-PERMISSION": (
                 'Before: android:exported="true" with no android:permission',
-                'After: android:exported="true" android:permission="your.signature.permission"',
+                "After: add a permission only if arbitrary apps must not launch the component",
                 "Verify an untrusted application cannot invoke the exported component.",
             ),
             "ANDROID-BROAD-INTENT-FILTER": (
                 'Before: <data android:scheme="https" />',
-                'After: <data android:scheme="https" android:host="links.example.invalid" />',
+                "After: set android:host to a domain you own and verify with Digital Asset Links",
                 "Inspect the merged release manifest and verify unrelated hosts cannot resolve to this activity.",
             ),
             "FIREBASE-API-KEY-INFO": (
@@ -1041,7 +1060,13 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                 rule_id=rule_id,
                 title=title,
                 severity=(
-                    Severity.MEDIUM
+                    Severity.INFO
+                    if is_launcher
+                    or (
+                        rule_id in {"ANDROID-DEBUGGABLE", "ANDROID-CLEARTEXT-TRAFFIC"}
+                        and "debug" in {part.casefold() for part in Path(relative).parts}
+                    )
+                    else Severity.MEDIUM
                     if rule_id
                     in {
                         "SUPABASE-MIGRATION-RLS",
@@ -1065,7 +1090,11 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                     else Confidence.POSSIBLE.value
                 ),
                 location=f"{relative}:{numbers[0]}",
-                description=f"{title} requires review; static first-pass evidence only.",
+                description=(
+                    "Launcher activities must stay exported."
+                    if is_launcher
+                    else f"Static analysis observed {title.casefold()} in this project file."
+                ),
                 evidence=(
                     EvidenceKind.CONTEXT_ONLY
                     if rule_id == "FIREBASE-API-KEY-INFO"
@@ -1091,14 +1120,14 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                                 "After: " + fix_by_rule[rule_id][1].removeprefix("After: "),
                             )
                         )
-                        if rule_id in fix_by_rule
+                        if rule_id in fix_by_rule and not is_launcher
                         else None
                     ),
                     "remediation_before": fix_by_rule[rule_id][0]
-                    if rule_id in fix_by_rule
+                    if rule_id in fix_by_rule and not is_launcher
                     else None,
                     "remediation_after": fix_by_rule[rule_id][1]
-                    if rule_id in fix_by_rule
+                    if rule_id in fix_by_rule and not is_launcher
                     else None,
                     "verification_step": fix_by_rule[rule_id][2]
                     if rule_id in fix_by_rule
@@ -1116,11 +1145,11 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
     return output
 
 
-def _android_xml_hits(filename: str, text: str) -> list[tuple[str, int]]:
+def _android_xml_hits(filename: str, text: str) -> list[tuple[str, int, str, bool]]:
     """Parse Android XML with Expat, rejecting DTDs and preserving element lines."""
     parser = expat.ParserCreate()
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    result: list[tuple[str, int]] = []
+    result: list[tuple[str, int, str, bool]] = []
     applications: list[dict[str, str]] = []
     components: list[dict[str, object]] = []
     filters: list[dict[str, object]] = []
@@ -1146,20 +1175,19 @@ def _android_xml_hits(filename: str, text: str) -> list[tuple[str, int]]:
                     ("allowbackup", "ANDROID-ALLOW-BACKUP"),
                 ):
                     if normalized.get(attribute, "").casefold() == "true":
-                        result.append((rule_id, line))
+                        result.append((rule_id, line, "", False))
             elif element in {"activity", "activity-alias", "service", "receiver", "provider"}:
                 components.append(
                     {
                         "element": element,
                         "line": line,
+                        "name": normalized.get("name", "unnamed component"),
+                        "launcher": False,
                         "exported": normalized.get("exported", "").casefold() == "true",
                         "permission": bool(normalized.get("permission"))
                         or bool(applications and applications[-1].get("permission")),
                     }
                 )
-                component = components[-1]
-                if component["exported"] and not component["permission"]:
-                    result.append(("ANDROID-EXPORTED-NO-PERMISSION", line))
             elif element == "intent-filter" and components:
                 filters.append({"line": line, "actions": set(), "categories": set(), "hosts": []})
             elif element in {"action", "category"} and filters:
@@ -1177,7 +1205,7 @@ def _android_xml_hits(filename: str, text: str) -> list[tuple[str, int]]:
             "domain-config",
         }:
             if normalized.get("cleartexttrafficpermitted", "").casefold() == "true":
-                result.append(("ANDROID-CLEARTEXT-TRAFFIC", line))
+                result.append(("ANDROID-CLEARTEXT-TRAFFIC", line, "", False))
 
     def end(tag: str) -> None:
         element = tag.rsplit(":", 1)[-1].casefold()
@@ -1190,6 +1218,14 @@ def _android_xml_hits(filename: str, text: str) -> list[tuple[str, int]]:
             categories = intent_filter["categories"]
             hosts = intent_filter["hosts"]
             if (
+                isinstance(actions, set)
+                and "android.intent.action.main" in actions
+                and isinstance(categories, set)
+                and "android.intent.category.launcher" in categories
+                and component
+            ):
+                component["launcher"] = True
+            if (
                 component.get("exported") is True
                 and isinstance(actions, set)
                 and "android.intent.action.view" in actions
@@ -1200,11 +1236,30 @@ def _android_xml_hits(filename: str, text: str) -> list[tuple[str, int]]:
             ):
                 line = intent_filter["line"]
                 if isinstance(line, int):
-                    result.append(("ANDROID-BROAD-INTENT-FILTER", line))
+                    result.append(
+                        (
+                            "ANDROID-BROAD-INTENT-FILTER",
+                            line,
+                            str(component.get("name") or "unnamed component"),
+                            False,
+                        )
+                    )
         elif (
             element in {"activity", "activity-alias", "service", "receiver", "provider"}
             and components
         ):
+            component = components[-1]
+            if component.get("exported") is True and not component.get("permission"):
+                line = component.get("line")
+                if isinstance(line, int):
+                    result.append(
+                        (
+                            "ANDROID-EXPORTED-NO-PERMISSION",
+                            line,
+                            str(component.get("name") or "unnamed component"),
+                            component.get("launcher") is True,
+                        )
+                    )
             components.pop()
         elif element == "application" and applications:
             applications.pop()
@@ -1217,6 +1272,53 @@ def _android_xml_hits(filename: str, text: str) -> list[tuple[str, int]]:
         # Invalid or DTD-based manifests cannot support a concrete configuration finding.
         return []
     return result
+
+
+_DART_LOG_CALL = re.compile(
+    r"\b(?:print|debugPrint|log|logger\.(?:info|warning|error))\s*\(([^\n]*)",
+    re.I,
+)
+_DART_SENSITIVE_NAMES = {
+    "accesstoken",
+    "token",
+    "password",
+    "secret",
+    "jwt",
+    "apikey",
+    "authorization",
+}
+
+
+def _dart_sensitive_log_lines(text: str) -> list[int]:
+    """Match sensitive identifier references, excluding fixed text and safe metadata."""
+    sensitive: set[int] = set()
+    string_literal = re.compile(r"(['\"])(?:\\.|(?!\1)[^\\])*?\1")
+    interpolation = re.compile(r"\$([A-Za-z_$][\w$]*)|\$\{([^}]*)\}")
+    ignored_suffix = re.compile(r"\s*\?*\s*\.\s*(?:runtimeType|length)\s*$", re.I)
+    identifier = re.compile(r"\b[A-Za-z_$][\w$]*\b")
+    for call in _DART_LOG_CALL.finditer(text):
+        expression = call.group(1)
+        found = False
+        for literal in string_literal.finditer(expression):
+            content = literal.group(0)[1:-1]
+            for value in interpolation.finditer(content):
+                expression_name = (value.group(1) or value.group(2) or "").strip()
+                if ignored_suffix.search(expression_name):
+                    continue
+                names = identifier.findall(expression_name)
+                if names and names[-1].casefold() in _DART_SENSITIVE_NAMES:
+                    found = True
+            if found:
+                break
+        if not found:
+            without_strings = string_literal.sub(" ", expression)
+            found = any(
+                name.casefold() in _DART_SENSITIVE_NAMES
+                for name in identifier.findall(without_strings)
+            )
+        if found:
+            sensitive.add(_line_number(text, call.start()))
+    return sorted(sensitive)
 
 
 def migration_rls_findings(root: Path) -> list[Finding]:
@@ -1785,21 +1887,36 @@ def _specific_explanation(
             classification_policy_version="signal-quality-v2",
         )
     if rule.rule_id == "REQUEST-NO-SCHEMA":
+        streaming = bool(re.search(r"\.getReader\s*\(", text))
         return FindingExplanation(
             observed=excerpt,
-            match_reason="A request body reaches a recognized side-effect sink without a same-file schema or manual validation match.",
+            match_reason=(
+                "A streamed request body reaches a side-effect sink; a maximum byte count was not observed."
+                if streaming
+                else "A request body reaches a recognized side-effect sink without a same-file schema or manual validation match."
+            ),
             established=[
                 "The ordered evidence includes the request-body source and a database, network, file, or delivery sink."
             ],
-            inferred=["Unvalidated request data may influence the side effect."],
+            inferred=[
+                "The stream may exceed intended request-size limits."
+                if streaming
+                else "Unvalidated request data may influence the side effect."
+            ],
             severity_rationale=f"Impact: input can alter the operation at the observed sink. Exposure: request parsing and sink are present. Controls: schema/manual validation patterns searched and not found on the path. Evidence: same-file source-to-sink order only. Assigned tier: {severity.value}.",
             confidence_rationale="Possible: source, sink, and validation patterns are matched textually; inter-file validators and control flow are not resolved.",
-            controls_considered=[
-                "Zod, Yup, Valibot, Joi, AJV, TypeBox and safeParse/parse calls: not found on the path",
-                "typeof, length, regex and Array.isArray checks: not found on the path",
-            ],
+            controls_considered=(
+                ["Maximum streamed byte count: not observed by this same-file pattern"]
+                if streaming
+                else [
+                    "Zod, Yup, Valibot, Joi, AJV, TypeBox and safeParse/parse calls: not found on the path",
+                    "typeof, length, regex and Array.isArray checks: not found on the path",
+                ]
+            ),
             false_positive_considerations=[
-                "Imported validators and middleware may validate before this handler."
+                "Imported size-limit middleware or an upstream proxy may cap the request body."
+                if streaming
+                else "Imported validators and middleware may validate before this handler."
             ],
             verification_steps=[
                 "Trace the parsed body through the sink and inspect imported validation helpers."
@@ -2281,7 +2398,10 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             re.search(r"json\.parse|localStorage|sessionStorage|setAll\s*\(", local_context)
         )
         sensitive_catch = bool(
-            re.search(r"auth|payment|database|\bdb\b|notification|push|webhook", local_context)
+            re.search(
+                r"auth|payment|database|\bdb\b|notification|push|webhook|email|mailer|delivery|send",
+                local_context,
+            )
         )
         mapped_error = rule.rule_id == "VERBOSE-ERROR-EXPOSURE" and _mapped_error_message(
             text, line_numbers
@@ -2298,7 +2418,21 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
         if rule.rule_id == "SQL-INJECTION" and not sql_input_known:
             description += " Input provenance is unknown."
         parts = {part.casefold() for part in Path(relative).parts}
-        nonproduction = is_test or bool(parts & {"manual", "examples", "fixtures", "vendor"})
+        nonproduction = is_test or bool(
+            parts
+            & {
+                "manual",
+                "examples",
+                "fixtures",
+                "vendor",
+                "qa",
+                "scripts",
+                "script",
+                "debug",
+                "tools",
+                "tool",
+            }
+        )
         relative_name = Path(relative).name.casefold()
         is_config = (
             bool(parts & {"config", "configs"})
@@ -2306,7 +2440,16 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             or ".config." in relative_name
             or Path(relative).suffix.casefold() in {".yaml", ".yml", ".toml", ".ini"}
         )
+        intentional_catch = rule.rule_id == "EMPTY-CATCH" and bool(
+            re.search(
+                r"(?:intentional|expected|best[- ]effort|optional|ignore|not required)",
+                local_context,
+                re.I,
+            )
+        )
         if nonproduction or is_config:
+            effective_severity = Severity.INFO
+        elif intentional_catch:
             effective_severity = Severity.INFO
         elif rule.rule_id == "EMPTY-CATCH" and benign_catch:
             effective_severity = Severity.INFO
@@ -2347,16 +2490,25 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             sql_input_known=sql_input_known,
             observed_excerpt=excerpt,
         )
+        streaming_request = rule.rule_id == "REQUEST-NO-SCHEMA" and bool(
+            re.search(r"\.getReader\s*\(", text)
+        )
         finding = make_finding(
             target=root,
             scanner="builtin",
             rule_id=rule.rule_id,
-            title=rule.title,
+            title="Request body stream has no visible size cap"
+            if streaming_request
+            else rule.title,
             severity=effective_severity,
             category="SAST",
             confidence=confidence.value,
             location=f"{relative}:{line_numbers[0]}",
-            description=description,
+            description=(
+                "Check the maximum byte count accepted from this request stream."
+                if streaming_request
+                else description
+            ),
             evidence=EvidenceKind.PATTERN_MATCH,
             tags=["heuristic", "local"]
             + (["manual-review"] if confidence == Confidence.POSSIBLE else [])
@@ -2368,8 +2520,9 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 "line_numbers": sorted(set(line_numbers)),
                 "code_excerpt": excerpt,
                 "remediation": (
-                    f"{rule.remediation}\nBefore: {rule.example_before}\n"
-                    f"After: {rule.example_after}"
+                    "Enforce a maximum byte count while reading the stream and reject the request when the limit is exceeded."
+                    if streaming_request
+                    else f"{rule.remediation}\nBefore: {rule.example_before}\nAfter: {rule.example_after}"
                 ),
                 "cwe_ids": [rule.cwe],
                 "exposure": rule.exposure,
@@ -2419,7 +2572,9 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 if rule.rule_id in RULE_COPY
                 else None,
                 "verification_step": (
-                    "Add a malformed request test and assert validation rejects it before the database call."
+                    "Send a body over the configured byte limit and assert processing stops before the sink."
+                    if streaming_request
+                    else "Add a malformed request test and assert validation rejects it before the database call."
                     if rule.rule_id == "REQUEST-NO-SCHEMA"
                     else None
                 ),

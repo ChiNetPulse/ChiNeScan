@@ -3685,6 +3685,7 @@ def create_app(
         assessment_report = build_assessment_report(
             finding_records,
             checklist,
+            (coverage_dict or {}).get("controls_inventory", []),
         )
         return _scan_summary(scan) | {
             "finding_ids": scan.finding_ids,
@@ -3719,11 +3720,16 @@ def create_app(
                 if (record := repository.get("finding", finding_id)) is not None
             ]
         coverage_dict = scan.coverage.model_dump(mode="json") if scan.coverage else None
-        hints, inferred = infer_framework_hints(scan.project_types, coverage_dict, finding_records)
+        hints, inferred = infer_framework_hints(
+            scan.project_types,
+            coverage_dict,
+            [finding.model_dump(mode="json") for finding in finding_records],
+        )
         checklist = not_covered_checklist(hints, inferred=inferred)
         report = build_assessment_report(
             [record.model_dump(mode="json") for record in finding_records],
             checklist,
+            (coverage_dict or {}).get("controls_inventory", []),
         )
         return Response(
             content=render_assessment_report_markdown(report),
@@ -4073,7 +4079,7 @@ def create_app(
                 "bucket_summary": bucket_summary | {"not_covered": len(not_covered)},
                 "scope_statement": HONEST_SCOPE_STATEMENT,
                 "not_covered": not_covered,
-                "controls_inventory": [],
+                "controls_inventory": (coverage_dict or {}).get("controls_inventory", []),
             }
             context_line = json.dumps(context_row, ensure_ascii=False, sort_keys=True)
             digest.update((context_line + "\n").encode("utf-8"))

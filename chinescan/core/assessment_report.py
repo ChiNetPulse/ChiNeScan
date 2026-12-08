@@ -12,6 +12,70 @@ from chinescan.core.triage import HONEST_SCOPE_STATEMENT, extract_group_key, tri
 _FILLER = re.compile(r"\b(?:requires review|static first-pass evidence only)\b", re.I)
 
 
+def build_supabase_controls_inventory(
+    sources: Mapping[str, str], config_text: str | None = None
+) -> list[dict[str, Any]]:
+    """Summarize static control patterns without calling a control absent."""
+    inventory: list[dict[str, Any]] = []
+    for path, text in sorted(sources.items()):
+        normalized = path.replace("\\", "/")
+        match = re.search(r"(?:^|/)supabase/functions/([^/]+)/index\.ts$", normalized, re.I)
+        if not match or match.group(1).startswith("_"):
+            continue
+        function = match.group(1)
+        checks = {
+            "Caller authentication": re.findall(
+                r"headers\??\.get\s*\(\s*['\"]authorization['\"]|"
+                r"auth\.getUser\s*\(|(?:verifyJWT|verifyJwt|verify_jwt|jwtVerify)\s*\(",
+                text,
+                re.I,
+            ),
+            "Ownership or access check": re.findall(
+                r"\.eq\s*\(\s*['\"](?:id|user_id|owner_id)['\"]\s*,\s*(?:user|auth)\.id|"
+                r"\b(?:owner|user|tenant)_?(?:id)?\s*(?:===|==|!==|!=)\s*\w+|"
+                r"authorize\w*\s*\(|canAccess\w*\s*\(",
+                text,
+                re.I,
+            ),
+            "Request body size cap": re.findall(
+                r"content-length|maxBodySize|max_body_size|byteLimit|byte_limit|\bmaxBytes\b",
+                text,
+                re.I,
+            ),
+            "Rate limiting": re.findall(r"rateLimit|rate_limit|throttle|limiter", text, re.I),
+            "CORS": re.findall(r"Access-Control-Allow-Origin|corsHeaders|cors_headers", text, re.I),
+            "Generic error response": re.findall(
+                r"Internal server error|Request failed|Something went wrong|error:\s*['\"]",
+                text,
+                re.I,
+            ),
+        }
+        controls = {
+            name: (
+                "observed by static patterns: " + ", ".join(sorted(set(matches))[:3])
+                if matches
+                else "not observed by static analysis; verify"
+            )
+            for name, matches in checks.items()
+        }
+        section = re.search(
+            rf"(?ms)^\[functions\.{re.escape(function)}\]\s*(.*?)(?=^\[|\Z)",
+            config_text or "",
+        )
+        verify_jwt = (
+            re.search(r"(?m)^\s*verify_jwt\s*=\s*(true|false)\s*$", section.group(1))
+            if section
+            else None
+        )
+        controls["verify_jwt (supabase/config.toml)"] = (
+            f"observed by static patterns: {verify_jwt.group(1).lower()}"
+            if verify_jwt
+            else "not observed by static analysis; verify"
+        )
+        inventory.append({"function": function, "path": normalized, "controls": controls})
+    return inventory
+
+
 def build_assessment_report(
     findings: Sequence[Mapping[str, Any]],
     not_covered: Sequence[Mapping[str, Any]] = (),
@@ -34,7 +98,7 @@ def build_assessment_report(
                 loc = {"file": path, "line_numbers": [int(tail)]}
         rule = str(finding.get("rule_id") or "UNKNOWN")
         logical_file = group["edge_function"] or group["file"]
-        key = (rule, logical_file)
+        key = ("edge-function", logical_file) if group["edge_function"] else ("rule", rule)
         item = groups.get(key)
         if item is None:
             item = {
@@ -54,6 +118,25 @@ def build_assessment_report(
                 "edge_function": group["edge_function"],
             }
             groups[key] = item
+        else:
+            if item["rule_id"] != rule:
+                item["also_matched"].update({item["rule_id"], rule})
+        if item["rule_id"] != rule and assessment["priority_rank"] < item["priority_rank"]:
+            item.update(
+                {
+                    "rule_id": rule,
+                    "headline": assessment["headline"],
+                    "severity": assessment["severity"],
+                    "confidence": assessment["confidence"],
+                    "bucket": assessment["bucket"],
+                    "priority_rank": assessment["priority_rank"],
+                    "why_it_matters": assessment["why_it_matters"],
+                    "fix_steps": assessment["fix_steps"],
+                    "verify_steps": assessment["verify_steps"],
+                    "effort": assessment["effort"],
+                    "patch_safety": assessment["patch_safety"],
+                }
+            )
         if loc not in item["locations"]:
             item["locations"].append(loc)
         item["also_matched"].update(
@@ -68,13 +151,24 @@ def build_assessment_report(
     for item in groups.values():
         for loc in item["locations"]:
             by_handler[(str(loc["file"]), tuple(loc["line_numbers"]))].append(item)
+    suppressed: set[int] = set()
     for related in by_handler.values():
         distinct = list({id(item): item for item in related}.values())
         if len(distinct) > 1:
             primary = min(distinct, key=lambda item: (item["priority_rank"], item["rule_id"]))
-            primary["also_matched"].update(
-                item["rule_id"] for item in distinct if item is not primary
-            )
+            for item in distinct:
+                if item is primary:
+                    continue
+                primary["also_matched"].add(item["rule_id"])
+                primary["also_matched"].update(item["also_matched"])
+                locations = [*primary["locations"], *item["locations"]]
+                primary["locations"] = list(
+                    {
+                        (str(location["file"]), tuple(location["line_numbers"])): location
+                        for location in locations
+                    }.values()
+                )
+                suppressed.add(id(item))
 
     items = [
         {
@@ -85,6 +179,7 @@ def build_assessment_report(
             ),
         }
         for item in groups.values()
+        if id(item) not in suppressed
     ]
     items.sort(
         key=lambda item: (item["priority_rank"], item["headline"].casefold(), item["rule_id"])
