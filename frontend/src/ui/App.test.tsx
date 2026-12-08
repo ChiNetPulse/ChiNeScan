@@ -171,6 +171,17 @@ describe('dashboard authentication and overview', () => {
 
   it('renders the shared report-parity fixture with the same score, coverage, explanation, and legacy state', async () => {
     const { scan, findings } = reportParityFixture;
+    const assessmentReport = {
+      scope_statement: 'No critical findings does not mean the application is secure.',
+      fix_list: [{
+        rule_id: 'SQL-INJECTION', headline: 'Untrusted query reaches SQL', severity: 'high', confidence: 'likely',
+        bucket: 'worth_fixing', priority_rank: 1, why_it_matters: 'The query can alter database results.',
+        fix_steps: ['Use a parameterized query.'], verify_steps: ['Run a payload test.'], effort: 'M',
+        patch_safety: { safe_to_apply_blindly: false, reason: 'Review the query context.' },
+        locations: [{ file: 'src/query.py', line_numbers: [8] }], also_matched: [], edge_function: '',
+      }],
+      check_before_changing: [], no_action_needed: [], not_covered: [], controls_inventory: [],
+    } as const;
     const summary = {
       scan_id: scan.scan_id,
       started_at: scan.started_at,
@@ -187,7 +198,7 @@ describe('dashboard authentication and overview', () => {
       if (path === '/api/auth/csrf') return json({ csrf_token: 'csrf-value' });
       if (path === '/api/overview') return json({ scan_count: 1, finding_count: findings.length, findings_by_severity: { critical: 0, high: 1, medium: 1, low: 0, info: 0 }, recent_scans: [summary] });
       if (path.startsWith('/api/findings?')) return json({ items: findings.map(({ finding_id, title, severity, category, confidence, scanner, rule_id }) => ({ finding_id, title, severity, category, confidence, scanner, rule_id })), total: findings.length, limit: 20, offset: 0 });
-      if (path === `/api/scans/${scan.scan_id}`) return json({ ...scan, finding_count: findings.length, coverage_gap_count: scan.coverage?.gaps.length ?? 0, failures: {} });
+      if (path === `/api/scans/${scan.scan_id}`) return json({ ...scan, assessment_report: assessmentReport, finding_count: findings.length, coverage_gap_count: scan.coverage?.gaps.length ?? 0, failures: {} });
       const finding = findings.find((item) => path === `/api/findings/${item.finding_id}`);
       if (finding) return json(JSON.parse(JSON.stringify(finding).replaceAll('redaction-canary', '[REDACTED]')));
       throw new Error(`Unexpected API call: ${path}`);
@@ -201,6 +212,9 @@ describe('dashboard authentication and overview', () => {
     expect(screen.getByText(/signal-score-v2/)).toBeInTheDocument();
     expect(screen.getByText(/2 observed → 2 counted × 18; contribution 36/)).toBeInTheDocument();
     expect(screen.getByText(/generated: 3 excluded/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Assessment report' })).toBeInTheDocument();
+    expect(screen.getByText('Untrusted query reaches SQL')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show raw findings' }));
     fireEvent.click(screen.getByRole('button', { name: findings[0].finding_id.slice(0, 12) + ' →' }));
     await screen.findByRole('heading', { name: 'Finding details' });
     expect(screen.getByText(/potential impact if the preconditions hold/)).toBeInTheDocument();

@@ -34,6 +34,10 @@ from starlette.routing import Match
 
 from chinescan.chain_trace.export import export_graph
 from chinescan.chain_trace.registry import load_registry, normalize_address
+from chinescan.core.assessment_report import (
+    build_assessment_report,
+    render_assessment_report_markdown,
+)
 from chinescan.core.capabilities import module_capabilities
 from chinescan.core.cases import (
     CaseNotFoundError,
@@ -346,6 +350,7 @@ class ScanDetailResponse(ScanSummaryResponse):
     framework_hints_inferred: bool = False
     not_covered: list[NotCoveredItemResponse] = Field(default_factory=list)
     triage_summary: TriageSummaryResponse | None = None
+    assessment_report: dict[str, Any] = Field(default_factory=dict)
 
 
 class TriagePatchSafetyResponse(BaseModel):
@@ -389,6 +394,7 @@ class FindingSummaryResponse(BaseModel):
     why_not_higher: str | None = None
     what_would_raise_it: str | None = None
     triage: FindingTriageResponse | None = None
+    assessment: dict[str, Any] = Field(default_factory=dict)
 
 
 class FindingDetailResponse(FindingSummaryResponse):
@@ -3676,6 +3682,11 @@ def create_app(
         hints, inferred = infer_framework_hints(scan.project_types, coverage_dict, finding_records)
         checklist = not_covered_checklist(hints, inferred=inferred)
         triage_summary = summarize_triage_buckets(finding_records, len(checklist))
+        assessment_report = build_assessment_report(
+            finding_records,
+            checklist,
+            (coverage_dict or {}).get("controls_inventory", []),
+        )
         return _scan_summary(scan) | {
             "finding_ids": scan.finding_ids,
             "coverage": coverage_dict,
@@ -3688,7 +3699,43 @@ def create_app(
             "framework_hints_inferred": inferred,
             "not_covered": checklist,
             "triage_summary": triage_summary,
+            "assessment_report": assessment_report,
         }
+
+    @application.get("/api/scans/{scan_id}/assessment-report.md")
+    def scan_assessment_report_markdown(
+        scan_id: str,
+        _session: Session = Depends(current_session),  # noqa: B008
+    ) -> Response:
+        if len(scan_id) > 255:
+            raise HTTPException(status_code=404, detail="Scan not found.")
+        with db_lock:
+            raw = repository.get("scan", scan_id)
+            if raw is None:
+                raise HTTPException(status_code=404, detail="Scan not found.")
+            scan = Scan.model_validate(raw)
+            finding_records = [
+                Finding.model_validate(record)
+                for finding_id in scan.finding_ids
+                if (record := repository.get("finding", finding_id)) is not None
+            ]
+        coverage_dict = scan.coverage.model_dump(mode="json") if scan.coverage else None
+        hints, inferred = infer_framework_hints(
+            scan.project_types,
+            coverage_dict,
+            [finding.model_dump(mode="json") for finding in finding_records],
+        )
+        checklist = not_covered_checklist(hints, inferred=inferred)
+        report = build_assessment_report(
+            [record.model_dump(mode="json") for record in finding_records],
+            checklist,
+            (coverage_dict or {}).get("controls_inventory", []),
+        )
+        return Response(
+            content=render_assessment_report_markdown(report),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="scan-{scan_id}-assessment.md"'},
+        )
 
     @application.get("/api/findings", response_model=FindingPageResponse)
     def list_findings(
@@ -3979,7 +4026,7 @@ def create_app(
         def stream() -> Iterator[str]:
             manifest = {
                 "type": "manifest",
-                "schema": "chinescan.findings/1",
+                "schema": "chinescan.findings/2",
                 "scan_id": scan_id,
                 "total_findings": len(finding_ids),
                 "ordering": "scan.finding_ids order",
@@ -3989,6 +4036,54 @@ def create_app(
             yield json.dumps(manifest, ensure_ascii=False, sort_keys=True) + "\n"
             digest = hashlib.sha256()
             returned = 0
+            coverage_dict = scan.coverage.model_dump(mode="json") if scan.coverage else None
+            context_findings: list[Finding] = []
+            bucket_summary = {
+                "worth_fixing": 0,
+                "verify_before_changing": 0,
+                "probably_low_risk": 0,
+            }
+            for start in range(0, len(finding_ids), 100):
+                ids = finding_ids[start : start + 100]
+                try:
+                    with (
+                        repository.member_context(organization_id, principal_id, write=False),
+                        db_lock,
+                    ):
+                        records = repository.get_many("finding", ids)
+                    for finding_id in ids:
+                        finding = Finding.model_validate(records[finding_id])
+                        context_findings.append(finding)
+                        bucket = str(triage_finding(finding.model_dump(mode="json"))["bucket"])
+                        if bucket in bucket_summary:
+                            bucket_summary[bucket] += 1
+                except Exception:
+                    yield (
+                        json.dumps(
+                            {"type": "error", "code": "record_unavailable_or_unsafe"},
+                            sort_keys=True,
+                        )
+                        + "\n"
+                    )
+                    return
+            framework_hints, hints_inferred = infer_framework_hints(
+                scan.project_types,
+                coverage_dict,
+                [finding.model_dump(mode="json") for finding in context_findings],
+            )
+            not_covered = not_covered_checklist(framework_hints, inferred=hints_inferred)
+            context_row = {
+                "type": "scan_context",
+                "framework_hints": framework_hints,
+                "coverage": coverage_dict,
+                "bucket_summary": bucket_summary | {"not_covered": len(not_covered)},
+                "scope_statement": HONEST_SCOPE_STATEMENT,
+                "not_covered": not_covered,
+                "controls_inventory": (coverage_dict or {}).get("controls_inventory", []),
+            }
+            context_line = json.dumps(context_row, ensure_ascii=False, sort_keys=True)
+            digest.update((context_line + "\n").encode("utf-8"))
+            yield context_line + "\n"
             for start in range(0, len(finding_ids), 100):
                 ids = finding_ids[start : start + 100]
                 try:
@@ -4014,6 +4109,7 @@ def create_app(
                         row = {
                             "type": "finding",
                             "finding": redact_finding_payload(finding, chain_scan=chain_scan),
+                            "assessment": redact(triage_finding(finding.model_dump(mode="json"))),
                         }
                         line = json.dumps(row, ensure_ascii=False, sort_keys=True)
                         digest.update((line + "\n").encode("utf-8"))
@@ -4591,6 +4687,15 @@ def _finding_summary(finding: Finding, *, detail: bool = False) -> dict[str, Any
             "file": safe_display_name(group_data["file"]),
             "edge_function": redact(group_data["edge_function"]),
         },
+        "assessment": redact(
+            {
+                **triage_data,
+                "headline": redact(triage_data["headline"]),
+                "why_it_matters": redact(triage_data["why_it_matters"]),
+                "fix_steps": [redact(item) for item in triage_data["fix_steps"]],
+                "verify_steps": [redact(item) for item in triage_data["verify_steps"]],
+            }
+        ),
     }
     if detail:
         value["description"] = redact(finding.description)

@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
+from chinescan.core.assessment_report import (
+    build_assessment_report,
+    build_supabase_controls_inventory,
+    render_assessment_report_markdown,
+)
 from chinescan.core.models.common import (
     Confidence,
     FindingCategory,
@@ -48,7 +54,7 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
     ):
         result = triage_finding(
             {
-                "rule_id": "HARDCODED-CREDENTIAL",
+                "rule_id": "EMPTY-CATCH",
                 "severity": "high",
                 "confidence": "high",
                 "verdict": "confirmed",
@@ -56,6 +62,19 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
             }
         )
         assert result["bucket"] == "probably_low_risk", path
+
+    real_secret = triage_finding(
+        {
+            "rule_id": "HARDCODED-CREDENTIAL",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "tests/fixtures/config.py",
+            "code_excerpt": "SERVICE_PASSWORD = 'live-secret-value'",
+        }
+    )
+    assert real_secret["bucket"] == "worth_fixing"
+    assert real_secret["severity"] == "high"
 
     low_conf = triage_finding(
         {
@@ -239,7 +258,7 @@ def test_triage_worth_fixing_rules_and_error_leakage() -> None:
         {
             "rule_id": "HARDCODED-CREDENTIAL",
             "severity": "high",
-            "confidence": "high",
+            "confidence": "likely",
             "verdict": "confirmed",
             "location": "src/billing/client.py",
             "code_excerpt": "API_SECRET = '" + "live_" + "9876543210abcdef" + "_prod'",
@@ -247,6 +266,198 @@ def test_triage_worth_fixing_rules_and_error_leakage() -> None:
     )
     assert real_secret["bucket"] == "worth_fixing"
     assert real_secret["patch_safety"]["safe_to_apply_blindly"] is False
+
+
+def test_assessment_projection_downgrades_weak_high_and_invalid_verdict() -> None:
+    finding = {
+        "rule_id": "CUSTOM-RULE",
+        "severity": "critical",
+        "confidence": "possible",
+        "verdict": "likely",
+        "location": "src/handler.py",
+        "title": "Unsafe handler",
+        "description": "Unverified sink.",
+    }
+    result = triage_finding(finding)
+    assert result["severity"] == "medium"
+    assert result["confidence"] == "possible"
+    assert result["verdict"] == "lead"
+    assert result["bucket"] != "worth_fixing"
+    assert result["original"] == {
+        "severity": "critical",
+        "confidence": "possible",
+        "verdict": "likely",
+    }
+    assert result["headline"] == "Unsafe handler"
+    assert result["why_it_matters"] == "Unverified sink."
+    assert result["fix_steps"]
+    assert result["verify_steps"]
+    assert result["effort"] in {"S", "M", "L"}
+
+
+def test_rule_specific_triage_tuning_for_csrf_service_role_and_debuggable() -> None:
+    for rule_id in ("CSRF-DISABLED", "SUPABASE-SERVICE-ROLE-CLIENT"):
+        result = triage_finding(
+            {
+                "rule_id": rule_id,
+                "severity": "medium",
+                "confidence": "likely",
+                "verdict": "likely",
+                "location": "src/server.ts",
+            }
+        )
+        assert result["bucket"] == "verify_before_changing"
+
+    release_debuggable = triage_finding(
+        {
+            "rule_id": "ANDROID-DEBUGGABLE",
+            "severity": "medium",
+            "confidence": "confirmed",
+            "verdict": "confirmed",
+            "location": "android/app/src/main/AndroidManifest.xml",
+        }
+    )
+    assert release_debuggable["bucket"] == "worth_fixing"
+    debug_debuggable = triage_finding(
+        {
+            "rule_id": "ANDROID-DEBUGGABLE",
+            "severity": "info",
+            "confidence": "confirmed",
+            "verdict": "confirmed",
+            "location": "android/app/src/debug/AndroidManifest.xml",
+        }
+    )
+    assert debug_debuggable["bucket"] == "probably_low_risk"
+
+
+def test_assessment_report_groups_locations_and_renders_concise_sections() -> None:
+    findings = [
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "sos-monitor returns internal error text to clients",
+            "description": "The production handler returns internal error text.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "supabase/functions/sos-monitor/index.ts:20",
+            "line_numbers": [20],
+        },
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "sos-monitor returns internal error text to clients",
+            "description": "The production handler returns internal error text.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "supabase/functions/sos-monitor/index.ts:44",
+            "line_numbers": [44],
+        },
+        {
+            "rule_id": "IDOR-RESOURCE-ID",
+            "title": "Resource ID is not authorized",
+            "description": "A requested row is used without an ownership check.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/api/orders.ts:20",
+            "line_numbers": [20],
+        },
+        {
+            "rule_id": "REQUEST-NO-SCHEMA",
+            "title": "Unvalidated request reaches the database",
+            "description": "The request body reaches a database sink.",
+            "severity": "medium",
+            "confidence": "possible",
+            "verdict": "lead",
+            "location": "src/api/orders.ts:20",
+            "line_numbers": [20],
+        },
+    ]
+    report = build_assessment_report(findings)
+    assert len(report["fix_list"]) == 2
+    function_group = next(item for item in report["fix_list"] if item["edge_function"])
+    overlap_group = next(item for item in report["fix_list"] if not item["edge_function"])
+    assert function_group["edge_function"] == "sos-monitor"
+    assert len(function_group["locations"]) == 2
+    assert overlap_group["also_matched"] == ["REQUEST-NO-SCHEMA"]
+    markdown = render_assessment_report_markdown(report)
+    assert markdown.count(HONEST_SCOPE_STATEMENT) == 1
+    assert "sos-monitor returns internal error text to clients" in markdown
+    assert "Where: supabase/functions/sos-monitor/index.ts:20" in markdown
+
+
+def test_assessment_report_deduplicates_same_rule_across_files_and_lints_prose() -> None:
+    report = build_assessment_report(
+        [
+            {
+                "rule_id": "API-AUTH-MISSING",
+                "title": "API route has no visible caller check",
+                "description": "Static first-pass evidence only. Requires review.",
+                "severity": "medium",
+                "confidence": "possible",
+                "verdict": "lead",
+                "location": "src/one.ts:4",
+                "line_numbers": [4],
+            },
+            {
+                "rule_id": "API-AUTH-MISSING",
+                "title": "API route has no visible caller check",
+                "description": "Static first-pass evidence only. Requires review.",
+                "severity": "medium",
+                "confidence": "possible",
+                "verdict": "lead",
+                "location": "src/two.ts:9",
+                "line_numbers": [9],
+            },
+        ]
+    )
+    assert len(report["fix_list"]) == 1
+    assert len(report["fix_list"][0]["locations"]) == 2
+    markdown = render_assessment_report_markdown(report)
+    normalized_sentences = [
+        re.sub(r"\s+", " ", item.strip().casefold())
+        for item in re.split(r"(?<=[.!?])\s+", markdown)
+        if item.strip()
+    ]
+    assert len(normalized_sentences) == len(set(normalized_sentences))
+    assert "requires review" not in markdown.casefold()
+    assert "static first-pass evidence only" not in markdown.casefold()
+    assert "confidence" not in markdown.casefold()
+    assert "verdict" not in markdown.casefold()
+
+
+def test_supabase_controls_inventory_uses_observed_or_verify_language() -> None:
+    inventory = build_supabase_controls_inventory(
+        {
+            "supabase/functions/submit/index.ts": (
+                "const auth = req.headers.get('Authorization');\n"
+                "const user = await supabase.auth.getUser(token);\n"
+                "query.eq('user_id', user.id);\n"
+                "if (bytes.length > maxBytes) throw new Error('too large');\n"
+                "rateLimit(user.id);\n"
+                "corsHeaders['Access-Control-Allow-Origin'] = origin;\n"
+                "return new Response('Request failed', { status: 500 });"
+            )
+        },
+        "[functions.submit]\nverify_jwt = false\n",
+    )
+    assert len(inventory) == 1
+    controls = inventory[0]["controls"]
+    assert controls["Caller authentication"].startswith("observed by static patterns:")
+    assert controls["Ownership or access check"].startswith("observed by static patterns:")
+    assert controls["Request body size cap"].startswith("observed by static patterns:")
+    assert controls["Rate limiting"].startswith("observed by static patterns:")
+    assert controls["CORS"].startswith("observed by static patterns:")
+    assert controls["Generic error response"].startswith("observed by static patterns:")
+    assert controls["verify_jwt (supabase/config.toml)"] == "observed by static patterns: false"
+
+    no_signals = build_supabase_controls_inventory(
+        {"supabase/functions/read/index.ts": "Deno.serve(() => new Response('ok'));"}
+    )[0]
+    assert all(
+        "not observed by static analysis; verify" in value
+        for value in no_signals["controls"].values()
+    )
 
 
 def test_extract_group_key_for_edge_functions_and_regular_files() -> None:
@@ -304,12 +515,15 @@ def test_api_finding_summary_and_detail_include_non_persisted_triage(tmp_path) -
     assert listing.status_code == 200
     item = listing.json()["items"][0]
     assert item["triage"]["bucket"] == "worth_fixing"
+    assert item["assessment"]["headline"] == "Internal error details exposed"
+    assert item["assessment"]["bucket"] == "worth_fixing"
     assert item["triage"]["edge_function"] == "create-order"
     assert item["triage"]["patch_safety"]["safe_to_apply_blindly"] is False
 
     detail = client.get(f"/api/findings/{finding.finding_id}", headers=headers)
     assert detail.status_code == 200
     assert detail.json()["triage"]["bucket"] == "worth_fixing"
+    assert detail.json()["assessment"]["verify_steps"]
     assert "status code" in detail.json()["triage"]["verify_first"].casefold()
 
     # Stored finding record was never mutated with triage fields.
@@ -442,4 +656,9 @@ def test_scan_detail_includes_scope_statement_hints_and_not_covered(tmp_path) ->
     assert body["triage_summary"]["worth_fixing"] == 1
     assert body["triage_summary"]["not_covered"] == len(body["not_covered"])
     assert any("gitleaks git ." in item["commands"] for item in body["not_covered"])
+    assert body["assessment_report"]["fix_list"]
+    markdown = client.get(f"/api/scans/{scan.scan_id}/assessment-report.md", headers=headers)
+    assert markdown.status_code == 200
+    assert "## FIX LIST" in markdown.text
+    assert markdown.text.count(HONEST_SCOPE_STATEMENT) == 1
     app.state.repository.close()

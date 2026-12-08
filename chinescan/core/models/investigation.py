@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 from uuid import uuid4
 
 from pydantic import Field, field_validator, model_validator
@@ -42,6 +43,7 @@ class CoverageReport(SchemaRecord):
     language_analyzer_status: dict[str, str] | None = None
     not_assessed: list[str] = Field(default_factory=list)
     framework_hints: list[str] = Field(default_factory=list)
+    controls_inventory: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ScoreEvidence(SchemaRecord):

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 HONEST_SCOPE_STATEMENT = (
     "No critical findings does not mean the application is secure. This scan only covered the "
@@ -66,6 +69,9 @@ _REMEDIATION_PLACEHOLDER_RE = re.compile(
     r"your[-_][a-z0-9_-]+|changeme|<[a-z0-9_-]+>)",
     re.IGNORECASE,
 )
+_ASSESSMENT_FILLER_RE = re.compile(
+    r"\b(?:requires review|static first-pass evidence only)\b", re.IGNORECASE
+)
 
 _PUBLIC_KEY_HINTS = (
     "anon_key",
@@ -84,7 +90,7 @@ _INTENT_DEPENDENT_RULES: dict[str, str] = {
         "link), or should android:exported be false / gated by a signature permission?"
     ),
     "ANDROID-BROAD-INTENT-FILTER": (
-        "Which exact verified hosts and path prefixes should this App Link / intent filter accept?"
+        "Set android:host to a domain you own and verify the app link with Digital Asset Links."
     ),
     "ANDROID-CLEARTEXT-TRAFFIC": (
         "Is cleartext HTTP required for any external endpoint, or can usesCleartextTraffic be "
@@ -96,6 +102,14 @@ _INTENT_DEPENDENT_RULES: dict[str, str] = {
     "ANDROID-DEBUGGABLE": (
         "Is android:debuggable=true restricted to debug build variants, or can it reach a "
         "release APK?"
+    ),
+    "CSRF-DISABLED": (
+        "Verify the route's authentication mode and confirm state changes cannot be triggered "
+        "through ambient browser credentials."
+    ),
+    "SUPABASE-SERVICE-ROLE-CLIENT": (
+        "Confirm where the service-role value is used and whether the function authenticates and "
+        "authorizes each caller."
     ),
     "FIREBASE-API-KEY-INFO": (
         "Are API restrictions (enabled Firebase APIs) and app/bundle/referrer restrictions "
@@ -169,13 +183,6 @@ _API_AND_SUPABASE_WORTH_FIXING_QUESTIONS: dict[str, str] = {
     ),
     "SUPABASE-POLICY-PERMISSIVE": (
         "Does this RLS policy restrict rows to the authenticated owner/role instead of using true?"
-    ),
-    "SUPABASE-SERVICE-ROLE-CLIENT": (
-        "Is the Supabase service-role key exposed to client-side or mobile code instead of a "
-        "server-only boundary?"
-    ),
-    "CSRF-DISABLED": (
-        "Is state-changing access protected by CSRF tokens or strict non-cookie bearer auth?"
     ),
     "JWT-ALG-NONE": (
         "Does JWT verification enforce an explicit allowlist of asymmetric or HMAC algorithms?"
@@ -265,6 +272,13 @@ def _has_placeholder_evidence(*texts: str) -> bool:
     if not combined:
         return False
     return any(pattern.search(combined) for pattern in _PLACEHOLDER_PATTERNS)
+
+
+def _assessment_text(value: str, fallback: str) -> str:
+    cleaned = re.sub(r"\s+", " ", _ASSESSMENT_FILLER_RE.sub(" ", value)).strip()
+    cleaned = re.sub(r"\bconfidence\b", "support", cleaned, flags=re.I)
+    cleaned = re.sub(r"\bverdict\b", "result", cleaned, flags=re.I)
+    return cleaned if re.search(r"\w", cleaned) else fallback
 
 
 def _is_public_client_key(rule_id: str, *texts: str) -> bool:
@@ -392,6 +406,7 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
     verdict = str(finding.get("verdict") or "needs_manual_review").casefold()
     tags = [str(tag).casefold() for tag in (finding.get("tags") or [])]
     path = _extract_path(finding)
+    is_debug_path = bool(re.search(r"(?:^|[/\\])debug(?:[/\\]|$)", path, re.IGNORECASE))
     title = str(finding.get("title") or "")
     description = str(finding.get("description") or "")
     code_excerpt = str(finding.get("code_excerpt") or "")
@@ -400,14 +415,49 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
     remediation_after = str(finding.get("remediation_after") or "")
     verification_step = str(finding.get("verification_step") or "").strip()
 
+    original_severity = severity
+    original_confidence = confidence
+    original_verdict = verdict
     reasons: list[str] = []
     non_prod_segment = _classify_non_prod_path(path)
     is_placeholder = _has_placeholder_evidence(code_excerpt, title, description)
     is_public_key = _is_public_client_key(rule_id, title, description, code_excerpt)
+    is_real_secret = rule_id in _SECRET_RULES and not is_placeholder and not is_public_key
     unresolved_notes = _unresolved_explanation_notes(finding)
 
+    # Triage is a view projection. Keep the persisted finding untouched while
+    # preventing weak evidence from being presented as a high-severity verdict.
+    if confidence == "possible" and verdict in {"likely", "confirmed"}:
+        logger.warning(
+            "Downgrading %s verdict for possible-confidence finding %s", verdict, rule_id
+        )
+        verdict = "lead"
+        reasons.append("Possible evidence cannot support a likely or confirmed verdict.")
+    if severity in {"high", "critical"} and (
+        (non_prod_segment and not is_real_secret) or confidence not in {"likely", "confirmed"}
+    ):
+        severity = "info" if non_prod_segment and not is_real_secret else "medium"
+        logger.warning(
+            "Downgrading %s assessment severity for finding %s", original_severity, rule_id
+        )
+        reasons.append(
+            "Assessment severity was reduced because production reach or confidence is unconfirmed."
+        )
+    if is_real_secret and severity in {"info", "low"}:
+        logger.warning(
+            "Raising %s assessment severity for non-placeholder secret rule %s", severity, rule_id
+        )
+        severity = "medium"
+    if non_prod_segment and not is_real_secret:
+        severity = "info"
+    if is_real_secret:
+        reasons.append("A non-placeholder secret match remains actionable regardless of its path.")
+
     bucket: TriageBucket
-    if non_prod_segment or "non-production-copy" in tags:
+    if is_real_secret:
+        bucket = "worth_fixing"
+        reasons.append("A committed non-public secret can be exposed from any project path.")
+    elif non_prod_segment or "non-production-copy" in tags:
         bucket = "probably_low_risk"
         label = non_prod_segment or "non-production-copy"
         reasons.append(f"Path or tag indicates non-production code ({label}).")
@@ -442,6 +492,13 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
     elif rule_id in _SECRET_RULES:
         bucket = "worth_fixing"
         reasons.append("Potential secret outside test or placeholder context.")
+    elif rule_id == "ANDROID-DEBUGGABLE":
+        bucket = "probably_low_risk" if is_debug_path else "worth_fixing"
+        reasons.append(
+            "Debuggable is confined to a debug path."
+            if is_debug_path
+            else "A debuggable Android build setting appears outside a debug path."
+        )
     elif rule_id in _INTENT_DEPENDENT_RULES:
         bucket = "verify_before_changing"
         reasons.append(
@@ -487,13 +544,88 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
         )
     )
 
+    if non_prod_segment and not is_real_secret:
+        bucket = "probably_low_risk"
+    if (
+        bucket == "worth_fixing"
+        and (severity not in {"medium", "high", "critical"} or non_prod_segment)
+        and not is_real_secret
+    ):
+        bucket = "verify_before_changing" if severity != "info" else "probably_low_risk"
+        reasons.append("Worth fixing requires at least medium severity in a production path.")
+
+    safe_remediation = _assessment_text(
+        remediation, "Apply the smallest change that addresses the observed behavior."
+    )
+    if _REMEDIATION_PLACEHOLDER_RE.search(
+        "\n".join((remediation, remediation_before, remediation_after))
+    ):
+        safe_remediation = (
+            "Use a verified application-specific value and preserve the existing control flow."
+        )
+    if (
+        is_placeholder
+        and rule_id in {"ANDROID-EXPORTED-NO-PERMISSION"}
+        and "launcher" in (title + description + code_excerpt).casefold()
+    ):
+        safe_remediation = (
+            "Keep the launcher component exported so users and the system can start the app."
+        )
+    if rule_id == "ANDROID-EXPORTED-NO-PERMISSION":
+        launcher = "launcher" in (title + description + code_excerpt).casefold()
+        safe_remediation = (
+            "Launcher activities must stay exported."
+            if launcher
+            else "Add a permission only if arbitrary apps must not launch this component."
+        )
+    elif rule_id == "ANDROID-BROAD-INTENT-FILTER":
+        safe_remediation = (
+            "Set android:host to a domain you own and verify the app link with Digital Asset Links."
+        )
+
+    headline = _assessment_text(
+        title, rule_id.replace("-", " ").title() or "Code assessment finding"
+    )
+    why = _assessment_text(
+        description,
+        reasons[0] if reasons else "Review the evidence in its application context.",
+    )
+    fix_steps = (
+        [safe_remediation]
+        if safe_remediation
+        else ["Apply the smallest change that addresses the observed behavior."]
+    )
+    verify_steps = [
+        _assessment_text(verify_first, "Verify the behavior in its application context.")
+    ]
+    if verification_step and verification_step != verify_first:
+        verify_steps.append(
+            _assessment_text(verification_step, "Verify the observed behavior with a test.")
+        )
+    rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}.get(severity, 4)
+    effort = "S" if rule_id in _INFORMATIONAL_ONLY_RULES or severity in {"info", "low"} else "M"
+
     return {
+        "severity": severity,
+        "confidence": confidence,
+        "verdict": verdict,
         "bucket": bucket,
+        "priority_rank": rank,
+        "headline": headline,
+        "why_it_matters": why,
+        "fix_steps": fix_steps,
+        "verify_steps": verify_steps,
+        "effort": effort,
         "reasons": reasons,
         "verify_first": verify_first,
         "patch_safety": _patch_safety(
             bucket, rule_id, remediation, remediation_before, remediation_after
         ),
+        "original": {
+            "severity": original_severity,
+            "confidence": original_confidence,
+            "verdict": original_verdict,
+        },
     }
 
 

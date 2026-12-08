@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -158,6 +159,21 @@ CASES: dict[str, tuple[str, str, str]] = {
 }
 
 
+def test_builtin_rule_prose_has_no_filler_or_remediation_placeholders() -> None:
+    filler = re.compile(r"\b(?:requires review|static first-pass evidence only)\b", re.I)
+    placeholder = re.compile(
+        r"(?:example\.(?:com|org|net|test|invalid)|\.invalid\b|your\.[\w.-]+|"
+        r"your[-_][\w-]+|changeme|<[\w-]+>)",
+        re.I,
+    )
+    for rule in RULES:
+        assert not filler.search(rule.title), rule.rule_id
+        assert not filler.search(rule.description), rule.rule_id
+        for text in (rule.remediation, rule.example_after):
+            assert not placeholder.search(text), (rule.rule_id, text)
+            assert not filler.search(text), (rule.rule_id, text)
+
+
 @pytest.mark.parametrize("rule_id", [rule.rule_id for rule in RULES])
 def test_rule_has_positive_and_negative_behavioral_fixture(tmp_path: Path, rule_id: str) -> None:
     positive, negative, relative = CASES[rule_id]
@@ -210,6 +226,26 @@ def test_request_schema_evidence_shows_source_then_unvalidated_sink(tmp_path: Pa
     assert finding.explanation.observed == finding.code_excerpt
 
 
+def test_streaming_request_read_is_a_size_cap_question_with_source_and_sink(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    path = root / "src" / "route.ts"
+    path.parent.mkdir()
+    text = "const reader = request.body.getReader();\nawait db.insert(await reader.read());"
+    path.write_text(text, encoding="utf-8")
+    finding = next(
+        item
+        for item in analyze_source(root, path, text, is_test=False)
+        if item.rule_id == "REQUEST-NO-SCHEMA"
+    )
+    assert finding.title == "Request body stream has no visible size cap"
+    assert finding.source_location is not None and finding.source_location.line == 1
+    assert finding.sink_location is not None and finding.sink_location.line == 2
+    assert finding.explanation is not None
+    assert "byte count" in finding.explanation.match_reason
+    assert "maximum streamed byte count" in finding.explanation.controls_considered[0].casefold()
+
+
 def test_empty_catch_includes_body_and_known_fallback_is_info(tmp_path: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
@@ -231,6 +267,30 @@ def test_empty_catch_around_auth_failure_is_elevated(tmp_path: Path) -> None:
     findings = analyze_source(root, path, text, is_test=False)
     finding = next(item for item in findings if item.rule_id == "EMPTY-CATCH")
     assert finding.severity.value == "high"
+
+
+@pytest.mark.parametrize("folder", ["scripts", "qa", "tools", "debug"])
+def test_empty_catch_nonproduction_paths_are_informational(tmp_path: Path, folder: str) -> None:
+    root = tmp_path / "project"
+    path = root / folder / "runner.ts"
+    path.parent.mkdir(parents=True)
+    text = "try { await authService.login(); } catch (error) {}"
+    findings = analyze_source(root, path, text, is_test=False)
+    finding = next(item for item in findings if item.rule_id == "EMPTY-CATCH")
+    assert finding.severity.value == "info"
+
+
+def test_empty_catch_with_explanatory_comment_is_informational(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    path = root / "src" / "optional.ts"
+    path.parent.mkdir(parents=True)
+    text = "try { await optionalWork(); } catch (error) { /* intentional best effort */ }"
+    finding = next(
+        item
+        for item in analyze_source(root, path, text, is_test=False)
+        if item.rule_id == "EMPTY-CATCH"
+    )
+    assert finding.severity.value == "info"
 
 
 def test_verbose_error_through_fixed_mapper_is_downgraded(tmp_path: Path) -> None:
@@ -447,6 +507,20 @@ def test_dart_secret_storage_tls_logging_and_firebase_classification(tmp_path: P
         "DART-SENSITIVE-LOGGING",
     } & {item.rule_id for item in analyze_source(root, path, mitigated, is_test=False)}
 
+    quiet = (
+        "debugPrint('Token authorization is configured');\n"
+        "logger.info('value type is ${accessToken.runtimeType}');\n"
+        "debugPrint('value length is ${token.length}');\n"
+        "debugPrint('request completed');"
+    )
+    assert "DART-SENSITIVE-LOGGING" not in {
+        item.rule_id for item in analyze_source(root, path, quiet, is_test=False)
+    }
+    exposed = "debugPrint('access token: $accessToken');"
+    assert "DART-SENSITIVE-LOGGING" in {
+        item.rule_id for item in analyze_source(root, path, exposed, is_test=False)
+    }
+
 
 def test_android_export_backup_and_network_config_controls(tmp_path: Path) -> None:
     root = tmp_path / "repo"
@@ -462,6 +536,22 @@ def test_android_export_backup_and_network_config_controls(tmp_path: Path) -> No
     assert "ANDROID-ALLOW-BACKUP" in by_id
     assert "ANDROID-EXPORTED-NO-PERMISSION" in by_id
     assert by_id["ANDROID-ALLOW-BACKUP"].verdict.value == "confirmed"
+
+    launcher = (
+        '<manifest><application><activity android:name=".Home" android:exported="true">'
+        '<intent-filter><action android:name="android.intent.action.MAIN"/>'
+        '<category android:name="android.intent.category.LAUNCHER"/>'
+        "</intent-filter></activity></application></manifest>"
+    )
+    launcher_finding = next(
+        item
+        for item in analyze_source(root, manifest, launcher, is_test=False)
+        if item.rule_id == "ANDROID-EXPORTED-NO-PERMISSION"
+    )
+    assert launcher_finding.severity.value == "info"
+    assert "launcher activity .home" in launcher_finding.title.casefold()
+    assert ".Home" in launcher_finding.code_excerpt
+    assert launcher_finding.remediation is None
 
     broad = (
         '<manifest><application><activity android:name=".LinkActivity" android:exported="true">'
@@ -538,6 +628,16 @@ def test_android_export_backup_and_network_config_controls(tmp_path: Path) -> No
     assert "ANDROID-CLEARTEXT-TRAFFIC" in {
         item.rule_id for item in analyze_source(root, config, insecure, is_test=False)
     }
+    debug_config = root / "app" / "src" / "debug" / "res" / "xml" / "network_security_config.xml"
+    debug_config.parent.mkdir(parents=True)
+    assert (
+        next(
+            item
+            for item in analyze_source(root, debug_config, insecure, is_test=False)
+            if item.rule_id == "ANDROID-CLEARTEXT-TRAFFIC"
+        ).severity.value
+        == "info"
+    )
     safe = (
         '<network-security-config><base-config cleartextTrafficPermitted="false"/>'
         "</network-security-config>"

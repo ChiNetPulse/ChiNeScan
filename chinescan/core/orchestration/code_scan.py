@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from pathspec import GitIgnoreSpec
 
+from chinescan.core.assessment_report import build_supabase_controls_inventory
 from chinescan.core.models.common import EvidenceKind, ScanVerdict, Severity
 from chinescan.core.models.finding import Finding
 from chinescan.core.models.investigation import (
@@ -816,6 +817,29 @@ def _coverage_for_project(
                     count=count,
                 )
             )
+    edge_sources: dict[str, str] = {}
+    for path in profile.source_files:
+        relative_path = path.relative_to(profile.root).as_posix()
+        if not re.search(r"(?:^|/)supabase/functions/[^/]+/index\.ts$", relative_path, re.I):
+            continue
+        try:
+            if path.is_symlink() or path.stat().st_size > MAX_SOURCE_BYTES:
+                continue
+            edge_sources[relative_path] = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+    config_text: str | None = None
+    config_path = profile.root / "supabase" / "config.toml"
+    try:
+        if (
+            config_path.is_file()
+            and not config_path.is_symlink()
+            and config_path.stat().st_size <= MAX_SOURCE_BYTES
+        ):
+            config_text = config_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        config_text = None
+    controls_inventory = build_supabase_controls_inventory(edge_sources, config_text)
     return CoverageReport(
         examined={
             "files_scanned": profile.files_scanned,
@@ -831,6 +855,7 @@ def _coverage_for_project(
         },
         not_assessed=[*_NOT_ASSESSED, _offline_advisory_coverage_note()],
         framework_hints=list(profile.framework_hints),
+        controls_inventory=controls_inventory,
     )
 
 
