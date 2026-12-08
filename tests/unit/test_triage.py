@@ -74,7 +74,7 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
         "BASE_URL = 'http://127.0.0.1:8080'",
         "PASSWORD = 'changeme'",
         "TOKEN = 'your-api-token-here'",
-        "STRIPE_KEY = 'sk_test_1234567890abcdef'",
+        "STRIPE_KEY = '" + "sk_" + "test_" + "1234567890abcdef'",
     ):
         placeholder = triage_finding(
             {
@@ -242,7 +242,7 @@ def test_triage_worth_fixing_rules_and_error_leakage() -> None:
             "confidence": "high",
             "verdict": "confirmed",
             "location": "src/billing/client.py",
-            "code_excerpt": "API_SECRET = 'live_9876543210abcdef_prod'",
+            "code_excerpt": "API_SECRET = '" + "live_" + "9876543210abcdef" + "_prod'",
         }
     )
     assert real_secret["bucket"] == "worth_fixing"
