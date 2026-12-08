@@ -751,6 +751,26 @@ def _loopback_host(host: str) -> bool:
     return hostname in {"127.0.0.1", "localhost"}
 
 
+def _nmap_filesystem_read_roots(binary: str) -> tuple[str, ...]:
+    """Return bounded, read-only runtime paths needed by an Nmap worker."""
+    executable = shutil.which(binary) or binary
+    roots = (
+        str(Path(executable).resolve()),
+        "/lib64",
+        "/lib",
+        "/usr/lib64",
+        "/usr/lib",
+        "/usr/share/nmap",
+        "/etc/ld.so.cache",
+        "/etc/hosts",
+        "/etc/resolv.conf",
+        "/etc/nsswitch.conf",
+        "/etc/services",
+        "/etc/protocols",
+    )
+    return tuple(dict.fromkeys(roots))
+
+
 def create_app(
     database_path: Path | str,
     credential_path: Path | str,
@@ -982,6 +1002,9 @@ def create_app(
                     linux_cgroup_required=True,
                     linux_seccomp_required=True,
                     filesystem_isolation_required=True,
+                    filesystem_read_roots=_nmap_filesystem_read_roots(
+                        active_settings.integrations.nmap.binary
+                    ),
                 ),
                 require_hardened_isolation=active_settings.integrations.nmap.require_hardened_isolation,
             ),

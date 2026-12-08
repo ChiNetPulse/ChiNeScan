@@ -49,7 +49,12 @@ def native_linux_available(request: LinuxIsolationRequest) -> tuple[bool, str | 
 
         if deployment_helper() is None:
             return False, "network_policy_helper_unavailable"
-    if request.seccomp and platform.machine().lower() not in {"x86_64", "amd64"}:
+    if request.seccomp and platform.machine().lower() not in {
+        "x86_64",
+        "amd64",
+        "aarch64",
+        "arm64",
+    }:
         return False, "seccomp_architecture_not_supported"
     if request.filesystem and not request.filesystem_read_roots:
         return False, "filesystem_read_roots_required"
@@ -67,8 +72,12 @@ def native_linux_available(request: LinuxIsolationRequest) -> tuple[bool, str | 
         controllers = set((root / "cgroup.controllers").read_text().split())
         if not {"cpu", "memory", "pids"}.issubset(controllers):
             return False, "required_cgroup_controllers_unavailable"
-        subtree_control = set((root / "cgroup.subtree_control").read_text().split())
-        if not {"+cpu", "+memory", "+pids"}.issubset(subtree_control):
+        subtree_control = {
+            item[1:] if item.startswith("+") else item
+            for item in (root / "cgroup.subtree_control").read_text().split()
+            if not item.startswith("-")
+        }
+        if not {"cpu", "memory", "pids"}.issubset(subtree_control):
             return False, "required_cgroup_controllers_not_delegated"
         if not os.access(root, os.W_OK):
             return False, "cgroup_delegation_unavailable"
@@ -83,7 +92,7 @@ def _syscall(number: int, *arguments: int) -> int:
 
 
 def _landlock_supported() -> bool:
-    if platform.machine().lower() not in {"x86_64", "amd64"}:
+    if platform.machine().lower() not in {"x86_64", "amd64", "aarch64", "arm64"}:
         return False
     # landlock_create_ruleset(0, NULL, 0) returns the supported ABI version.
     result = _syscall(444, 0, 0, 0)
@@ -248,10 +257,58 @@ def drop_capabilities() -> None:
         raise LinuxIsolationUnavailable("capability reduction failed")
 
 
+def _seccomp_policy(machine: str) -> tuple[int, set[int], bool]:
+    if machine in {"x86_64", "amd64"}:
+        return (
+            0xC000003E,  # AUDIT_ARCH_X86_64 from <linux/audit.h>
+            {
+                16,  # ioctl
+                157,  # prctl
+                165,  # mount
+                166,  # umount2
+                155,  # pivot_root
+                308,  # setns
+                272,  # unshare
+                101,  # ptrace
+                321,  # bpf
+                298,  # perf_event_open
+                250,  # keyctl
+                246,  # kexec_load
+                167,  # swapon
+                168,  # swapoff
+                304,  # open_by_handle_at
+            },
+            True,
+        )
+    if machine in {"aarch64", "arm64"}:
+        return (
+            0xC00000B7,  # AUDIT_ARCH_AARCH64 from <linux/audit.h>
+            {
+                29,  # ioctl
+                39,  # umount2
+                40,  # mount
+                41,  # pivot_root
+                97,  # unshare
+                104,  # kexec_load
+                117,  # ptrace
+                167,  # prctl
+                219,  # keyctl
+                224,  # swapon
+                225,  # swapoff
+                241,  # perf_event_open
+                265,  # open_by_handle_at
+                268,  # setns
+                280,  # bpf
+            },
+            False,
+        )
+    raise LinuxIsolationUnavailable("seccomp architecture is unsupported")
+
+
 def apply_seccomp() -> None:
     """Install a small deny-list filter before the scanner execs."""
-    if platform.machine().lower() not in {"x86_64", "amd64"}:
-        raise LinuxIsolationUnavailable("seccomp architecture is unsupported")
+    machine = platform.machine().lower()
+    audit_arch, denied, reject_x32 = _seccomp_policy(machine)
     libc = ctypes.CDLL(None, use_errno=True)
     apply_no_new_privs()
 
@@ -266,29 +323,17 @@ def apply_seccomp() -> None:
     class Program(ctypes.Structure):
         _fields_ = [("length", ctypes.c_ushort), ("filter", ctypes.POINTER(Filter))]
 
-    denied = {
-        16,  # ioctl
-        157,  # prctl
-        165,  # mount
-        166,  # umount2
-        155,  # pivot_root
-        308,  # setns
-        272,  # unshare
-        101,  # ptrace
-        321,  # bpf
-        298,  # perf_event_open
-        250,  # keyctl
-        246,  # kexec_load
-        167,  # swapon
-        168,  # swapoff
-        256,  # open_by_handle_at
-    }
     instructions = [
         Filter(0x20, 0, 0, 4),
-        Filter(0x15, 1, 0, 0xC000003E),
+        Filter(0x15, 1, 0, audit_arch),
         Filter(0x06, 0, 0, 0x80000000),
         Filter(0x20, 0, 0, 0),
     ]
+    if reject_x32:
+        # The x32 ABI sets __X32_SYSCALL_BIT in nr and shares AUDIT_ARCH_X86_64.
+        instructions.extend(
+            (Filter(0x45, 0, 1, 0x40000000), Filter(0x06, 0, 0, 0x00050000 | errno.EPERM))
+        )
     for syscall in sorted(denied):
         instructions.extend(
             (Filter(0x15, 0, 1, syscall), Filter(0x06, 0, 0, 0x00050000 | errno.EPERM))
