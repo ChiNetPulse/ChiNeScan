@@ -133,6 +133,9 @@ class DashboardIntelligence:
             is_code_assessment = module_name == "Code Assessment"
             assessment = triage_finding(finding) if is_code_assessment else None
             bucket = str(assessment["bucket"]) if assessment else ""
+            assessment_severity = (
+                str(assessment["severity"]).casefold() if assessment else raw_severity
+            )
             score_factor = (
                 1.0
                 if not assessment or bucket == "worth_fixing"
@@ -142,7 +145,7 @@ class DashboardIntelligence:
             )
             excluded_reason = (
                 "Informational findings are excluded from scoring."
-                if raw_severity == "info"
+                if assessment_severity == "info"
                 else (
                     "Low-risk or non-production Code Assessment findings are excluded from scoring."
                 )
@@ -152,6 +155,7 @@ class DashboardIntelligence:
             metadata = {
                 "finding_id": str(finding.get("finding_id") or ""),
                 "severity": raw_severity,
+                "assessment_severity": assessment_severity,
                 "confidence": raw_confidence,
                 "age_days": age,
                 "score_factor": score_factor,
@@ -163,7 +167,7 @@ class DashboardIntelligence:
             if not excluded_reason:
                 findings[module_name].append(
                     {
-                        "severity": raw_severity,
+                        "severity": assessment_severity,
                         "confidence": metadata["effective_confidence"],
                         "age_days": age,
                     }
@@ -275,6 +279,7 @@ class DashboardIntelligence:
             entry.update(
                 {
                     "finding_id": meta.get("finding_id"),
+                    "original_severity": meta.get("severity"),
                     "original_confidence": meta.get("confidence"),
                     "score_factor": meta.get("score_factor"),
                     "assessment_bucket": meta.get("assessment_bucket"),
@@ -296,9 +301,14 @@ class DashboardIntelligence:
                     "label": rule_label,
                     "points": -penalty,
                     "detail": (
-                        f"{meta.get('severity')} weight {weight:g} × effective confidence "
+                        f"{scored.get('severity')} weight {weight:g} × effective confidence "
                         f"{effective_confidence:.4f} ({original_confidence:.4f} × {factor:.2f}) "
                         f"× age decay {decay:.4f}"
+                        + (
+                            f"; assessment severity from stored {meta.get('severity')}"
+                            if meta.get("severity") != scored.get("severity")
+                            else ""
+                        )
                     ),
                 }
             )
@@ -307,6 +317,7 @@ class DashboardIntelligence:
                 continue
             entry = {
                 "severity": meta.get("severity", "info"),
+                "assessment_severity": meta.get("assessment_severity", meta.get("severity", "info")),
                 "severity_weight": 0.0,
                 "confidence": meta.get("effective_confidence", 0.0),
                 "original_confidence": meta.get("confidence", 0.0),

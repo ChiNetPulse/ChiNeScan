@@ -156,6 +156,7 @@ def test_code_assessment_score_uses_full_and_reduced_triage_weights(
     for finding_id, rule_id, line in (
         ("worth-api-auth", "API-AUTH-MISSING", 10),
         ("verify-csrf", "CSRF-DISABLED", 20),
+        ("weak-api-auth", "API-AUTH-MISSING", 30),
     ):
         repository.save(
             "finding",
@@ -169,6 +170,8 @@ def test_code_assessment_score_uses_full_and_reduced_triage_weights(
                 "scanner": "code-assessment",
                 "rule_id": rule_id,
                 "confidence": "likely",
+                "verdict": "likely" if finding_id == "weak-api-auth" else "confirmed",
+                **({"confidence": "possible"} if finding_id == "weak-api-auth" else {}),
                 "location": f"src/routes.py:{line}",
                 "created_at": datetime.now(UTC).isoformat(),
             },
@@ -180,11 +183,14 @@ def test_code_assessment_score_uses_full_and_reduced_triage_weights(
     }["Code Assessment"]
     findings = {finding["finding_id"]: finding for finding in score["findings"]}
 
-    assert score["score"] == 70
+    assert score["score"] == 62
     assert findings["worth-api-auth"]["score_factor"] == 1.0
     assert abs(findings["worth-api-auth"]["penalty"] - 20) < 0.01
     assert findings["verify-csrf"]["score_factor"] == 0.5
     assert abs(findings["verify-csrf"]["penalty"] - 10) < 0.01
+    assert findings["weak-api-auth"]["severity"] == "medium"
+    assert findings["weak-api-auth"]["original_severity"] == "high"
+    assert findings["weak-api-auth"]["penalty"] < 7.71
     assert score["score_ledger_total"] == score["score"]
     repository.close()
 
