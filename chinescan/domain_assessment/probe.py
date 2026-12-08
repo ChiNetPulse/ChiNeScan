@@ -16,6 +16,7 @@ from urllib.parse import urljoin, urlsplit
 MAX_ADDRESSES = 5
 CONNECT_TIMEOUT_SECONDS = 3.0
 MAX_RESPONSE_HEADER_BYTES = 16_384
+MAX_HEADER_VALUE_CHARS = 4_096
 SECURITY_HEADERS = {
     "strict-transport-security": ("DAS-HTTPS-001", "HTTPS response omits HSTS", "low"),
     "content-security-policy": (
@@ -627,7 +628,9 @@ def _http_request(
         name, separator, value = line.partition(b":")
         if separator:
             key = name.decode("ascii", errors="ignore").strip().lower()
-            parsed_value = value.decode("latin-1", errors="replace").strip()[:500]
+            parsed_value = value.decode("latin-1", errors="replace").strip()[
+                :MAX_HEADER_VALUE_CHARS
+            ]
             if key == "set-cookie":
                 set_cookie_values.append(parsed_value)
             elif key == "content-length":
@@ -761,6 +764,58 @@ def _certificate_fields(certificate: dict[str, object]) -> dict[str, str]:
     }
 
 
+def _classify_csp_sources(csp: str) -> tuple[list[str], list[str]]:
+    """Return (weak_tokens, info_tokens) for a Content-Security-Policy header."""
+    directives: dict[str, list[str]] = {}
+    for part in csp.split(";"):
+        tokens = part.strip().split()
+        if not tokens:
+            continue
+        directive = tokens[0].casefold()
+        if directive not in directives:
+            directives[directive] = [token.casefold() for token in tokens[1:]]
+
+    weak_tokens: list[str] = []
+    info_tokens: list[str] = []
+    script_directives = {"script-src", "script-src-elem", "script-src-attr"}
+
+    for directive, sources in directives.items():
+        is_script_dir = directive in script_directives or (
+            directive == "default-src" and "script-src" not in directives
+        )
+        has_hash = any(token.startswith(("'sha256-", "'sha384-", "'sha512-")) for token in sources)
+        has_nonce_or_hash = has_hash or any(token.startswith("'nonce-") for token in sources)
+
+        for token in sources:
+            if token == "'wasm-unsafe-eval'":
+                info_tokens.append(f"{token} ({directive})")
+            elif token == "'unsafe-eval'":
+                weak_tokens.append(f"{token} ({directive})")
+            elif token == "'unsafe-hashes'":
+                if not has_hash:
+                    target = weak_tokens if is_script_dir else info_tokens
+                    target.append(f"{token} ({directive})")
+            elif token == "'unsafe-inline'":
+                if is_script_dir and not has_nonce_or_hash:
+                    weak_tokens.append(f"{token} ({directive})")
+                elif is_script_dir:
+                    info_tokens.append(f"{token} ({directive}, ignored with nonce/hash)")
+                else:
+                    info_tokens.append(f"{token} ({directive})")
+            elif token == "*":
+                target = weak_tokens if is_script_dir else info_tokens
+                target.append(f"{token} ({directive})")
+            elif token.endswith(":") and "://" not in token and not token.startswith("'"):
+                target = weak_tokens if is_script_dir else info_tokens
+                target.append(f"{token} ({directive})")
+            elif token.startswith("*.") or (
+                "://" in token and token.partition("://")[2].startswith("*.")
+            ):
+                info_tokens.append(f"{token} ({directive})")
+
+    return weak_tokens, info_tokens
+
+
 def _header_findings(headers: dict[str, str]) -> tuple[tuple[str, str, str, str], ...]:
     missing: list[tuple[str, str, str, str]] = []
     for name, details in SECURITY_HEADERS.items():
@@ -768,22 +823,26 @@ def _header_findings(headers: dict[str, str]) -> tuple[tuple[str, str, str, str]
             rule, title, severity = details
             missing.append((rule, title, severity, f"HTTPS response did not include {name}."))
     csp = headers.get("content-security-policy", "").casefold()
-    csp_sources = csp.replace(";", " ").split()
-    if csp and any(
-        token in {"'unsafe-inline'", "'unsafe-eval'", "*"}
-        or token.startswith("*.")
-        or ("://" in token and token.partition("://")[2].startswith("*."))
-        for token in csp_sources
-    ):
-        missing.append(
-            (
-                "DAS-HTTPS-004",
-                "Content-Security-Policy contains weak sources",
-                "low",
-                "Review unsafe-inline, unsafe-eval, and wildcard sources in the final "
-                "response policy.",
+    if csp:
+        weak_tokens, info_tokens = _classify_csp_sources(csp)
+        if weak_tokens:
+            missing.append(
+                (
+                    "DAS-HTTPS-004",
+                    "Content-Security-Policy contains weak script sources",
+                    "low",
+                    f"Review weak CSP sources: {', '.join(weak_tokens)}.",
+                )
             )
-        )
+        if info_tokens:
+            missing.append(
+                (
+                    "DAS-HTTPS-007",
+                    "Content-Security-Policy includes informational source tokens",
+                    "info",
+                    f"Informational CSP sources observed: {', '.join(info_tokens)}.",
+                )
+            )
     for name, rule, title in (
         ("referrer-policy", "DAS-HTTPS-005", "HTTPS response omits Referrer-Policy"),
         (

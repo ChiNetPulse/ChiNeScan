@@ -476,11 +476,102 @@ def test_text_resource_client_applies_64k_cap_and_refuses_out_of_scope_redirect(
 
 def test_weak_csp_is_distinct_from_missing_csp() -> None:
     missing = _header_findings({})
-    weak = _header_findings({"content-security-policy": "img-src https://*.example.test"})
+    weak = _header_findings({"content-security-policy": "script-src 'unsafe-inline'"})
     assert "DAS-HTTPS-002" in {item[0] for item in missing}
     assert "DAS-HTTPS-004" not in {item[0] for item in missing}
     assert "DAS-HTTPS-004" in {item[0] for item in weak}
     assert "DAS-HTTPS-002" not in {item[0] for item in weak}
+
+
+def test_csp_informational_vs_weak_script_classification() -> None:
+    modern_policy = (
+        "default-src 'none'; "
+        "script-src 'nonce-abc123' 'wasm-unsafe-eval'; "
+        "style-src-attr 'unsafe-hashes' 'sha256-xyz='; "
+        "connect-src https://*.supabase.co"
+    )
+    modern_findings = _header_findings({"content-security-policy": modern_policy})
+    modern_by_rule = {item[0]: item for item in modern_findings}
+    assert "DAS-HTTPS-004" not in modern_by_rule
+    assert "DAS-HTTPS-007" in modern_by_rule
+    _rule, _title, severity, description = modern_by_rule["DAS-HTTPS-007"]
+    assert severity == "info"
+    assert "'wasm-unsafe-eval'" in description
+    assert "https://*.supabase.co" in description
+    assert "'unsafe-eval'" not in description
+    assert "'unsafe-hashes'" not in description
+
+    nonce_inline = _header_findings(
+        {"content-security-policy": "script-src 'nonce-abc' 'unsafe-inline'"}
+    )
+    assert "DAS-HTTPS-004" not in {item[0] for item in nonce_inline}
+    assert "DAS-HTTPS-007" in {item[0] for item in nonce_inline}
+
+    non_script = _header_findings(
+        {
+            "content-security-policy": (
+                "default-src 'self'; img-src https://*.example.test data:; "
+                "style-src 'unsafe-inline'; font-src *"
+            )
+        }
+    )
+    assert "DAS-HTTPS-004" not in {item[0] for item in non_script}
+    assert "DAS-HTTPS-007" in {item[0] for item in non_script}
+
+    for weak_policy in (
+        "script-src 'unsafe-inline'",
+        "script-src 'unsafe-eval'",
+        "script-src *",
+        "default-src https:",
+        "script-src data:",
+    ):
+        weak_findings = _header_findings({"content-security-policy": weak_policy})
+        weak_by_rule = {item[0]: item for item in weak_findings}
+        assert "DAS-HTTPS-004" in weak_by_rule, weak_policy
+        assert weak_by_rule["DAS-HTTPS-004"][2] == "low"
+
+
+def test_long_csp_header_is_preserved_and_capped_at_4kib(monkeypatch) -> None:
+    long_sources = " ".join(f"https://cdn{i}.example.test" for i in range(60))
+    long_csp = f"default-src 'self'; connect-src {long_sources}"
+    assert 500 < len(long_csp) < 4096
+
+    too_long_sources = " ".join(f"https://edge{i}.example.test" for i in range(250))
+    too_long_csp = f"default-src 'self'; connect-src {too_long_sources}"
+    assert 4096 < len(too_long_csp) < 16_000
+
+    for csp_value, expected_len in ((long_csp, len(long_csp)), (too_long_csp, 4096)):
+
+        class FakeSocket:
+            def __init__(self, header_val: str = csp_value) -> None:
+                self.response = bytearray(
+                    f"HTTP/1.1 200 OK\r\nContent-Security-Policy: {header_val}\r\n\r\n".encode(
+                        "latin-1"
+                    )
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args) -> None:
+                return None
+
+            def settimeout(self, _timeout: float) -> None:
+                pass
+
+            def sendall(self, _data: bytes) -> None:
+                pass
+
+            def recv(self, count: int) -> bytes:
+                value = self.response[:count]
+                del self.response[:count]
+                return bytes(value)
+
+        monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: FakeSocket())
+        status, headers, _cert = _head_request("8.8.8.8", "example.com", tls=False)
+        assert status == 200
+        assert len(headers["content-security-policy"]) == expected_len
+        assert headers["content-security-policy"] == csp_value[:expected_len]
 
 
 def test_probe_settings_validate_limits_and_enforce_request_spacing(monkeypatch) -> None:

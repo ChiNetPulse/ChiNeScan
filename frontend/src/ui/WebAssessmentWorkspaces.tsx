@@ -41,7 +41,7 @@ export function WebsiteAuditorWorkspace({ onUnauthorized }: { onUnauthorized: ()
   return (
     <div className="workspace-stack">
       <section className="panel-card" aria-label="Website Auditor">
-        <div><h2>Website Auditor</h2><p>Checks security headers on the authorized site root using a bounded HEAD request.</p></div>
+        <div><h2>Website Auditor</h2><p>Checks security headers, redirects, cookies, robots.txt, and security.txt on the authorized site root.</p></div>
         <form className="security-assessment-form" onSubmit={submit}>
           <label>Target URL or hostname<input aria-label="Target URL or hostname" value={target} onChange={(event) => setTarget(event.target.value)} required maxLength={2048} placeholder="https://example.com/" /><small>Enter a hostname or the site root URL only; paths beyond / are rejected.</small></label>
           <label>Operator name<input aria-label="Operator name" value={operator} onChange={(event) => setOperator(event.target.value)} required maxLength={100} /></label>
@@ -126,8 +126,20 @@ function WebsiteAuditResultView({ result }: { result: WebsiteAuditResult }) {
     <dl>{Object.entries(result.checks).map(([name, check]) => <ResultValue key={name} label={name.replaceAll('_', ' ')}><strong>{check.status}</strong>{check.reason ? ` — ${check.reason}` : ''}</ResultValue>)}</dl>
     <h3>HTTP and HSTS</h3>
     <dl>
-      {Object.entries(result.http_redirect).map(([name, value]) => <ResultValue key={`http-${name}`} label={`HTTP ${name}`}>{formatAuditValue(value)}</ResultValue>)}
-      {Object.entries(result.hsts_policy).map(([name, value]) => <ResultValue key={`hsts-${name}`} label={`HSTS ${name}`}>{formatAuditValue(value)}</ResultValue>)}
+      <ResultValue key="http-status-code" label="Status code">{formatAuditValue(result.http_redirect.http_status)}</ResultValue>
+      <ResultValue key="http-result" label="Result">{formatAuditValue(result.http_redirect.status)}</ResultValue>
+      {Object.entries(result.http_redirect)
+        .filter(([name]) => name !== 'status' && name !== 'http_status' && name !== 'cookies')
+        .map(([name, value]) => (
+          <ResultValue key={`http-${name}`} label={HTTP_REDIRECT_LABELS[name] ?? `HTTP ${name.replaceAll('_', ' ')}`}>
+            {formatAuditValue(value)}
+          </ResultValue>
+        ))}
+      {Object.entries(result.hsts_policy).map(([name, value]) => (
+        <ResultValue key={`hsts-${name}`} label={HSTS_POLICY_LABELS[name] ?? `HSTS ${name.replaceAll('_', ' ')}`}>
+          {formatAuditValue(value)}
+        </ResultValue>
+      ))}
     </dl>
     <h3>Redirect chain</h3>
     {result.redirect_chain.length ? <ol>{result.redirect_chain.map((hop, index) => <li key={`${hop.url}-${index}`}><span className="mono">{hop.url}</span> · HTTP {hop.status}{hop.location && <div>Location: <span className="mono">{hop.location}</span></div>}{Object.entries(hop.headers).map(([name, value]) => <div key={name}>{name}: {value}</div>)}</li>)}</ol> : <p>No redirect responses were recorded.</p>}
@@ -191,6 +203,21 @@ function RecentScans({ scans }: { scans: Scan[] }) {
 function ResultValue({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
 }
+
+const HTTP_REDIRECT_LABELS: Record<string, string> = {
+  redirects_to_https: 'HTTP to HTTPS redirect',
+  location: 'Redirect location',
+  reason: 'Redirect check note',
+};
+
+const HSTS_POLICY_LABELS: Record<string, string> = {
+  present: 'HSTS present',
+  max_age: 'HSTS max age',
+  max_age_adequate: 'HSTS max age adequate',
+  include_subdomains: 'HSTS include subdomains',
+  preload: 'HSTS preload',
+  adequate: 'HSTS policy adequate',
+};
 
 function formatAuditValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return 'Not provided';

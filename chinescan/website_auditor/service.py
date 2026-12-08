@@ -141,10 +141,12 @@ class WebsiteAuditService:
                 },
                 "csp": {
                     "status": (
-                        "passed"
-                        if "content-security-policy" in probe.headers
-                        and not any(f[0] == "DAS-HTTPS-004" for f in probe.findings)
-                        else "failed"
+                        "failed"
+                        if "content-security-policy" not in probe.headers
+                        or any(f[0] == "DAS-HTTPS-004" for f in probe.findings)
+                        else "passed with notes"
+                        if any(f[0] == "DAS-HTTPS-007" for f in probe.findings)
+                        else "passed"
                     ),
                     "reason": "Evaluated on the final HTTPS response.",
                 },
@@ -168,12 +170,20 @@ class WebsiteAuditService:
                 },
                 "cookies": {
                     "status": (
-                        "failed" if cookie_findings else "passed" if cookies else "not assessed"
+                        "failed"
+                        if cookie_findings
+                        else "not assessed"
+                        if probe.http_status is None and not cookies
+                        else "passed"
                     ),
                     "reason": (
                         "One or more cookies are missing Secure, HttpOnly, or SameSite."
                         if cookie_findings
+                        else "The site root HTTPS request did not complete."
+                        if probe.http_status is None and not cookies
                         else "Cookie values are never included in this result."
+                        if cookies
+                        else "None set on the requests made (site root only)."
                     ),
                 },
                 "robots_txt": {
