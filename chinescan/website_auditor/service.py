@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
-from uuid import uuid5, NAMESPACE_URL
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import Field
 
@@ -92,29 +93,22 @@ class WebsiteAuditService:
         )
         hsts_policy = parse_hsts_policy(probe.headers.get("strict-transport-security", ""))
         cookies = [dict(cookie) for cookie in probe.cookies]
-        cookies.extend(
-            dict(cookie)
-            for cookie in http_redirect.get("cookies", [])
-            if isinstance(cookie, dict)
-        )
+        cookies.extend(_cookie_dicts(http_redirect))
         robots_resource = self.probe.fetch_text_resource(hostname, "/robots.txt")
         robots_summary, robots_findings = parse_robots_resource(robots_resource)
         security_resource = self.probe.fetch_text_resource(hostname, "/.well-known/security.txt")
-        security_cookies = list(security_resource.get("cookies", []))
+        security_cookies = _cookie_dicts(security_resource)
         if security_resource.get("status") == "missing":
             security_resource = self.probe.fetch_text_resource(hostname, "/security.txt")
-            security_resource["cookies"] = [*security_cookies, *security_resource.get("cookies", [])]
+            security_resource["cookies"] = [
+                *security_cookies,
+                *_cookie_dicts(security_resource),
+            ]
         security_summary, security_findings = parse_security_resource(security_resource)
-        cookies.extend(
-            dict(cookie)
-            for resource in (robots_resource, security_resource)
-            for cookie in resource.get("cookies", [])
-            if isinstance(cookie, dict)
-        )
+        cookies.extend(_cookie_dicts(robots_resource))
+        cookies.extend(_cookie_dicts(security_resource))
         cookie_findings = [
-            _cookie_finding(hostname, cookie)
-            for cookie in cookies
-            if cookie.get("missing_flags")
+            _cookie_finding(hostname, cookie) for cookie in cookies if cookie.get("missing_flags")
         ]
         typed_result = WebsiteAuditResult(
             scan_id=result.scan_id,
@@ -131,13 +125,47 @@ class WebsiteAuditService:
             robots_txt=robots_summary,
             security_txt=security_summary,
             checks={
-                "redirects": {"status": "passed" if probe.redirect_chain and not probe.errors else "failed", "reason": "; ".join(probe.errors)},
-                "hsts": {"status": "passed" if hsts_policy.get("adequate") else "failed", "reason": "Evaluated on the final HTTPS response; one year is the adequacy threshold."},
-                "http_to_https": {"status": str(http_redirect.get("status", "not assessed")), "reason": str(http_redirect.get("reason", ""))},
-                "csp": {"status": "passed" if "content-security-policy" in probe.headers and not any(f[0] == "DAS-HTTPS-004" for f in probe.findings) else "failed", "reason": "Evaluated on the final HTTPS response."},
-                "x_content_type_options": {"status": "passed" if "x-content-type-options" in probe.headers else "failed", "reason": "Evaluated on the final HTTPS response."},
-                "referrer_policy": {"status": "passed" if "referrer-policy" in probe.headers else "failed", "reason": "Evaluated on the final HTTPS response."},
-                "frame_protection": {"status": "passed" if "x-frame-options" in probe.headers or "frame-ancestors" in probe.headers.get("content-security-policy", "").casefold() else "failed", "reason": "Evaluated on the final HTTPS response."},
+                "redirects": {
+                    "status": "passed" if probe.redirect_chain and not probe.errors else "failed",
+                    "reason": "; ".join(probe.errors),
+                },
+                "hsts": {
+                    "status": "passed" if hsts_policy.get("adequate") else "failed",
+                    "reason": (
+                        "Evaluated on the final HTTPS response; one year is the adequacy threshold."
+                    ),
+                },
+                "http_to_https": {
+                    "status": str(http_redirect.get("status", "not assessed")),
+                    "reason": str(http_redirect.get("reason", "")),
+                },
+                "csp": {
+                    "status": (
+                        "passed"
+                        if "content-security-policy" in probe.headers
+                        and not any(f[0] == "DAS-HTTPS-004" for f in probe.findings)
+                        else "failed"
+                    ),
+                    "reason": "Evaluated on the final HTTPS response.",
+                },
+                "x_content_type_options": {
+                    "status": ("passed" if "x-content-type-options" in probe.headers else "failed"),
+                    "reason": "Evaluated on the final HTTPS response.",
+                },
+                "referrer_policy": {
+                    "status": "passed" if "referrer-policy" in probe.headers else "failed",
+                    "reason": "Evaluated on the final HTTPS response.",
+                },
+                "frame_protection": {
+                    "status": (
+                        "passed"
+                        if "x-frame-options" in probe.headers
+                        or "frame-ancestors"
+                        in probe.headers.get("content-security-policy", "").casefold()
+                        else "failed"
+                    ),
+                    "reason": "Evaluated on the final HTTPS response.",
+                },
                 "cookies": {
                     "status": (
                         "failed" if cookie_findings else "passed" if cookies else "not assessed"
@@ -148,8 +176,14 @@ class WebsiteAuditService:
                         else "Cookie values are never included in this result."
                     ),
                 },
-                "robots_txt": {"status": str(robots_summary.get("check_status", "not assessed")), "reason": str(robots_summary.get("reason", ""))},
-                "security_txt": {"status": str(security_summary.get("check_status", "not assessed")), "reason": str(security_summary.get("reason", ""))},
+                "robots_txt": {
+                    "status": str(robots_summary.get("check_status", "not assessed")),
+                    "reason": str(robots_summary.get("reason", "")),
+                },
+                "security_txt": {
+                    "status": str(security_summary.get("check_status", "not assessed")),
+                    "reason": str(security_summary.get("reason", "")),
+                },
             },
         )
         self.repository.save(
@@ -204,15 +238,25 @@ def parse_hsts_policy(value: str) -> dict[str, object]:
     }
 
 
+def _cookie_dicts(resource: Mapping[str, object]) -> list[dict[str, object]]:
+    raw = resource.get("cookies")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [dict(cookie) for cookie in raw if isinstance(cookie, dict)]
+
+
 def _cookie_finding(hostname: str, cookie: dict[str, object]) -> Finding:
-    missing = [str(flag) for flag in cookie.get("missing_flags", [])]
+    raw_missing = cookie.get("missing_flags")
+    missing = [str(flag) for flag in raw_missing] if isinstance(raw_missing, (list, tuple)) else []
     name = str(cookie.get("name", "unnamed"))
     rule_id = "DAS-COOKIE-001"
     fingerprint = hashlib.sha256(f"{hostname}|{name}|{','.join(missing)}".encode()).hexdigest()
     return Finding(
         finding_id=str(uuid5(NAMESPACE_URL, fingerprint)),
         title=f"Cookie {name} is missing security attributes",
-        description=f"The cookie is missing: {', '.join(missing)}. Cookie values were not retained.",
+        description=(
+            f"The cookie is missing: {', '.join(missing)}. Cookie values were not retained."
+        ),
         severity=Severity.LOW,
         fingerprint=fingerprint,
         category=FindingCategory.WEB,
@@ -223,10 +267,14 @@ def _cookie_finding(hostname: str, cookie: dict[str, object]) -> Finding:
     )
 
 
-def parse_robots_resource(resource: dict[str, object]) -> tuple[dict[str, object], list[Finding]]:
+def parse_robots_resource(
+    resource: dict[str, object],
+) -> tuple[dict[str, object], list[Finding]]:
     status = resource.get("status")
     if status != "found":
-        check_status = "skipped-with-reason" if status == "missing" else str(status or "not assessed")
+        check_status = (
+            "skipped-with-reason" if status == "missing" else str(status or "not assessed")
+        )
         return (
             {
                 "present": False,
@@ -247,19 +295,31 @@ def parse_robots_resource(resource: dict[str, object]) -> tuple[dict[str, object
         value = value.strip()
         if name.strip().casefold() == "sitemap" and value:
             sitemaps.append(value[:500])
-        if name.strip().casefold() == "disallow" and value and any(
-            token in value.casefold() for token in ("admin", "backup", ".git", "config", "private", "wp-")
+        if (
+            name.strip().casefold() == "disallow"
+            and value
+            and any(
+                token in value.casefold()
+                for token in ("admin", "backup", ".git", "config", "private", "wp-")
+            )
         ):
             sensitive.append(value[:300])
     findings = [
-        _info_finding("DAS-ROBOTS-001", f"robots.txt disallows a potentially sensitive path: {path}", f"Disallow path {path} is an informational exposure clue only.")
+        _info_finding(
+            "DAS-ROBOTS-001",
+            f"robots.txt disallows a potentially sensitive path: {path}",
+            f"Disallow path {path} is an informational exposure clue only.",
+        )
         for path in sensitive
     ]
     return (
         {
             "present": True,
             "check_status": "passed",
-            "reason": "robots.txt was fetched with the 64 KiB response cap. Paths are informational clues only.",
+            "reason": (
+                "robots.txt was fetched with the 64 KiB response cap. "
+                "Paths are informational clues only."
+            ),
             "truncated": bool(resource.get("truncated")),
             "sitemaps": list(dict.fromkeys(sitemaps)),
             "sensitive_disallows": list(dict.fromkeys(sensitive)),
@@ -278,12 +338,26 @@ def parse_security_resource(
         summary = {
             "present": False,
             "check_status": "skipped-with-reason" if missing else str(status or "not assessed"),
-            "reason": "security.txt was not found; this is informational." if missing else str(resource.get("reason", "")),
+            "reason": (
+                "security.txt was not found; this is informational."
+                if missing
+                else str(resource.get("reason", ""))
+            ),
             "contacts": [],
             "expires": None,
             "expired": False,
         }
-        findings = [_info_finding("DAS-SECURITYTXT-001", "security.txt is not present", "No security.txt file was found at the standard locations.")] if missing else []
+        findings = (
+            [
+                _info_finding(
+                    "DAS-SECURITYTXT-001",
+                    "security.txt is not present",
+                    "No security.txt file was found at the standard locations.",
+                )
+            ]
+            if missing
+            else []
+        )
         return summary, findings
     body = str(resource.get("body", ""))[:65_536]
     fields: dict[str, list[str]] = {"contact": [], "expires": []}
@@ -305,17 +379,33 @@ def parse_security_resource(
             expired = expiry <= (now or datetime.now(UTC))
         except (TypeError, ValueError, OverflowError):
             expired = True
-    findings: list[Finding] = []
+    findings = []
     if not contacts:
-        findings.append(_info_finding("DAS-SECURITYTXT-002", "security.txt is missing Contact", "The security.txt file does not contain a Contact field."))
+        findings.append(
+            _info_finding(
+                "DAS-SECURITYTXT-002",
+                "security.txt is missing Contact",
+                "The security.txt file does not contain a Contact field.",
+            )
+        )
     if expired:
-        findings.append(_info_finding("DAS-SECURITYTXT-003", "security.txt Expires value is expired or invalid", f"The listed Expires value is {expires}."))
+        findings.append(
+            _info_finding(
+                "DAS-SECURITYTXT-003",
+                "security.txt Expires value is expired or invalid",
+                f"The listed Expires value is {expires}.",
+            )
+        )
     failed = not contacts or expired
     return (
         {
             "present": True,
             "check_status": "failed" if failed else "passed",
-            "reason": "Contact and Expires were checked." if not failed else "Review the Contact and Expires findings.",
+            "reason": (
+                "Contact and Expires were checked."
+                if not failed
+                else "Review the Contact and Expires findings."
+            ),
             "truncated": bool(resource.get("truncated")),
             "contacts": contacts,
             "expires": expires,

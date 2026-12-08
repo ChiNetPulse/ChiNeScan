@@ -22,8 +22,8 @@ from chinescan.domain_assessment.probe import (
     _header_findings,
     _http_request,
     _is_public_address,
-    parse_set_cookie_headers,
     _tls_context,
+    parse_set_cookie_headers,
 )
 from chinescan.domain_assessment.service import DomainAssessmentService
 
@@ -265,7 +265,10 @@ def _mock_redirect_probe(monkeypatch, responses, dns=None):
 
     monkeypatch.setattr(socket, "getaddrinfo", fake_dns)
     monkeypatch.setattr("chinescan.domain_assessment.probe._head_request", fake_head)
-    return NetworkDomainProbe(ProbeSettings(max_addresses=1)).assess("example.com", "light"), requested
+    return (
+        NetworkDomainProbe(ProbeSettings(max_addresses=1)).assess("example.com", "light"),
+        requested,
+    )
 
 
 def test_redirect_chain_follows_authorized_apex_to_www(monkeypatch) -> None:
@@ -305,7 +308,9 @@ def test_redirect_loop_is_detected_before_repeating_request(monkeypatch) -> None
 
 def test_redirect_limit_stops_after_five_followed_hops(monkeypatch) -> None:
     responses = {("example.com", "/"): (302, {"location": "/1"})}
-    responses.update({("example.com", f"/{i}"): (302, {"location": f"/{i + 1}"}) for i in range(1, 6)})
+    responses.update(
+        {("example.com", f"/{i}"): (302, {"location": f"/{i + 1}"}) for i in range(1, 6)}
+    )
     result, requested = _mock_redirect_probe(monkeypatch, responses)
     assert len(requested) == 6
     assert "Redirect limit exceeded (5 hops)" in result.errors
@@ -393,7 +398,9 @@ def test_cookie_parser_reports_attributes_without_retaining_cookie_values() -> N
     assert cookies[0]["persistent"] is True and cookies[0]["max_age"] == 3600
     assert cookies[1]["prefix_correct"] is False
     assert cookies[1]["domain_scope"] == {"type": "domain", "domain": "example.com"}
-    assert all("top-secret" not in str(cookie) and "also-secret" not in str(cookie) for cookie in cookies)
+    assert all(
+        "top-secret" not in str(cookie) and "also-secret" not in str(cookie) for cookie in cookies
+    )
     assert cookies[1]["missing_flags"] == ["SameSite"]
 
 
@@ -401,9 +408,7 @@ def test_text_resource_request_caps_response_body_and_sends_get(monkeypatch) -> 
     class FakeSocket:
         def __init__(self) -> None:
             self.request = bytearray()
-            self.response = bytearray(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789"
-            )
+            self.response = bytearray(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789")
 
         def __enter__(self):
             return self
@@ -437,8 +442,12 @@ def test_text_resource_request_caps_response_body_and_sends_get(monkeypatch) -> 
     assert b"GET /robots.txt HTTP/1.1" in fake.request
 
 
-def test_text_resource_client_applies_64k_cap_and_refuses_out_of_scope_redirect(monkeypatch) -> None:
-    monkeypatch.setattr("chinescan.domain_assessment.probe._resolve_public", lambda *_args: ["8.8.8.8"])
+def test_text_resource_client_applies_64k_cap_and_refuses_out_of_scope_redirect(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "chinescan.domain_assessment.probe._resolve_public", lambda *_args: ["8.8.8.8"]
+    )
     seen_limits: list[int] = []
 
     def fake_http(_address, _host, **kwargs):
@@ -452,7 +461,13 @@ def test_text_resource_client_applies_64k_cap_and_refuses_out_of_scope_redirect(
 
     monkeypatch.setattr(
         "chinescan.domain_assessment.probe._http_request",
-        lambda *_args, **_kwargs: (302, {"location": "https://outside.test/robots.txt"}, {}, b"", False),
+        lambda *_args, **_kwargs: (
+            302,
+            {"location": "https://outside.test/robots.txt"},
+            {},
+            b"",
+            False,
+        ),
     )
     blocked = probe.fetch_text_resource("example.com", "/robots.txt")
     assert blocked["status"] == "skipped-with-reason"
