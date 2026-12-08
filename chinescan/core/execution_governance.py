@@ -59,7 +59,11 @@ from chinescan.core.storage.sqlite import (
     worker_leases,
 )
 from chinescan.domain_assessment.probe import ExecutionCancelled, ExecutionStopped
-from chinescan.integrations.nmap.targets import NmapTargetError, validate_nmap_target
+from chinescan.integrations.nmap.targets import (
+    NmapTargetError,
+    nmap_targets_overlap,
+    validate_nmap_target,
+)
 
 JOB_CONTEXT_TTL = timedelta(minutes=10)
 NMAP_TECHNIQUE = "port_scan"
@@ -82,12 +86,16 @@ class ExecutionGovernanceService:
         adapters: AdapterRegistry | None = None,
         repository_scan_bounds: dict[str, Any] | None = None,
         resource_limits: ResourceLimits | None = None,
+        nmap_target_cooldown_seconds: int = 600,
+        nmap_blocked_networks: tuple[str, ...] = (),
     ) -> None:
         self.security = security
         self.engine = security.engine
         self.adapters = adapters or build_default_adapter_registry(security.repository)
         self.repository_scan_bounds = dict(repository_scan_bounds or {})
         self.resource_limits = resource_limits or ResourceLimits()
+        self.nmap_target_cooldown_seconds = max(1, nmap_target_cooldown_seconds)
+        self.nmap_blocked_networks = tuple(nmap_blocked_networks)
 
     def create_domain_job(
         self,
@@ -193,6 +201,27 @@ class ExecutionGovernanceService:
                         "reason_code": "ASSET_UNAVAILABLE",
                         "explanation": "The active domain asset is unavailable.",
                     }
+                if technique == NMAP_TECHNIQUE:
+                    try:
+                        normalized_nmap_target = validate_nmap_target(
+                            str(asset.target),
+                            asset_type=str(asset.asset_type),
+                            blocked_networks=self.nmap_blocked_networks,
+                        )
+                    except NmapTargetError as exc:
+                        connection.rollback()
+                        return {
+                            "decision": "DENY",
+                            "reason_code": f"NMAP_{exc.args[0].upper()}",
+                            "explanation": "The registered Nmap target is not allowed.",
+                        }
+                    if normalized_nmap_target != asset.target:
+                        connection.rollback()
+                        return {
+                            "decision": "DENY",
+                            "reason_code": "NMAP_TARGET_NOT_CANONICAL",
+                            "explanation": "The registered Nmap target must be canonical.",
+                        }
                 try:
                     adapter, parameters = self.adapters.validate_parameters(
                         asset.asset_type, technique, chain_request or {}
@@ -268,6 +297,36 @@ class ExecutionGovernanceService:
                     )
                     connection.commit()
                     return decision
+
+                if technique == NMAP_TECHNIQUE and self.nmap_target_cooldown_seconds > 0:
+                    cutoff = _stamp(now - timedelta(seconds=self.nmap_target_cooldown_seconds))
+                    recent_targets = connection.execute(
+                        select(execution_jobs.c.target, execution_jobs.c.created_at).where(
+                            execution_jobs.c.organization_id == organization_id,
+                            execution_jobs.c.technique == NMAP_TECHNIQUE,
+                            execution_jobs.c.created_at >= cutoff,
+                        )
+                    ).all()
+                    for previous in recent_targets:
+                        try:
+                            overlaps = nmap_targets_overlap(asset.target, str(previous.target))
+                            created_at = datetime.fromisoformat(
+                                str(previous.created_at).replace("Z", "+00:00")
+                            )
+                        except (NmapTargetError, ValueError):
+                            continue
+                        elapsed = max(0.0, (now - created_at.astimezone(UTC)).total_seconds())
+                        if overlaps and elapsed < self.nmap_target_cooldown_seconds:
+                            retry_after = max(
+                                1, int(self.nmap_target_cooldown_seconds - elapsed + 0.999)
+                            )
+                            connection.rollback()
+                            raise ResourceLimitError(
+                                "NMAP_TARGET_COOLDOWN",
+                                "A recent Nmap execution overlaps this target.",
+                                status_code=429,
+                                details={"retry_after": retry_after},
+                            )
 
                 repository_context: dict[str, Any] = {}
                 log_context: dict[str, Any] = {}
@@ -1291,7 +1350,9 @@ class ExecutionGovernanceService:
                 adapter = self.adapters.resolve(item["asset_type"], item["technique"])
                 normalized_parameters = adapter.validate_parameters(operation_parameters)
                 normalized_target = validate_nmap_target(
-                    item["target"], asset_type=item["asset_type"]
+                    item["target"],
+                    asset_type=item["asset_type"],
+                    blocked_networks=self.nmap_blocked_networks,
                 )
             except (NmapTargetError, TypeError, ValueError):
                 return False, "NMAP_CONTEXT_INVALID"

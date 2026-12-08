@@ -114,6 +114,8 @@ class NmapIntegrationSettings(BaseModel):
     timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     max_output_bytes: int = Field(default=4_194_304, ge=1024, le=33_554_432)
     require_hardened_isolation: bool = True
+    target_cooldown_seconds: int = Field(default=600, ge=1, le=86_400)
+    blocked_networks: list[str] = Field(default_factory=list)
 
 
 class NucleiIntegrationSettings(BaseModel):

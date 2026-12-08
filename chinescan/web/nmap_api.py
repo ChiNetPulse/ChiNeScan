@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from chinescan.core.accounts import Session
 from chinescan.core.config.settings import NmapIntegrationSettings
 from chinescan.core.execution_governance import ExecutionGovernanceService, GovernedDomainWorker
+from chinescan.core.resource_governance import ResourceLimitError
 from chinescan.core.storage.sqlite import SQLiteRepository
 from chinescan.integrations.nmap.profiles import profile_listing
 
@@ -77,6 +78,14 @@ def create_nmap_router(
                 idempotency_key=payload.idempotency_key,
                 chain_request={"profile": payload.profile, "ports": payload.ports},
             )
+        except ResourceLimitError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message, "details": exc.details},
+                headers={"Retry-After": str(exc.details["retry_after"])}
+                if "retry_after" in exc.details
+                else None,
+            ) from None
         except ValueError as exc:
             raise HTTPException(
                 status_code=409,

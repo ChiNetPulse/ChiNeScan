@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,21 +10,27 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import insert
 
+from chinescan.core.config.settings import NmapIntegrationSettings
 from chinescan.core.engagement_security import EngagementSecurityService
 from chinescan.core.execution_adapters import GovernedNmapAdapter, build_default_adapter_registry
 from chinescan.core.execution_governance import ExecutionGovernanceService, GovernedDomainWorker
 from chinescan.core.organizations import OrganizationService
+from chinescan.core.resource_governance import ResourceLimitError
 from chinescan.core.storage.sqlite import SQLiteRepository, users
 from chinescan.integrations.nmap.executor import NmapExecutionError, NmapExecutor
 from chinescan.integrations.nmap.parser import NmapParseError, parse_nmap_xml
 from chinescan.integrations.nmap.profiles import build_nmap_arguments
-from chinescan.integrations.nmap.targets import NmapTargetError, validate_nmap_target
+from chinescan.integrations.nmap.targets import (
+    NmapTargetError,
+    nmap_targets_overlap,
+    validate_nmap_target,
+)
 from chinescan.web.app import create_app
 from chinescan.web.auth import create_operator
 
 VALID_XML = b"""
 <nmaprun version="7.95">
-  <host><status state="up"/><address addr="192.0.2.10" addrtype="ipv4"/>
+  <host><status state="up"/><address addr="8.8.8.10" addrtype="ipv4"/>
     <ports><port protocol="tcp" portid="443"><state state="open"/>
       <service name="https" product="test" version="1"/></port></ports>
   </host>
@@ -140,7 +147,7 @@ def test_nmap_executor_rejects_bad_versions_and_failures(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(subprocess, "Popen", FailedProcess)
     with pytest.raises(NmapExecutionError) as failed:
-        NmapExecutor().run(target="192.0.2.10", profile="host_discovery", ports=[])
+        NmapExecutor().run(target="8.8.8.10", profile="host_discovery", ports=[])
     assert failed.value.code == "nmap_failed"
 
 
@@ -179,7 +186,7 @@ def test_nmap_executor_maps_timeout_and_parse_errors(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(subprocess, "Popen", TimeoutProcess)
     with pytest.raises(NmapExecutionError) as timeout:
         NmapExecutor(timeout_seconds=0.01).run(
-            target="192.0.2.10", profile="host_discovery", ports=[]
+            target="8.8.8.10", profile="host_discovery", ports=[]
         )
     assert timeout.value.code == "nmap_timeout"
 
@@ -196,45 +203,133 @@ def test_nmap_executor_maps_timeout_and_parse_errors(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(subprocess, "Popen", InvalidXmlProcess)
     with pytest.raises(NmapExecutionError) as parse_error:
-        NmapExecutor().run(target="192.0.2.10", profile="host_discovery", ports=[])
+        NmapExecutor().run(target="8.8.8.10", profile="host_discovery", ports=[])
     assert parse_error.value.code == "nmap_output_invalid"
 
 
 def test_nmap_targets_are_canonical_and_bounded() -> None:
-    assert validate_nmap_target("192.0.2.10", asset_type="ip") == "192.0.2.10"
-    assert validate_nmap_target("2001:db8::1", asset_type="ip") == "2001:db8::1"
-    assert validate_nmap_target("192.0.2.0/24", asset_type="cidr") == "192.0.2.0/24"
-    for value, asset_type in (("example.com", "domain"), ("192.0.2.0/8", "cidr"), ("*", "ip")):
+    no_local_interfaces: tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...] = ()
+    assert (
+        validate_nmap_target("8.8.8.10", asset_type="ip", interface_addresses=no_local_interfaces)
+        == "8.8.8.10"
+    )
+    assert (
+        validate_nmap_target(
+            "2001:4860:4860::8888", asset_type="ip", interface_addresses=no_local_interfaces
+        )
+        == "2001:4860:4860::8888"
+    )
+    assert (
+        validate_nmap_target(
+            "8.8.8.0/24", asset_type="cidr", interface_addresses=no_local_interfaces
+        )
+        == "8.8.8.0/24"
+    )
+    for value, asset_type in (
+        ("example.com", "domain"),
+        ("8.8.8.0/23", "cidr"),
+        ("8.8.8.1/24", "cidr"),
+        ("2001:4860::/119", "cidr"),
+        ("*", "ip"),
+    ):
         with pytest.raises(NmapTargetError):
-            validate_nmap_target(value, asset_type=asset_type)
+            validate_nmap_target(
+                value, asset_type=asset_type, interface_addresses=no_local_interfaces
+            )
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "0.0.0.0",
+        "10.1.2.3",
+        "100.64.0.1",
+        "127.0.0.1",
+        "169.254.169.254",
+        "172.16.0.1",
+        "192.168.1.1",
+        "224.0.0.1",
+        "240.0.0.1",
+        "::",
+        "::1",
+        "::ffff:10.0.0.1",
+        "64:ff9b::808:808",
+        "2001:db8::1",
+        "2002:808:808::1",
+        "fc00::1",
+        "fe80::1",
+        "ff02::1",
+    ],
+)
+def test_nmap_rejects_non_public_address_classes(target: str) -> None:
+    no_local_interfaces: tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...] = ()
+    with pytest.raises(NmapTargetError):
+        validate_nmap_target(
+            target,
+            asset_type="ip",
+            interface_addresses=no_local_interfaces,
+        )
+
+
+def test_nmap_rejects_blocked_and_local_interface_overlaps() -> None:
+    no_local_interfaces: tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...] = ()
+    with pytest.raises(NmapTargetError):
+        validate_nmap_target(
+            "8.8.8.0/24",
+            asset_type="cidr",
+            blocked_networks=("8.8.8.128/25",),
+            interface_addresses=no_local_interfaces,
+        )
+    with pytest.raises(NmapTargetError):
+        validate_nmap_target(
+            "8.8.8.0/24",
+            asset_type="cidr",
+            interface_addresses=(ipaddress.ip_address("8.8.8.129"),),
+        )
+    with pytest.raises(NmapTargetError):
+        validate_nmap_target(
+            "::ffff:8.8.8.8",
+            asset_type="ip",
+            blocked_networks=("8.8.8.0/24",),
+            interface_addresses=no_local_interfaces,
+        )
+    assert nmap_targets_overlap("8.8.8.10", "8.8.8.0/24")
+    assert nmap_targets_overlap("::ffff:8.8.8.10", "8.8.8.0/24")
+    assert not nmap_targets_overlap("8.8.8.10", "8.8.9.0/24")
+
+
+def test_nmap_target_cooldown_defaults_to_ten_minutes() -> None:
+    settings = NmapIntegrationSettings()
+    assert settings.target_cooldown_seconds == 600
+    assert settings.blocked_networks == []
 
 
 def test_nmap_arguments_are_structured_and_profile_bound() -> None:
-    args = build_nmap_arguments("basic_port_assessment", "192.0.2.10", ports=[443, 80])
-    assert args[-2:] == ["--", "192.0.2.10"]
+    args = build_nmap_arguments("basic_port_assessment", "8.8.8.10", ports=[443, 80])
+    assert args[-2:] == ["--", "8.8.8.10"]
     assert "-p" in args and "80,443" in args
     with pytest.raises(ValueError):
-        build_nmap_arguments("host_discovery", "192.0.2.10;id", ports=[])
+        build_nmap_arguments("host_discovery", "8.8.8.10;id", ports=[])
     with pytest.raises(ValueError):
-        build_nmap_arguments("host_discovery", "192.0.2.10", ports=[80])
+        build_nmap_arguments("host_discovery", "8.8.8.10", ports=[80])
 
 
 def test_nmap_parser_bounds_and_rejects_hostile_xml() -> None:
-    result = parse_nmap_xml(VALID_XML, profile="basic_port_assessment", target="192.0.2.10")
+    result = parse_nmap_xml(VALID_XML, profile="basic_port_assessment", target="8.8.8.10")
     assert result.host_count == 1
     assert result.port_count == 1
-    assert result.hosts[0].address == "192.0.2.10"
+    assert result.hosts[0].address == "8.8.8.10"
     with pytest.raises(NmapParseError):
         parse_nmap_xml(
             b"<!DOCTYPE nmaprun [<!ENTITY x 'y'>]><nmaprun/>",
             profile="host_discovery",
-            target="192.0.2.10",
+            target="8.8.8.10",
         )
     with pytest.raises(NmapParseError):
         parse_nmap_xml(
-            VALID_XML.replace(b"192.0.2.10", b"not-an-ip"),
+            VALID_XML.replace(b"8.8.8.10", b"not-an-ip"),
             profile="host_discovery",
-            target="192.0.2.10",
+            target="8.8.8.10",
         )
 
 
@@ -273,7 +368,7 @@ def test_nmap_executor_never_uses_a_shell(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(subprocess, "Popen", FakeProcess)
-    result = NmapExecutor().run(target="192.0.2.10", profile="host_discovery", ports=[])
+    result = NmapExecutor().run(target="8.8.8.10", profile="host_discovery", ports=[])
     assert result.host_count == 1
     assert all(call.get("shell") is False for call in calls)
     assert all(";" not in str(call["args"][0]) for call in calls)
@@ -307,7 +402,7 @@ def test_nmap_executor_bounds_stdout_before_accumulation(monkeypatch: pytest.Mon
     monkeypatch.setattr(subprocess, "Popen", OverflowProcess)
     with pytest.raises(NmapExecutionError) as exc_info:
         NmapExecutor(max_output_bytes=1024).run(
-            target="192.0.2.10", profile="host_discovery", ports=[]
+            target="8.8.8.10", profile="host_discovery", ports=[]
         )
     assert exc_info.value.code == "nmap_output_too_large"
 
@@ -357,7 +452,7 @@ def _seed_nmap_job(tmp_path: Path):
         )
     orgs.add_member(owner["id"], org["id"], reviewer_id, "member")
     orgs.change_assignment(owner["id"], org["id"], engagement["id"], reviewer_id, role="reviewer")
-    asset = security.create_asset(owner["id"], org["id"], engagement["id"], "ip", "192.0.2.10")
+    asset = security.create_asset(owner["id"], org["id"], engagement["id"], "ip", "8.8.8.10")
     scope = security.create_scope_revision(
         owner["id"],
         org["id"],
@@ -432,5 +527,30 @@ def test_nmap_job_binds_parameters_and_persists_tenant_scoped_evidence(tmp_path:
         assert evidence is not None
         assert evidence["evidence_type"] == "nmap_result"
         assert evidence["organization_id"] == organization_id
+    finally:
+        repo.close()
+
+
+def test_nmap_target_cooldown_survives_governance_restart(tmp_path: Path) -> None:
+    repo, governance, user_id, organization_id, engagement_id, job = _seed_nmap_job(tmp_path)
+    try:
+        restarted = ExecutionGovernanceService(
+            governance.security,
+            adapters=governance.adapters,
+            nmap_target_cooldown_seconds=600,
+        )
+        with pytest.raises(ResourceLimitError) as cooldown:
+            restarted.create_governed_job(
+                user_id,
+                organization_id,
+                engagement_id,
+                job["asset_id"],
+                technique="port_scan",
+                approval_id=None,
+                idempotency_key="nmap-cooldown-retry-2",
+                chain_request={"profile": "host_discovery", "ports": []},
+            )
+        assert cooldown.value.code == "NMAP_TARGET_COOLDOWN"
+        assert 1 <= cooldown.value.details["retry_after"] <= 600
     finally:
         repo.close()

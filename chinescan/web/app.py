@@ -786,6 +786,8 @@ def create_app(
     execution_governance = ExecutionGovernanceService(
         engagement_security_service,
         resource_limits=resource_limits,
+        nmap_target_cooldown_seconds=active_settings.integrations.nmap.target_cooldown_seconds,
+        nmap_blocked_networks=tuple(active_settings.integrations.nmap.blocked_networks),
     )
     governed_domain_worker = GovernedDomainWorker(
         repository,
@@ -983,6 +985,7 @@ def create_app(
                 ),
                 require_hardened_isolation=active_settings.integrations.nmap.require_hardened_isolation,
             ),
+            blocked_networks=tuple(active_settings.integrations.nmap.blocked_networks),
         )
         if active_settings.integrations.nmap.enabled
         else None
