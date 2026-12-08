@@ -1974,17 +1974,26 @@ def create_app(
             not profile.require_hardened_isolation
             or (isolation["hardened_supported"] and isolation["network_isolation"])
         )
+        raw_isolation_reasons = isolation.get("reasons", [])
+        isolation_reason_codes = (
+            [reason for reason in raw_isolation_reasons if isinstance(reason, str)]
+            if isinstance(raw_isolation_reasons, (list, tuple))
+            else []
+        )
         return {
             "integration": "Nmap",
             "enabled": profile.enabled,
             "configuration_ready": bool(profile.enabled and profile.binary and isolation_ready),
+            "readiness_reasons": [
+                *(["nmap_disabled"] if not profile.enabled else []),
+                *(["nmap_binary_not_configured"] if not profile.binary else []),
+                *(isolation_reason_codes if not isolation_ready else []),
+            ],
             "readiness_code": (
                 None
                 if isolation_ready
                 else (
-                    "hardened_isolation_unavailable"
-                    if not isolation["hardened_supported"]
-                    else "network_isolation_unavailable"
+                    isolation_reason_codes[0] if isolation_reason_codes else "isolation_unavailable"
                 )
             ),
             "profiles": [

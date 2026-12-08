@@ -51,8 +51,11 @@ class NmapExecutor:
                 raise NmapExecutionError("isolation_unavailable")
             try:
                 require_isolation(self.isolation_profile)
-            except Exception:
-                raise NmapExecutionError("isolation_unavailable") from None
+            except Exception as exc:
+                code = getattr(exc, "code", None)
+                raise NmapExecutionError(
+                    code.lower() if isinstance(code, str) else "isolation_unavailable"
+                ) from None
         try:
             completed = subprocess.run(
                 [self.binary, "--version"],
