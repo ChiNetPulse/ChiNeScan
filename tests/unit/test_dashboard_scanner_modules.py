@@ -207,7 +207,7 @@ def test_local_nuclei_adapter_scan_is_scored_under_website_auditor(
         approved_templates = {template_id: "a" * 64}
 
         def run(self, *, target: str, parameters: dict[str, object]) -> NucleiScanResult:
-            assert target == "127.0.0.1"
+            assert target == "8.8.8.10"
             assert parameters["profile"] == "safe_web_checks"
             return NucleiScanResult(
                 target=target,
@@ -236,7 +236,7 @@ def test_local_nuclei_adapter_scan_is_scored_under_website_auditor(
         engagement_id=str(uuid4()),
         assignment_roles=("owner",),
         asset_id=str(uuid4()),
-        target="127.0.0.1",
+        target="8.8.8.10",
         asset_type="ip",
         technique="vulnerability_scan",
         action_class="controlled_active",
