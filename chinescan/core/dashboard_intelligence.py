@@ -317,7 +317,9 @@ class DashboardIntelligence:
                 continue
             entry = {
                 "severity": meta.get("severity", "info"),
-                "assessment_severity": meta.get("assessment_severity", meta.get("severity", "info")),
+                "assessment_severity": meta.get(
+                    "assessment_severity", meta.get("severity", "info")
+                ),
                 "severity_weight": 0.0,
                 "confidence": meta.get("effective_confidence", 0.0),
                 "original_confidence": meta.get("confidence", 0.0),
