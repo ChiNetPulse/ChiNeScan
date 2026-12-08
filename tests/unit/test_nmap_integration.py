@@ -26,7 +26,7 @@ from chinescan.integrations.nmap.targets import (
     nmap_targets_overlap,
     validate_nmap_target,
 )
-from chinescan.web.app import create_app
+from chinescan.web.app import _nmap_filesystem_read_roots, create_app
 from chinescan.web.auth import create_operator
 
 VALID_XML = b"""
@@ -38,6 +38,25 @@ VALID_XML = b"""
   <runstats><finished timestr="2026-11-26T00:00:00Z"/></runstats>
 </nmaprun>
 """
+
+
+def test_nmap_filesystem_profile_uses_bounded_runtime_roots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("chinescan.web.app.shutil.which", lambda _: "/usr/bin/nmap")
+    roots = _nmap_filesystem_read_roots("nmap")
+    assert str(Path("/usr/bin/nmap").resolve()) in roots
+    assert {
+        "/usr/lib64",
+        "/usr/share/nmap",
+        "/etc/ld.so.cache",
+        "/etc/hosts",
+        "/etc/resolv.conf",
+        "/etc/nsswitch.conf",
+    }.issubset(roots)
+    assert "/" not in roots
+    assert "/etc/chinescan" not in roots
+    assert "/var/lib/chinescan" not in roots
 
 
 def test_nmap_status_is_authenticated_and_disabled_by_default(tmp_path: Path) -> None:

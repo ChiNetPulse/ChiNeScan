@@ -1,19 +1,26 @@
 from __future__ import annotations
 
+import platform
+import re
+import socket
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 import chinescan.core.linux_isolation as isolation
+from chinescan.core.execution_isolation import IsolationProfile
 from chinescan.core.linux_isolation import (
     LinuxCgroup,
     LinuxIsolationRequest,
     LinuxIsolationUnavailable,
+    _seccomp_policy,
     apply_filesystem_boundary,
     namespace_command,
     native_linux_available,
 )
+from chinescan.core.subprocess_supervision import run_supervised_subprocess
 
 
 def test_native_linux_availability_rejects_missing_namespace_binary(
@@ -76,7 +83,7 @@ def test_native_linux_availability_checks_delegated_cgroup(
     root = tmp_path / "delegated"
     root.mkdir()
     (root / "cgroup.controllers").write_text("cpu memory pids", encoding="ascii")
-    (root / "cgroup.subtree_control").write_text("+cpu +memory +pids", encoding="ascii")
+    (root / "cgroup.subtree_control").write_text("cpu memory pids", encoding="ascii")
 
     available_without_env, reason = native_linux_available(LinuxIsolationRequest(cgroup=True))
     assert not available_without_env and reason == "cgroup_delegated_root_required"
@@ -152,7 +159,7 @@ def test_native_linux_availability_accepts_complete_delegated_request(
     root = tmp_path / "delegated"
     root.mkdir()
     (root / "cgroup.controllers").write_text("cpu memory pids", encoding="ascii")
-    (root / "cgroup.subtree_control").write_text("+cpu +memory +pids", encoding="ascii")
+    (root / "cgroup.subtree_control").write_text("cpu memory pids", encoding="ascii")
     monkeypatch.setattr(isolation.sys, "platform", "linux")
     monkeypatch.setattr(isolation.os, "name", "posix")
     monkeypatch.setattr(isolation.shutil, "which", lambda _: "/usr/bin/unshare")
@@ -175,7 +182,7 @@ def test_native_linux_availability_accepts_complete_delegated_request(
             return self.value.endswith(("cgroup.controllers", "cgroup.subtree_control"))
 
         def read_text(self) -> str:
-            return "cpu memory pids" if self.value.endswith("controllers") else "+cpu +memory +pids"
+            return "cpu memory pids"
 
     monkeypatch.setattr(isolation, "Path", FakePath)
     request = LinuxIsolationRequest(
@@ -307,7 +314,7 @@ def test_linux_worker_bootstrap_executes_after_controls(
 
     assert bootstrap.main() == 125
     assert marker.read_text() == "99"
-    assert seen == ["caps", "seccomp", "fs:2:1", "exec"]
+    assert seen == ["caps", "fs:2:1", "seccomp", "exec"]
 
 
 def test_linux_worker_bootstrap_rejects_invalid_startup(
@@ -326,16 +333,167 @@ def test_linux_worker_bootstrap_rejects_invalid_startup(
     assert bootstrap.main() == 125
 
 
-def test_native_linux_availability_rejects_unsupported_seccomp_architecture(
+def test_native_linux_availability_supports_aarch64_seccomp(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(isolation.sys, "platform", "linux")
     monkeypatch.setattr(isolation.os, "name", "posix")
     monkeypatch.setattr(isolation.platform, "machine", lambda: "aarch64")
-    assert native_linux_available(LinuxIsolationRequest(seccomp=True)) == (
-        False,
-        "seccomp_architecture_not_supported",
+    assert native_linux_available(LinuxIsolationRequest(seccomp=True)) == (True, None)
+
+
+def test_seccomp_architectures_use_kernel_syscall_numbers() -> None:
+    x86_arch, x86_denied, reject_x32 = _seccomp_policy("x86_64")
+    assert x86_arch == 0xC000003E
+    assert 304 in x86_denied and 256 not in x86_denied
+    assert reject_x32 is True
+
+    arm_arch, arm_denied, reject_arm_x32 = _seccomp_policy("aarch64")
+    assert arm_arch == 0xC00000B7
+    assert arm_denied == {29, 39, 40, 41, 97, 104, 117, 167, 219, 224, 225, 241, 265, 268, 280}
+    assert reject_arm_x32 is False
+
+
+def test_aarch64_seccomp_numbers_match_installed_kernel_uapi_header() -> None:
+    header = Path("/usr/include/asm-generic/unistd.h")
+    if not header.is_file():
+        pytest.skip("Linux asm-generic UAPI headers are not installed")
+    source = header.read_text(encoding="ascii", errors="replace")
+    names = {
+        "ioctl": 29,
+        "umount2": 39,
+        "mount": 40,
+        "pivot_root": 41,
+        "unshare": 97,
+        "kexec_load": 104,
+        "ptrace": 117,
+        "prctl": 167,
+        "keyctl": 219,
+        "swapon": 224,
+        "swapoff": 225,
+        "perf_event_open": 241,
+        "open_by_handle_at": 265,
+        "setns": 268,
+        "bpf": 280,
+    }
+    header_numbers = {
+        name: int(match.group(1))
+        for name in names
+        if (match := re.search(rf"^#define\s+__NR_{name}\s+(\d+)\b", source, re.MULTILINE))
+    }
+    assert header_numbers == names
+    assert _seccomp_policy("aarch64")[1] == set(header_numbers.values())
+
+
+def test_landlock_probe_uses_same_syscall_numbers_on_aarch64(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(isolation.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(isolation, "_syscall", lambda number, *args: calls.append(number) or 1)
+    assert isolation._landlock_supported()
+    assert calls == [444]
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or platform.machine().lower() not in {"x86_64", "amd64"},
+    reason="real Linux isolation subprocess checks run on x86_64 only",
+)
+def test_real_linux_worker_applies_landlock_then_seccomp() -> None:
+    roots = {
+        str(Path(sys.executable).resolve()),
+        str(Path(sys.prefix).resolve()),
+        str(Path(sys.base_prefix).resolve()),
+    }
+    for candidate in (
+        "/lib64",
+        "/lib",
+        "/usr/lib64",
+        "/usr/lib",
+        "/usr/local/lib",
+        "/etc/ld.so.cache",
+    ):
+        if Path(candidate).exists():
+            roots.add(str(Path(candidate).resolve()))
+    request = LinuxIsolationRequest(
+        seccomp=True, filesystem=True, filesystem_read_roots=tuple(sorted(roots))
     )
+    available, reason = native_linux_available(request)
+    if not available:
+        pytest.skip(f"host does not expose required Landlock/seccomp controls: {reason}")
+
+    child = r"""
+import ctypes, errno
+try:
+    open('/etc/passwd', encoding='utf-8').read(1)
+except OSError as exc:
+    assert exc.errno == errno.EPERM, exc.errno
+else:
+    raise AssertionError('Landlock allowed an unlisted /etc file')
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+for number, args in ((157, (0, 0, 0, 0, 0)), (304, (-1, 0, 0, 0)), (0x40000000 | 39, ())):
+    ctypes.set_errno(0)
+    result = libc.syscall(number, *args)
+    assert result == -1 and ctypes.get_errno() == errno.EPERM, (number, result, ctypes.get_errno())
+print('landlock-before-seccomp-ok')
+"""
+    profile = IsolationProfile(
+        linux_seccomp_required=True,
+        filesystem_isolation_required=True,
+        filesystem_read_roots=request.filesystem_read_roots,
+    )
+    result = run_supervised_subprocess(
+        [sys.executable, "-c", child],
+        timeout_seconds=15,
+        max_output_bytes=4096,
+        isolation_profile=profile,
+        require_hardened_isolation=True,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    assert b"landlock-before-seccomp-ok" in result.stdout
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or platform.machine().lower() not in {"x86_64", "amd64"},
+    reason="real Linux Nmap ioctl compatibility check runs on x86_64 only",
+)
+def test_real_nmap_tcp_connect_scan_survives_ioctl_deny() -> None:
+    import shutil
+
+    binary = shutil.which("nmap")
+    if binary is None:
+        pytest.skip("Nmap binary is unavailable for the ioctl compatibility check")
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(10)
+    port = listener.getsockname()[1]
+
+    def accept_one() -> None:
+        try:
+            connection, _ = listener.accept()
+            connection.close()
+        except TimeoutError:
+            pass
+
+    server = threading.Thread(target=accept_one, daemon=True)
+    server.start()
+    profile = IsolationProfile(linux_seccomp_required=True)
+    try:
+        result = run_supervised_subprocess(
+            [binary, "-sT", "-Pn", "-n", "-p", str(port), "127.0.0.1"],
+            timeout_seconds=30,
+            max_output_bytes=1_048_576,
+            isolation_profile=profile,
+            require_hardened_isolation=True,
+        )
+    finally:
+        listener.close()
+        server.join(timeout=1)
+    output = result.stdout.decode("utf-8", errors="replace")
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    assert f"{port}/tcp" in output and "open" in output
 
 
 def test_native_linux_availability_rejects_unsafe_cgroup_root(

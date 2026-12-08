@@ -21,8 +21,6 @@ def main() -> int:
                 stream.write(str(os.getpid()))
         if os.environ.get("CHINESCAN_DROP_CAPABILITIES") == "1":
             drop_capabilities()
-        if os.environ.get("CHINESCAN_SECCOMP") == "1":
-            apply_seccomp()
         if os.environ.get("CHINESCAN_LANDLOCK") == "1":
             read_roots = tuple(
                 filter(None, os.environ.get("CHINESCAN_FS_READ_ROOTS", "").split(os.pathsep))
@@ -31,6 +29,8 @@ def main() -> int:
                 filter(None, os.environ.get("CHINESCAN_FS_WRITE_ROOTS", "").split(os.pathsep))
             )
             apply_filesystem_boundary(read_roots, write_roots)
+        if os.environ.get("CHINESCAN_SECCOMP") == "1":
+            apply_seccomp()
     except (OSError, LinuxIsolationUnavailable) as exc:
         print(f"CHINESCAN_ISOLATION_FAILURE:{type(exc).__name__}", file=sys.stderr)
         return 125
