@@ -4,10 +4,13 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from chinescan.core.models.common import Severity
+from chinescan.core.storage.sqlite import SQLiteRepository
+from chinescan.domain_assessment.authorization import AuthorizationGrant
 from chinescan.domain_assessment.probe import NetworkDomainProbe, ProbeResult
 from chinescan.web.app import create_app
 from chinescan.web.auth import create_operator
 from chinescan.website_auditor.service import (
+    WebsiteAuditService,
     parse_hsts_policy,
     parse_robots_resource,
     parse_security_resource,
@@ -190,3 +193,91 @@ def test_robots_parser_lists_sitemaps_and_sensitive_disallow_as_info():
     assert summary["sitemaps"] == ["https://example.test/map.xml"]
     assert summary["sensitive_disallows"] == ["/admin-backup/"]
     assert len(findings) == 1 and findings[0].severity.value == "info"
+
+
+def test_website_auditor_csp_notes_and_empty_cookies_status(tmp_path, authorize_local_repository):
+    repository = SQLiteRepository(tmp_path / "auditor_polish.sqlite3")
+    authorize_local_repository(repository)
+    now = datetime.now(UTC)
+    grant = AuthorizationGrant(
+        target="example.test",
+        method="document",
+        operator="analyst",
+        authorized_at=now - timedelta(minutes=1),
+        valid_until=now + timedelta(minutes=5),
+        profile="light",
+    )
+
+    class NotesProbe:
+        def __init__(self):
+            self.http_status = 200
+            self.headers = {
+                "strict-transport-security": "max-age=31536000; includeSubDomains",
+                "content-security-policy": (
+                    "default-src 'none'; script-src 'nonce-abc123' 'wasm-unsafe-eval'; "
+                    "style-src-attr 'unsafe-hashes' 'sha256-xyz='; "
+                    "connect-src https://*.supabase.co"
+                ),
+                "x-content-type-options": "nosniff",
+                "referrer-policy": "strict-origin-when-cross-origin",
+                "x-frame-options": "DENY",
+            }
+            self.redirect_chain = [{"url": "https://example.test/", "status": 200, "headers": {}}]
+            self.cookies = []
+            self.errors = []
+            self.findings = (
+                (
+                    "DAS-HTTPS-007",
+                    "Content-Security-Policy includes informational source tokens",
+                    "info",
+                    "Informational CSP sources observed: 'wasm-unsafe-eval' (script-src), "
+                    "https://*.supabase.co (connect-src).",
+                ),
+            )
+
+        def assess(self, hostname: str, _profile: str) -> ProbeResult:
+            return ProbeResult(
+                addresses=("93.184.216.34",),
+                http_status=self.http_status,
+                headers=self.headers,
+                findings=self.findings,
+                redirect_chain=tuple(self.redirect_chain),
+                cookies=(),
+            )
+
+        def summary(self):
+            return {"headers": dict(self.headers)}
+
+        def probe_http_redirect(self, _hostname: str, _address: str):
+            return {"status": "passed", "http_status": 301, "redirects_to_https": True}
+
+        def fetch_text_resource(self, _hostname: str, _path: str):
+            return {"status": "missing", "http_status": 404, "cookies": []}
+
+    service = WebsiteAuditService(repository, probe=NotesProbe())
+    result = service.audit("https://example.test/", grant)
+    assert result.checks["csp"]["status"] == "passed with notes"
+    assert result.checks["cookies"]["status"] == "passed"
+    assert (
+        "none set on the requests made (site root only)"
+        in result.checks["cookies"]["reason"].casefold()
+    )
+
+    class FailedRootProbe(NotesProbe):
+        def __init__(self):
+            super().__init__()
+            self.http_status = None
+            self.errors = ["HTTPS posture request failed"]
+
+        def assess(self, hostname: str, _profile: str) -> ProbeResult:
+            return ProbeResult(
+                addresses=("93.184.216.34",),
+                http_status=None,
+                headers={},
+                errors=("HTTPS posture request failed",),
+            )
+
+    failed_service = WebsiteAuditService(repository, probe=FailedRootProbe())
+    failed_result = failed_service.audit("https://example.test/", grant)
+    assert failed_result.checks["cookies"]["status"] == "not assessed"
+    repository.close()
