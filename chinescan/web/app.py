@@ -128,7 +128,14 @@ from chinescan.core.request_metrics import (
 )
 from chinescan.core.storage.postgres import PostgresRepository
 from chinescan.core.storage.sqlite import SQLiteRepository
-from chinescan.core.triage import extract_group_key, triage_finding
+from chinescan.core.triage import (
+    HONEST_SCOPE_STATEMENT,
+    extract_group_key,
+    infer_framework_hints,
+    not_covered_checklist,
+    summarize_triage_buckets,
+    triage_finding,
+)
 from chinescan.core.upload_sessions import UploadSessionError, UploadSessionManager
 from chinescan.integrations.artex.client import ArtexHealthClient, ArtexIntegrationError
 from chinescan.integrations.artex.models import ArtexAuditEvent, ArtexSyncState
@@ -311,11 +318,34 @@ class ScanSummaryResponse(BaseModel):
     coverage_gap_count: int = 0
 
 
+class NotCoveredItemResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    title: str
+    framework: str
+    commands: list[str] = Field(default_factory=list)
+    note: str
+    inferred: bool = False
+
+
+class TriageSummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worth_fixing: int = 0
+    verify_before_changing: int = 0
+    probably_low_risk: int = 0
+    not_covered: int = 0
+
+
 class ScanDetailResponse(ScanSummaryResponse):
     finding_ids: list[str]
     coverage: CoverageReport | None = None
     failures: dict[str, str] = Field(default_factory=dict)
     code_assessment: CodeAssessmentSummary | None = None
+    scope_statement: str = HONEST_SCOPE_STATEMENT
+    framework_hints: list[str] = Field(default_factory=list)
+    framework_hints_inferred: bool = False
+    not_covered: list[NotCoveredItemResponse] = Field(default_factory=list)
+    triage_summary: TriageSummaryResponse | None = None
 
 
 class TriagePatchSafetyResponse(BaseModel):
@@ -3634,16 +3664,30 @@ def create_app(
             raise HTTPException(status_code=404, detail="Scan not found.")
         with db_lock:
             raw = repository.get("scan", scan_id)
-        if raw is None:
-            raise HTTPException(status_code=404, detail="Scan not found.")
-        scan = Scan.model_validate(raw)
+            if raw is None:
+                raise HTTPException(status_code=404, detail="Scan not found.")
+            scan = Scan.model_validate(raw)
+            finding_records = [
+                record
+                for fid in scan.finding_ids
+                if (record := repository.get("finding", fid)) is not None
+            ]
+        coverage_dict = scan.coverage.model_dump(mode="json") if scan.coverage else None
+        hints, inferred = infer_framework_hints(scan.project_types, coverage_dict, finding_records)
+        checklist = not_covered_checklist(hints, inferred=inferred)
+        triage_summary = summarize_triage_buckets(finding_records, len(checklist))
         return _scan_summary(scan) | {
             "finding_ids": scan.finding_ids,
-            "coverage": scan.coverage.model_dump(mode="json") if scan.coverage else None,
+            "coverage": coverage_dict,
             "failures": scan.failures,
             "code_assessment": scan.code_assessment.model_dump(mode="json")
             if scan.code_assessment
             else None,
+            "scope_statement": HONEST_SCOPE_STATEMENT,
+            "framework_hints": hints,
+            "framework_hints_inferred": inferred,
+            "not_covered": checklist,
+            "triage_summary": triage_summary,
         }
 
     @application.get("/api/findings", response_model=FindingPageResponse)

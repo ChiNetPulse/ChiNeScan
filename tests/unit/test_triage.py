@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
@@ -13,8 +15,16 @@ from chinescan.core.models.common import (
     Severity,
 )
 from chinescan.core.models.finding import Finding
+from chinescan.core.models.investigation import CoverageReport, Scan
+from chinescan.core.orchestration.code_scan import detect_project
 from chinescan.core.organizations import OrganizationService
-from chinescan.core.triage import extract_group_key, triage_finding
+from chinescan.core.triage import (
+    HONEST_SCOPE_STATEMENT,
+    extract_group_key,
+    infer_framework_hints,
+    not_covered_checklist,
+    triage_finding,
+)
 from chinescan.web.app import create_app
 from chinescan.web.auth import (
     create_operator,
@@ -308,4 +318,128 @@ def test_api_finding_summary_and_detail_include_non_persisted_triage(tmp_path) -
     assert stored is not None
     assert "triage" not in stored
     assert stored["finding_id"] == finding.finding_id
+    app.state.repository.close()
+
+
+def test_detect_project_collects_framework_hints_additively(tmp_path) -> None:
+    (tmp_path / "pubspec.yaml").write_text("name: sample_app\n", encoding="utf-8")
+    (tmp_path / "package.json").write_text(
+        json.dumps({"dependencies": {"next": "15.0.0"}}), encoding="utf-8"
+    )
+    (tmp_path / "requirements.txt").write_text("fastapi==0.115.0\n", encoding="utf-8")
+    android_dir = tmp_path / "android" / "app" / "src" / "main"
+    android_dir.mkdir(parents=True)
+    (android_dir / "AndroidManifest.xml").write_text("<manifest/>", encoding="utf-8")
+    supabase_dir = tmp_path / "supabase" / "functions" / "hello"
+    supabase_dir.mkdir(parents=True)
+    (tmp_path / "supabase" / "config.toml").write_text("project_id = 'demo'\n", encoding="utf-8")
+    (supabase_dir / "index.ts").write_text("export {};\n", encoding="utf-8")
+
+    profile = detect_project(tmp_path)
+    assert "python" in profile.kinds
+    assert "node" in profile.kinds
+    assert set(profile.framework_hints) >= {
+        "android",
+        "fastapi",
+        "flutter",
+        "nextjs",
+        "node",
+        "python",
+        "supabase",
+    }
+
+
+def test_inferred_framework_hints_and_not_covered_checklist() -> None:
+    hints, inferred = infer_framework_hints(
+        ["node"],
+        {"examined": {"files_scanned": 3}},
+        [
+            {"rule_id": "DART-SENSITIVE-LOGGING", "location": "lib/main.dart"},
+            {"rule_id": "ANDROID-ALLOW-BACKUP", "location": "android/AndroidManifest.xml"},
+            {"rule_id": "DENO-SERVICE-ROLE-NO-AUTH", "location": "supabase/functions/fn/index.ts"},
+        ],
+    )
+    assert inferred is True
+    assert set(hints) == {"android", "flutter", "node", "supabase"}
+
+    checklist = not_covered_checklist([*hints, "fastapi"], inferred=inferred)
+    commands = [cmd for item in checklist for cmd in item["commands"]]
+    notes = " ".join(item["note"] for item in checklist)
+    assert "git ls-files -ci --exclude-standard" in commands
+    assert "gitleaks git ." in commands
+    assert "rotated" in notes
+    assert "flutter pub outdated" in commands
+    assert "npm audit" in commands
+    assert "pip-audit" in commands
+    assert "select tablename, rowsecurity from pg_tables where schemaname = 'public';" in commands
+    assert (
+        "select tablename, policyname, roles, cmd, qual, with_check "
+        "from pg_policies where schemaname = 'public';"
+    ) in commands
+    assert "rowsecurity = false" in notes
+
+
+def test_scan_detail_includes_scope_statement_hints_and_not_covered(tmp_path) -> None:
+    db_path = tmp_path / "scan_triage_api.sqlite3"
+    creds_path = tmp_path / "private" / "operator.json"
+    create_operator(creds_path, "scan@example.test", "safe local password")
+    os.environ["CHINESCAN_OPERATOR_CREDENTIAL_FILE"] = str(creds_path)
+    setup = create_app(db_path, creds_path, serve_frontend=False)
+    repo = setup.state.repository
+    OrganizationService(repo).ensure_operator(
+        operator_email(creds_path),
+        operator_auth_epoch(creds_path),
+        operator_identity_id(creds_path),
+    )
+    repo.bind_local_operator_context()
+
+    finding = Finding(
+        finding_id="f-scan-1",
+        title="Permissive RLS",
+        description="Policy allows all.",
+        severity=Severity.HIGH,
+        fingerprint="fp-scan-1",
+        category=FindingCategory.SAST,
+        confidence=Confidence.CONFIRMED,
+        verdict=FindingVerdict.CONFIRMED,
+        scanner="builtin-code",
+        rule_id="SUPABASE-POLICY-PERMISSIVE",
+        location="supabase/migrations/001.sql",
+    )
+    repo.save("finding", finding.finding_id, finding.model_dump(mode="json"))
+    now = datetime.now(UTC)
+    scan = Scan(
+        scan_id="scan-triage-1",
+        target_id="target-1",
+        scanner="builtin-code",
+        started_at=now,
+        finished_at=now,
+        status="complete",
+        project_types=["node"],
+        finding_ids=[finding.finding_id],
+        coverage=CoverageReport(
+            examined={"files_scanned": 1}, framework_hints=["supabase", "nextjs"]
+        ),
+    )
+    repo.save("scan", scan.scan_id, scan.model_dump(mode="json"))
+    repo.close()
+
+    app = create_app(db_path, creds_path, serve_frontend=False)
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "scan@example.test", "password": "safe local password"},
+        headers={"Origin": "http://127.0.0.1"},
+    )
+    headers = {"Origin": "http://127.0.0.1", "X-CSRF-Token": login.json()["csrf_token"]}
+
+    detail = client.get(f"/api/scans/{scan.scan_id}", headers=headers)
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["scope_statement"] == HONEST_SCOPE_STATEMENT
+    assert body["framework_hints"] == ["nextjs", "supabase"]
+    assert body["framework_hints_inferred"] is False
+    assert body["triage_summary"]["worth_fixing"] == 1
+    assert body["triage_summary"]["not_covered"] == len(body["not_covered"])
+    assert any("gitleaks git ." in item["commands"] for item in body["not_covered"])
     app.state.repository.close()

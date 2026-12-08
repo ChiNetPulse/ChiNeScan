@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
+
+HONEST_SCOPE_STATEMENT = (
+    "No critical findings does not mean the application is secure. This scan only covered the "
+    "files provided and its built-in rules; server-side authorization, row-level security, "
+    "deployed configuration and dependencies were not verified."
+)
 
 TriageBucket = Literal["worth_fixing", "verify_before_changing", "probably_low_risk"]
 
@@ -507,3 +513,155 @@ def extract_group_key(finding: Mapping[str, Any]) -> dict[str, str]:
         "file": normalized or "unknown",
         "edge_function": edge_function,
     }
+
+
+def infer_framework_hints(
+    project_types: Sequence[str],
+    coverage: Mapping[str, Any] | None,
+    findings: Sequence[Mapping[str, Any]],
+) -> tuple[list[str], bool]:
+    """Return (framework_hints, inferred) from stored coverage or fallback inference."""
+    stored = coverage.get("framework_hints") if isinstance(coverage, Mapping) else None
+    if isinstance(stored, Sequence) and not isinstance(stored, (str, bytes)):
+        cleaned = sorted({str(item).strip().casefold() for item in stored if str(item).strip()})
+        if cleaned:
+            return cleaned, False
+
+    inferred: set[str] = {
+        str(kind).strip().casefold() for kind in project_types if str(kind).strip()
+    }
+    for finding in findings:
+        rule_id = str(finding.get("rule_id") or "").strip().upper()
+        path = _extract_path(finding).replace("\\", "/").casefold()
+        tags = {str(tag).strip().casefold() for tag in (finding.get("tags") or [])}
+        excerpt = str(finding.get("code_excerpt") or "").casefold()
+
+        if path.endswith(".dart") or "pubspec.yaml" in path or rule_id.startswith("DART-"):
+            inferred.add("flutter")
+        if (
+            "androidmanifest.xml" in path
+            or "network_security_config.xml" in path
+            or "/android/" in path
+            or path.startswith("android/")
+            or rule_id.startswith("ANDROID-")
+        ):
+            inferred.add("android")
+        if (
+            "supabase/" in path
+            or "/migrations/" in path
+            or path.startswith("migrations/")
+            or rule_id.startswith(("SUPABASE-", "DENO-"))
+        ):
+            inferred.add("supabase")
+        if "next.config." in path or rule_id == "NEXT-PUBLIC-SECRET" or "nextjs" in tags:
+            inferred.add("nextjs")
+        if "fastapi" in tags or "fastapi" in excerpt or "fastapi" in path:
+            inferred.add("fastapi")
+
+    return sorted(inferred), True
+
+
+def not_covered_checklist(
+    framework_hints: Sequence[str],
+    *,
+    inferred: bool = False,
+) -> list[dict[str, Any]]:
+    """Build the 'Not covered by this scan' checklist with copyable commands."""
+    hints = {str(hint).strip().casefold() for hint in framework_hints if str(hint).strip()}
+    items: list[dict[str, Any]] = [
+        {
+            "id": "git-tracked-ignored",
+            "title": "Check for tracked files that are also in .gitignore",
+            "framework": "git",
+            "commands": ["git ls-files -ci --exclude-standard"],
+            "note": (
+                "Files committed before .gitignore was updated remain in the repository and "
+                "must be explicitly untracked."
+            ),
+            "inferred": False,
+        },
+        {
+            "id": "git-history-secrets",
+            "title": "Scan full git history for leaked secrets",
+            "framework": "git",
+            "commands": ["gitleaks git ."],
+            "note": (
+                "If a secret is found in history it must be rotated; deleting the file is not "
+                "enough."
+            ),
+            "inferred": False,
+        },
+    ]
+
+    if "flutter" in hints:
+        items.append(
+            {
+                "id": "flutter-deps",
+                "title": "Check outdated and vulnerable Flutter/Dart packages",
+                "framework": "flutter",
+                "commands": ["flutter pub outdated"],
+                "note": "Lockfile dependencies and transitive Dart packages are not audited.",
+                "inferred": inferred,
+            }
+        )
+    if "node" in hints or "nextjs" in hints:
+        items.append(
+            {
+                "id": "node-audit",
+                "title": "Audit Node.js / Next.js dependencies",
+                "framework": "nextjs" if "nextjs" in hints else "node",
+                "commands": ["npm audit"],
+                "note": "Installed npm packages and lockfile advisories were not verified live.",
+                "inferred": inferred,
+            }
+        )
+    if "python" in hints or "fastapi" in hints:
+        items.append(
+            {
+                "id": "python-audit",
+                "title": "Audit Python / FastAPI dependencies",
+                "framework": "fastapi" if "fastapi" in hints else "python",
+                "commands": ["pip-audit"],
+                "note": "Python environment packages and lockfile advisories were not verified.",
+                "inferred": inferred,
+            }
+        )
+    if "supabase" in hints:
+        items.append(
+            {
+                "id": "supabase-rls",
+                "title": "Verify live Supabase RLS tables and policies in SQL editor",
+                "framework": "supabase",
+                "commands": [
+                    "select tablename, rowsecurity from pg_tables where schemaname = 'public';",
+                    (
+                        "select tablename, policyname, roles, cmd, qual, with_check "
+                        "from pg_policies where schemaname = 'public';"
+                    ),
+                ],
+                "note": (
+                    "Rows with rowsecurity = false or a policy whose qual/with_check is just "
+                    '"true" need review.'
+                ),
+                "inferred": inferred,
+            }
+        )
+    return items
+
+
+def summarize_triage_buckets(
+    findings: Sequence[Mapping[str, Any]],
+    not_covered_count: int,
+) -> dict[str, int]:
+    """Return counts for the four-bucket scan summary."""
+    counts = {
+        "worth_fixing": 0,
+        "verify_before_changing": 0,
+        "probably_low_risk": 0,
+        "not_covered": not_covered_count,
+    }
+    for finding in findings:
+        bucket = str(triage_finding(finding)["bucket"])
+        if bucket in counts:
+            counts[bucket] += 1
+    return counts

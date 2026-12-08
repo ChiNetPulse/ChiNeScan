@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 import time
 import uuid
@@ -141,6 +142,7 @@ class ProjectProfile:
     files_scanned: int = 0
     bytes_scanned: int = 0
     deadline_at: float | None = None
+    framework_hints: tuple[str, ...] = ()
 
 
 class FindingScanner(Protocol):
@@ -172,6 +174,7 @@ def detect_project(
         raise ScannerError("Code scan target changed to a link or reparse point.")
 
     kinds: set[str] = set()
+    framework_hints: set[str] = set()
     sources: list[Path] = []
 
     def walk_error(_: OSError) -> None:
@@ -245,6 +248,7 @@ def detect_project(
             kinds.add("python")
         if "package.json" in names or "package-lock.json" in names:
             kinds.add("node")
+        _collect_framework_hints(current, root, names, dirnames, framework_hints)
         for name in sorted(filenames):
             if control is not None:
                 control.check_cancelled()  # type: ignore[attr-defined]
@@ -328,7 +332,72 @@ def detect_project(
         files_scanned=len(sources),
         bytes_scanned=total_bytes,
         deadline_at=deadline,
+        framework_hints=tuple(sorted(framework_hints)),
     )
+
+
+def _collect_framework_hints(
+    current: Path,
+    root: Path,
+    names: set[str],
+    dirnames: list[str],
+    hints: set[str],
+) -> None:
+    lower_names = {name.casefold(): name for name in names}
+    lower_dirs = {name.casefold() for name in dirnames}
+    rel_parts = {part.casefold() for part in current.relative_to(root).parts}
+
+    if (
+        "pyproject.toml" in lower_names
+        or "requirements.txt" in lower_names
+        or "setup.py" in lower_names
+    ):
+        hints.add("python")
+    if "package.json" in lower_names or "package-lock.json" in lower_names:
+        hints.add("node")
+    if "pubspec.yaml" in lower_names:
+        hints.add("flutter")
+    if "androidmanifest.xml" in lower_names:
+        hints.add("android")
+    if (
+        "supabase" in lower_dirs
+        or "supabase" in rel_parts
+        or (
+            current.name.casefold() == "migrations"
+            and any(name.endswith(".sql") for name in lower_names)
+        )
+    ):
+        hints.add("supabase")
+    if any(name.startswith("next.config.") for name in lower_names):
+        hints.add("nextjs")
+    if "package.json" in lower_names:
+        try:
+            raw_pkg = (current / lower_names["package.json"]).read_bytes()[:256_000]
+            pkg = json.loads(raw_pkg.decode("utf-8", errors="replace"))
+            if isinstance(pkg, dict):
+                raw_deps = pkg.get("dependencies")
+                raw_dev = pkg.get("devDependencies")
+                deps: dict[str, object] = {}
+                if isinstance(raw_deps, dict):
+                    deps.update(raw_deps)
+                if isinstance(raw_dev, dict):
+                    deps.update(raw_dev)
+                if "next" in deps:
+                    hints.add("nextjs")
+        except (OSError, ValueError):
+            pass
+    for req_name in ("pyproject.toml", "requirements.txt"):
+        if req_name in lower_names:
+            try:
+                text = (
+                    (current / lower_names[req_name])
+                    .read_bytes()[:256_000]
+                    .decode("utf-8", errors="replace")
+                )
+                if re.search(r"(?<![a-z0-9_-])fastapi(?![a-z0-9_-])", text, re.IGNORECASE):
+                    hints.add("fastapi")
+            except OSError:
+                pass
 
 
 def _record_exclusion(
@@ -761,6 +830,7 @@ def _coverage_for_project(
             language: _language_rule_coverage(language) for language in sorted(languages_detected)
         },
         not_assessed=[*_NOT_ASSESSED, _offline_advisory_coverage_note()],
+        framework_hints=list(profile.framework_hints),
     )
 
 
