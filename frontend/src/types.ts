@@ -25,9 +25,37 @@ export type Scan = {
   verdict?: 'leads_found' | 'no_matches_with_gaps' | 'no_matches_in_scope' | 'scan_failed' | null;
   coverage_gap_count?: number;
   finding_ids?: string[];
-  coverage?: { examined: Record<string, number>; excluded?: Record<string, number>; gaps: Array<{ code: string; reason: string; count: number }>; languages_detected?: Record<string, number> | null; files_scanned_by_language?: Record<string, number> | null; language_analyzer_status?: Record<string, string> | null; not_assessed?: string[] } | null;
+  coverage?: { examined: Record<string, number>; excluded?: Record<string, number>; gaps: Array<{ code: string; reason: string; count: number }>; languages_detected?: Record<string, number> | null; files_scanned_by_language?: Record<string, number> | null; language_analyzer_status?: Record<string, string> | null; not_assessed?: string[]; framework_hints?: string[] } | null;
   code_assessment?: { files_scanned: number; files_excluded: number; excluded_paths: string[]; vibe_coding_risk?: CodePatternRisk | null } | null;
   failures?: Record<string, string>;
+  scope_statement?: string;
+  framework_hints?: string[];
+  framework_hints_inferred?: boolean;
+  not_covered?: NotCoveredItem[];
+  triage_summary?: TriageSummary | null;
+};
+export type TriageBucket = 'worth_fixing' | 'verify_before_changing' | 'probably_low_risk';
+export type FindingTriage = {
+  bucket: TriageBucket;
+  reasons: string[];
+  verify_first: string;
+  patch_safety: { safe_to_apply_blindly: boolean; reason: string };
+  file?: string;
+  edge_function?: string;
+};
+export type NotCoveredItem = {
+  id: string;
+  title: string;
+  framework: string;
+  commands: string[];
+  note: string;
+  inferred?: boolean;
+};
+export type TriageSummary = {
+  worth_fixing: number;
+  verify_before_changing: number;
+  probably_low_risk: number;
+  not_covered: number;
 };
 export type Finding = {
   finding_id: string;
@@ -61,6 +89,7 @@ export type Finding = {
   verification_step?: string | null;
   why_not_higher?: string | null;
   what_would_raise_it?: string | null;
+  triage?: FindingTriage | null;
 };
 
 export type WebsiteAuditResult = {

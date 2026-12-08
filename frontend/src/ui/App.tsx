@@ -10,6 +10,7 @@ import type {
   Overview,
   Page,
   Scan,
+  TriageBucket,
 } from '../types';
 import { AccountSecurityWorkspace } from './AccountSecurityWorkspace';
 import { CasesWorkspace } from './CasesWorkspace';
@@ -514,8 +515,43 @@ function ScanTable({ data, page, onPage, onOpen }: { data: Page<Scan> | null; pa
   return <section className="panel table-panel"><div className="panel-heading"><div><h2>Assessment records</h2><p>{data.total} stored scans. Matches are leads rather than proof; no matches do not prove safety.</p></div><span className="data-chip">Local database</span></div>{data.items.length ? <><div className="table-scroll"><table><thead><tr><th>SCAN ID</th><th>ASSESSMENT</th><th>STARTED</th><th>FINISHED</th><th>FINDINGS</th><th>VERDICT</th><th>GAPS</th><th>STATUS</th></tr></thead><tbody>{data.items.map((scan) => <tr data-glass role="button" aria-label={`Open scan ${scan.scan_id}`} key={scan.scan_id} onClick={() => onOpen(scan.scan_id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(scan.scan_id); } }}><td className="mono">{scan.scan_id}</td><td>{scan.project_types.join(', ') || scan.scanner}</td><td>{dateOf(scan.started_at)}</td><td>{dateOf(scan.finished_at)}</td><td>{scan.finding_count}</td><td>{scan.verdict ?? '—'}</td><td>{scan.coverage_gap_count ?? 0}</td><td><Status status={scan.status}/></td></tr>)}</tbody></table></div><Pagination total={data.total} page={page} onPage={onPage}/></> : <Empty title="No scan records" text="Run an assessment from the local CLI to see it here."/>}</section>;
 }
 
+const TRIAGE_BUCKET_LABELS: Record<TriageBucket, string> = {
+  worth_fixing: 'Worth fixing',
+  verify_before_changing: 'Verify before changing',
+  probably_low_risk: 'Probably low risk',
+};
+
 function FindingTable({ data, page, onPage, onOpen }: { data: Page<Finding> | null; page: number; onPage: (page: number) => void; onOpen: (id: string) => void }) {
+  const [bucketFilter, setBucketFilter] = useState<'all' | TriageBucket>('all');
+  const [showRaw, setShowRaw] = useState(false);
   if (!data) return <div className="skeleton-card"/>;
+  const visibleItems = showRaw || bucketFilter === 'all'
+    ? data.items
+    : data.items.filter((item) => item.triage?.bucket === bucketFilter);
+
+  const grouped: Array<{ key: string; label: string; items: Finding[] }> = [];
+  if (!showRaw) {
+    const byKey = new Map<string, { key: string; label: string; items: Finding[] }>();
+    for (const item of visibleItems) {
+      const edgeFn = item.triage?.edge_function;
+      const file = item.triage?.file ?? item.entry_point?.file ?? item.location ?? 'unknown';
+      const key = edgeFn ? `edge:${edgeFn}` : `file:${file}`;
+      const label = edgeFn ? `Supabase function: ${edgeFn} (${file})` : file;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        const entry = { key, label, items: [item] };
+        byKey.set(key, entry);
+        grouped.push(entry);
+      }
+    }
+  } else {
+    for (const item of visibleItems) {
+      grouped.push({ key: item.finding_id, label: '', items: [item] });
+    }
+  }
+
   const emptyTitle = data.total === 0 ? 'No matching finding records' : 'No finding records on this page';
   const emptyText = data.total > 0
     ? 'The current page has no rows; use the page controls to review matching results.'
@@ -524,7 +560,17 @@ function FindingTable({ data, page, onPage, onOpen }: { data: Page<Finding> | nu
       : data.total_stored !== undefined
         ? `${data.total_stored} records are stored, but none match the active filters. Change the filters to review them.`
         : 'No rows match the active filters. The total stored count is unavailable for this response.';
-  return <section className="panel table-panel"><div className="panel-heading"><div><h2>Finding records</h2><p>{data.total_stored ?? 'Unknown'} total stored · {data.total} matching active filters · {data.items.length} on this page</p></div><span className="data-chip">Reviewed evidence</span></div>{data.items.length ? <><div className="table-scroll"><table><thead><tr><th>FINDING</th><th>SEVERITY</th><th>CATEGORY</th><th>SCANNER</th><th>RULE</th></tr></thead><tbody>{data.items.map((item) => <tr data-glass role="button" aria-label={`Open finding ${item.title}`} key={item.finding_id} onClick={() => onOpen(item.finding_id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(item.finding_id); } }}><td><span className="finding-dot"/><strong>{item.title}</strong><small className="sub-id">{item.finding_id.slice(0, 12)}</small></td><td><SeverityPill severity={item.severity}/></td><td>{item.category}</td><td>{item.scanner}</td><td className="mono">{item.rule_id}</td></tr>)}</tbody></table></div><Pagination total={data.total} page={page} onPage={onPage}/></> : <Empty title={emptyTitle} text={emptyText}/>}</section>;
+  return <section className="panel table-panel"><div className="panel-heading"><div><h2>Finding records</h2><p>{data.total_stored ?? 'Unknown'} total stored · {data.total} matching active filters · {visibleItems.length} shown</p></div><div className="project-actions"><label>Triage bucket <select aria-label="Triage bucket filter" value={bucketFilter} disabled={showRaw} onChange={(event) => setBucketFilter(event.target.value as 'all' | TriageBucket)}><option value="all">All buckets</option><option value="worth_fixing">Worth fixing</option><option value="verify_before_changing">Verify before changing</option><option value="probably_low_risk">Probably low risk</option></select></label><label className="security-assertion"><input type="checkbox" checked={showRaw} onChange={(event) => setShowRaw(event.target.checked)} /> Show raw findings</label></div></div>{visibleItems.length ? <><div className="table-scroll"><table><thead><tr><th>FINDING</th><th>SEVERITY</th><th>TRIAGE</th><th>CATEGORY</th><th>SCANNER</th><th>RULE</th></tr></thead><tbody>{grouped.flatMap((group) => {
+    const rows: React.ReactNode[] = [];
+    if (!showRaw && group.items.length > 1) {
+      rows.push(<tr key={`group-${group.key}`} className="group-header-row"><td colSpan={6}><strong className="mono">{group.label}</strong> · {group.items.length} findings</td></tr>);
+    }
+    for (const item of group.items) {
+      const bucket = item.triage?.bucket;
+      rows.push(<tr data-glass role="button" aria-label={`Open finding ${item.title}`} key={item.finding_id} onClick={() => onOpen(item.finding_id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(item.finding_id); } }}><td><span className="finding-dot"/><strong>{item.title}</strong><small className="sub-id">{item.finding_id.slice(0, 12)}</small></td><td><SeverityPill severity={item.severity}/></td><td>{bucket ? <span className={`severity-pill ${bucket === 'worth_fixing' ? 'high' : bucket === 'verify_before_changing' ? 'medium' : 'info'}`}>{TRIAGE_BUCKET_LABELS[bucket]}</span> : '—'}</td><td>{item.category}</td><td>{item.scanner}</td><td className="mono">{item.rule_id}</td></tr>);
+    }
+    return rows;
+  })}</tbody></table></div><Pagination total={data.total} page={page} onPage={onPage}/></> : <Empty title={emptyTitle} text={emptyText}/>}</section>;
 }
 
 function DetailPanel({ detail, kind, onClose, onCreateCase, onOpenFinding, onRefreshScan, onUnauthorized }: { detail: Scan | Finding | null; kind: 'scan' | 'finding'; onClose: () => void; onCreateCase: (id: string) => void; onOpenFinding: (id: string) => void; onRefreshScan: (id: string) => Promise<void>; onUnauthorized: () => void }) {
@@ -542,6 +588,15 @@ function ScanDetail({ scan, onCreateCase, onOpenFinding, onRefreshScan, onUnauth
   const [exportError, setExportError] = useState('');
   const [exporting, setExporting] = useState('');
   const [previewInfo, setPreviewInfo] = useState('');
+  const [copiedCmd, setCopiedCmd] = useState('');
+  async function copyCommand(command: string) {
+    try {
+      await navigator.clipboard?.writeText(command);
+      setCopiedCmd(command);
+    } catch {
+      setCopiedCmd('');
+    }
+  }
   async function downloadReport(format: 'json' | 'full-json' | 'markdown') {
     setExportError('');
     setExporting(format);
@@ -639,6 +694,31 @@ function ScanDetail({ scan, onCreateCase, onOpenFinding, onRefreshScan, onUnauth
       {scan.coverage?.languages_detected && <><h4>Language coverage</h4><ul>{Object.entries(scan.coverage.languages_detected).map(([language, detected]) => <li key={language}>{language}: {detected} detected; {scan.coverage?.files_scanned_by_language?.[language] ?? 0} scanned; {scan.coverage?.language_analyzer_status?.[language] ?? 'analyzer status unavailable'}</li>)}</ul></>}
       {!!scan.coverage?.not_assessed?.length && <><h4>Not assessed</h4><ul>{scan.coverage.not_assessed.map((item) => <li key={item}>{item}</li>)}</ul></>}
     </section>
+    {scan.scope_statement && <section className="evidence-section" aria-label="Scope statement">
+      <h3>Scope statement</h3>
+      <p className="evidence-note">{scan.scope_statement}</p>
+    </section>}
+    {scan.triage_summary && <section className="evidence-section" aria-label="Triage summary">
+      <h3>Triage summary</h3>
+      <dl>
+        <DetailValue label="Worth fixing">{scan.triage_summary.worth_fixing}</DetailValue>
+        <DetailValue label="Verify before changing">{scan.triage_summary.verify_before_changing}</DetailValue>
+        <DetailValue label="Probably low risk">{scan.triage_summary.probably_low_risk}</DetailValue>
+        <DetailValue label="Not covered">{scan.triage_summary.not_covered}</DetailValue>
+      </dl>
+    </section>}
+    {!!scan.not_covered?.length && <section className="evidence-section" aria-label="Not covered by this scan">
+      <h3>Not covered by this scan</h3>
+      {!!scan.framework_hints?.length && <p className="evidence-note">Framework hints: {scan.framework_hints.join(', ')}{scan.framework_hints_inferred ? ' (inferred from scan findings)' : ''}</p>}
+      <ul>{scan.not_covered.map((item) => <li key={item.id}>
+        <strong>{item.title}</strong> ({item.framework}{item.inferred ? ', inferred' : ''})
+        <p>{item.note}</p>
+        {item.commands.map((cmd) => <div key={cmd}>
+          <pre className="evidence-text">{cmd}</pre>
+          <button type="button" className="secondary-button" onClick={() => void copyCommand(cmd)}>{copiedCmd === cmd ? 'Copied' : 'Copy command'}</button>
+        </div>)}
+      </li>)}</ul>
+    </section>}
     {!!scan.finding_count && <section className="evidence-section">
       <h3>Persisted findings</h3>
       <p>{scan.finding_count} scan-linked finding IDs. Showing up to 20 links; use the paged findings view for individual records or the JSONL download for complete streamed retrieval.</p>
@@ -663,7 +743,7 @@ function ScanDetail({ scan, onCreateCase, onOpenFinding, onRefreshScan, onUnauth
     <div className="evidence-note">Target paths and raw scan payloads are hidden in this dashboard view.</div>
   </div>;
 }
-function FindingDetail({ finding }: { finding: Finding }) { const explanation = finding.explanation; return <div className="detail-body"><div className="detail-id">FINDING ID<span className="mono">{finding.finding_id}</span></div><h3 className="finding-title">{finding.title}</h3><SeverityPill severity={finding.severity}/><p className="evidence-note">{finding.verdict ?? 'lead'} verdict · {finding.confidence} confidence is a heuristic category, not a probability or proof of exploitability.</p><dl><DetailValue label="Category">{finding.category}</DetailValue><DetailValue label="Confidence">{finding.confidence}</DetailValue><DetailValue label="Scanner">{finding.scanner}</DetailValue><DetailValue label="Rule">{finding.rule_id}</DetailValue><DetailValue label="Contributing rules">{finding.contributing_rule_ids?.join(', ') || finding.rule_id}</DetailValue>{finding.location && <DetailValue label="Location"><span className="mono evidence-text">{finding.location}</span></DetailValue>}{finding.exposure && <DetailValue label="Exposure">{finding.exposure}</DetailValue>}{explanation?.classification_policy_version && <DetailValue label="Classification policy">{explanation.classification_policy_version}</DetailValue>}{finding.cwe_ids?.length ? <DetailValue label="CWE">{finding.cwe_ids.join(', ')}</DetailValue> : null}</dl>{(finding.entry_point || finding.source_location || finding.sink_location) && <section className="evidence-section"><h3>Reachability evidence</h3>{finding.entry_point && <p>Entry point: <span className="mono">{finding.entry_point.file}:{finding.entry_point.line}</span></p>}{finding.source_location && <div>Source: <span className="mono">{finding.source_location.file}:{finding.source_location.line}</span>{finding.source_location.excerpt && <pre className="evidence-text">{finding.source_location.excerpt}</pre>}</div>}{finding.sink_location && <div>Sink: <span className="mono">{finding.sink_location.file}:{finding.sink_location.line}</span>{finding.sink_location.excerpt && <pre className="evidence-text">{finding.sink_location.excerpt}</pre>}</div>}</section>}{finding.description && <section className="evidence-section"><h3>What the scanner saw</h3><p className="evidence-text">{finding.description}</p></section>}{finding.code_excerpt && <section className="evidence-section"><h3>Relevant code (secrets redacted)</h3><pre className="evidence-text">{finding.code_excerpt}</pre></section>}{explanation ? <><ExplanationList title="Why it matched" text={explanation.match_reason}/><ExplanationList title="Established by the source" items={explanation.established}/><ExplanationList title="Inferred, not verified" items={explanation.inferred}/><ExplanationList title="Why this severity" text={explanation.severity_rationale}/><ExplanationList title="Why this confidence" text={explanation.confidence_rationale}/><ExplanationList title="Exposure basis" text={explanation.exposure_rationale}/><ExplanationList title="What would need to be true for harm" items={explanation.attack_prerequisites}/><ExplanationList title="Possible impact if those conditions hold" text={explanation.conditional_impact}/><ExplanationList title="What to check next" items={explanation.verification_steps}/><ExplanationList title="False-positive considerations" items={explanation.false_positive_considerations}/><ExplanationList title="Analysis limitations" items={explanation.limitations}/></> : <section className="evidence-section"><h3>Explanation unavailable</h3><p>This is a legacy finding. The original analysis did not store a versioned rationale, so no historical evidence or severity explanation is inferred.</p></section>}{finding.remediation && <section className="evidence-section"><h3>Remediation guidance</h3><p className="evidence-text">{finding.remediation}</p>{explanation?.remediation_rationale && <small>{explanation.remediation_rationale}</small>}</section>}<ExplanationList title="Exploitability conditions" items={finding.exploitability_conditions}/><ExplanationList title="Controls considered" items={finding.controls_considered}/><ExplanationList title="Project impact" text={finding.project_impact}/><ExplanationList title="Why not higher" text={finding.why_not_higher}/><ExplanationList title="What would raise it" text={finding.what_would_raise_it}/>{(finding.remediation_before || finding.remediation_after) && <section className="evidence-section"><h3>Patch for observed code</h3>{finding.remediation_before && <><strong>Before</strong><pre className="evidence-text">{finding.remediation_before}</pre></>}{finding.remediation_after && <><strong>After</strong><pre className="evidence-text">{finding.remediation_after}</pre></>}{finding.verification_step && <p>Verify: {finding.verification_step}</p>}</section>}{finding.tags?.length ? <section className="evidence-section"><h3>Tags</h3><div className="tag-list">{finding.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></section> : null}<div className="evidence-note">Source and evidence are rendered as text. Values are redacted before the browser receives them.</div></div>; }
+function FindingDetail({ finding }: { finding: Finding }) { const explanation = finding.explanation; const triage = finding.triage; return <div className="detail-body"><div className="detail-id">FINDING ID<span className="mono">{finding.finding_id}</span></div><h3 className="finding-title">{finding.title}</h3><SeverityPill severity={finding.severity}/>{triage && <section className="evidence-section" aria-label="Triage guidance"><h3>Triage: {TRIAGE_BUCKET_LABELS[triage.bucket]}</h3><ul>{triage.reasons.map((reason, index) => <li key={`reason-${index}`}>{reason}</li>)}</ul><p><strong>Verify first:</strong> {triage.verify_first}</p>{!triage.patch_safety.safe_to_apply_blindly && <div className="alert-error" role="alert"><strong>Do not apply this patch blindly</strong><p>{triage.patch_safety.reason}</p></div>}</section>}<p className="evidence-note">{finding.verdict ?? 'lead'} verdict · {finding.confidence} confidence is a heuristic category, not a probability or proof of exploitability.</p><dl><DetailValue label="Category">{finding.category}</DetailValue><DetailValue label="Confidence">{finding.confidence}</DetailValue><DetailValue label="Scanner">{finding.scanner}</DetailValue><DetailValue label="Rule">{finding.rule_id}</DetailValue><DetailValue label="Contributing rules">{finding.contributing_rule_ids?.join(', ') || finding.rule_id}</DetailValue>{finding.location && <DetailValue label="Location"><span className="mono evidence-text">{finding.location}</span></DetailValue>}{finding.exposure && <DetailValue label="Exposure">{finding.exposure}</DetailValue>}{explanation?.classification_policy_version && <DetailValue label="Classification policy">{explanation.classification_policy_version}</DetailValue>}{finding.cwe_ids?.length ? <DetailValue label="CWE">{finding.cwe_ids.join(', ')}</DetailValue> : null}</dl>{(finding.entry_point || finding.source_location || finding.sink_location) && <section className="evidence-section"><h3>Reachability evidence</h3>{finding.entry_point && <p>Entry point: <span className="mono">{finding.entry_point.file}:{finding.entry_point.line}</span></p>}{finding.source_location && <div>Source: <span className="mono">{finding.source_location.file}:{finding.source_location.line}</span>{finding.source_location.excerpt && <pre className="evidence-text">{finding.source_location.excerpt}</pre>}</div>}{finding.sink_location && <div>Sink: <span className="mono">{finding.sink_location.file}:{finding.sink_location.line}</span>{finding.sink_location.excerpt && <pre className="evidence-text">{finding.sink_location.excerpt}</pre>}</div>}</section>}{finding.description && <section className="evidence-section"><h3>What the scanner saw</h3><p className="evidence-text">{finding.description}</p></section>}{finding.code_excerpt && <section className="evidence-section"><h3>Relevant code (secrets redacted)</h3><pre className="evidence-text">{finding.code_excerpt}</pre></section>}{explanation ? <><ExplanationList title="Why it matched" text={explanation.match_reason}/><ExplanationList title="Established by the source" items={explanation.established}/><ExplanationList title="Inferred, not verified" items={explanation.inferred}/><ExplanationList title="Why this severity" text={explanation.severity_rationale}/><ExplanationList title="Why this confidence" text={explanation.confidence_rationale}/><ExplanationList title="Exposure basis" text={explanation.exposure_rationale}/><ExplanationList title="What would need to be true for harm" items={explanation.attack_prerequisites}/><ExplanationList title="Possible impact if those conditions hold" text={explanation.conditional_impact}/><ExplanationList title="What to check next" items={explanation.verification_steps}/><ExplanationList title="False-positive considerations" items={explanation.false_positive_considerations}/><ExplanationList title="Analysis limitations" items={explanation.limitations}/></> : <section className="evidence-section"><h3>Explanation unavailable</h3><p>This is a legacy finding. The original analysis did not store a versioned rationale, so no historical evidence or severity explanation is inferred.</p></section>}{finding.remediation && <section className="evidence-section"><h3>Remediation guidance</h3><p className="evidence-text">{finding.remediation}</p>{explanation?.remediation_rationale && <small>{explanation.remediation_rationale}</small>}</section>}<ExplanationList title="Exploitability conditions" items={finding.exploitability_conditions}/><ExplanationList title="Controls considered" items={finding.controls_considered}/><ExplanationList title="Project impact" text={finding.project_impact}/><ExplanationList title="Why not higher" text={finding.why_not_higher}/><ExplanationList title="What would raise it" text={finding.what_would_raise_it}/>{(finding.remediation_before || finding.remediation_after) && <section className="evidence-section"><h3>Patch for observed code</h3>{finding.remediation_before && <><strong>Before</strong><pre className="evidence-text">{finding.remediation_before}</pre></>}{finding.remediation_after && <><strong>After</strong><pre className="evidence-text">{finding.remediation_after}</pre></>}{finding.verification_step && <p>Verify: {finding.verification_step}</p>}</section>}{finding.tags?.length ? <section className="evidence-section"><h3>Tags</h3><div className="tag-list">{finding.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></section> : null}<div className="evidence-note">Source and evidence are rendered as text. Values are redacted before the browser receives them.</div></div>; }
 function ExplanationList({ title, text, items }: { title: string; text?: string | null; items?: string[] }) { if (!text && !items?.length) return null; return <section className="evidence-section"><h3>{title}</h3>{text && <p className="evidence-text">{text}</p>}{items?.length ? <ul className="explanation-list">{items.map((item, index) => <li key={`${title}-${index}`}>{item}</li>)}</ul> : null}</section>; }
 function DetailValue({ label, children }: { label: string; children: React.ReactNode }) { return <div className="detail-value"><dt>{label}</dt><dd>{children}</dd></div>; }
 function Status({ status }: { status: string }) { const tone = status === 'complete' ? 'green' : status === 'partial' ? 'amber' : 'neutral'; return <span className={`status ${tone}`}><i/>{status}</span>; }
