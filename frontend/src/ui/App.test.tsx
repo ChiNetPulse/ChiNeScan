@@ -299,4 +299,131 @@ describe('dashboard authentication and overview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
     expect(await screen.findByText('Password reset. You can now sign in with the new password.')).toBeInTheDocument();
   });
+
+  it('renders scan triage summary, not-covered checklist, finding bucket filter/grouping, and patch safety notice', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const findingsList = [
+      {
+        finding_id: 'f-1',
+        title: 'Edge function missing auth',
+        severity: 'high',
+        category: 'sast',
+        confidence: 'possible',
+        verdict: 'lead',
+        scanner: 'builtin-code',
+        rule_id: 'DENO-SERVICE-ROLE-NO-AUTH',
+        triage: {
+          bucket: 'worth_fixing',
+          reasons: ['Production API route or Supabase control finding.'],
+          verify_first: 'Does this function verify the caller JWT?',
+          patch_safety: { safe_to_apply_blindly: false, reason: 'Verify auth flow before editing.' },
+          file: 'supabase/functions/orders/index.ts',
+          edge_function: 'orders',
+        },
+      },
+      {
+        finding_id: 'f-2',
+        title: 'Internal error details exposed',
+        severity: 'medium',
+        category: 'sast',
+        confidence: 'possible',
+        verdict: 'lead',
+        scanner: 'builtin-code',
+        rule_id: 'VERBOSE-ERROR-EXPOSURE',
+        triage: {
+          bucket: 'worth_fixing',
+          reasons: ['Returning internal error details leaks context.'],
+          verify_first: 'Return a generic error message and keep the same status code.',
+          patch_safety: { safe_to_apply_blindly: false, reason: 'Preserve HTTP status code.' },
+          file: 'supabase/functions/orders/index.ts',
+          edge_function: 'orders',
+        },
+      },
+      {
+        finding_id: 'f-3',
+        title: 'Placeholder key in test',
+        severity: 'low',
+        category: 'secrets',
+        confidence: 'low',
+        verdict: 'lead',
+        scanner: 'builtin-code',
+        rule_id: 'HARDCODED-CREDENTIAL',
+        triage: {
+          bucket: 'probably_low_risk',
+          reasons: ['Path indicates non-production code (tests).'],
+          verify_first: 'Confirm this is test-only.',
+          patch_safety: { safe_to_apply_blindly: false, reason: 'Automated findings require verification.' },
+          file: 'tests/auth.test.ts',
+          edge_function: '',
+        },
+      },
+    ];
+    const scanDetail = {
+      scan_id: 'scan-triage-ui',
+      started_at: '2026-12-08T10:00:00Z',
+      finished_at: '2026-12-08T10:01:00Z',
+      status: 'complete',
+      scanner: 'builtin-code',
+      project_types: ['node'],
+      finding_count: 3,
+      finding_ids: ['f-1', 'f-2', 'f-3'],
+      scope_statement: 'No critical findings does not mean the application is secure.',
+      framework_hints: ['supabase'],
+      framework_hints_inferred: false,
+      triage_summary: { worth_fixing: 2, verify_before_changing: 0, probably_low_risk: 1, not_covered: 1 },
+      not_covered: [
+        {
+          id: 'git-history-secrets',
+          title: 'Scan full git history for leaked secrets',
+          framework: 'git',
+          commands: ['gitleaks git .'],
+          note: 'If a secret is found in history it must be rotated.',
+          inferred: false,
+        },
+      ],
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === '/api/auth/session') return json({ authenticated: true, email: 'analyst@example.test', role: 'admin', csrf_token: 'csrf-1', auth_mode: 'hosted' });
+      if (path === '/api/auth/me') return json({ id: 'u1', email: 'analyst@example.test', role: 'admin' });
+      if (path === '/api/organizations') return json({ items: [{ id: 'org-1', name: 'Personal', slug: 'personal', status: 'active', owner_user_id: 'u1', role: 'owner', created_at: '2026-12-08T00:00:00Z', updated_at: '2026-12-08T00:00:00Z' }], total: 1, limit: 20, offset: 0 });
+      if (path.includes('/engagements')) return json({ items: [], total: 0, limit: 20, offset: 0 });
+      if (path === '/api/capabilities') return json([]);
+      if (path === '/api/overview') return json({ scan_count: 1, finding_count: 3, findings_by_severity: { critical: 0, high: 1, medium: 1, low: 1, info: 0 }, findings_by_verdict: { leads_found: 1 }, top_fix_first: [], recent_scans: [scanDetail] });
+      if (path.startsWith('/api/dashboard/scores')) return json({ modules: [] });
+      if (path.startsWith('/api/dashboard/alerts')) return json({ alerts: [] });
+      if (path === '/api/capabilities') return json({ modules: [] });
+      if (path.startsWith('/api/scans?')) return json({ items: [scanDetail], total: 1, limit: 20, offset: 0 });
+      if (path === '/api/scans/scan-triage-ui') return json(scanDetail);
+      if (path.startsWith('/api/findings?')) return json({ items: findingsList, total: 3, total_stored: 3, limit: 20, offset: 0 });
+      if (path === '/api/findings/f-1') return json(findingsList[0]);
+      if (path === '/api/status') return json({ status: 'ok', version: '0.1.0', database: 'sqlite', engine: 'python', scanner_count: 1, scan_count: 1, finding_count: 3, case_count: 0 });
+      return json({});
+    });
+
+    render(<App/>);
+    await screen.findByText('Recent scans');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /Scans/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Open scan scan-tri/ }));
+    expect(await screen.findByRole('region', { name: 'Scope statement' })).toHaveTextContent('No critical findings does not mean the application is secure.');
+    expect(screen.getByRole('region', { name: 'Triage summary' })).toBeInTheDocument();
+    const notCovered = screen.getByRole('region', { name: 'Not covered by this scan' });
+    fireEvent.click(within(notCovered).getByRole('button', { name: 'Copy command' }));
+    expect(writeText).toHaveBeenCalledWith('gitleaks git .');
+    fireEvent.click(screen.getByRole('button', { name: 'Close details' }));
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /Findings/ }));
+    expect(await screen.findByText(/Supabase function: orders/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Triage bucket filter'), { target: { value: 'probably_low_risk' } });
+    expect(screen.queryByText('Edge function missing auth')).not.toBeInTheDocument();
+    expect(screen.getByText('Placeholder key in test')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Show raw findings'));
+    expect(screen.getByText('Edge function missing auth')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open finding Edge function missing auth' }));
+    const guidance = await screen.findByRole('region', { name: 'Triage guidance' });
+    expect(guidance).toHaveTextContent('Does this function verify the caller JWT?');
+    expect(within(guidance).getByRole('alert')).toHaveTextContent('Do not apply this patch blindly');
+  });
 });

@@ -1,0 +1,445 @@
+"""Unit and API tests for deterministic Code Assessment finding triage."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import UTC, datetime
+
+from fastapi.testclient import TestClient
+
+from chinescan.core.models.common import (
+    Confidence,
+    FindingCategory,
+    FindingVerdict,
+    Severity,
+)
+from chinescan.core.models.finding import Finding
+from chinescan.core.models.investigation import CoverageReport, Scan
+from chinescan.core.orchestration.code_scan import detect_project
+from chinescan.core.organizations import OrganizationService
+from chinescan.core.triage import (
+    HONEST_SCOPE_STATEMENT,
+    extract_group_key,
+    infer_framework_hints,
+    not_covered_checklist,
+    triage_finding,
+)
+from chinescan.web.app import create_app
+from chinescan.web.auth import (
+    create_operator,
+    operator_auth_epoch,
+    operator_email,
+    operator_identity_id,
+)
+
+
+def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placeholders() -> None:
+    for path in (
+        "tests/unit/test_auth.py",
+        "fixtures/sample_config.json",
+        "examples/demo/app.ts",
+        "vendor/lib/helper.py",
+        "src/debug/network_config.xml",
+        "qa/smoke.ts",
+        "scripts/seed.py",
+        "docs/snippet.py",
+        "dist/bundle.js",
+    ):
+        result = triage_finding(
+            {
+                "rule_id": "HARDCODED-CREDENTIAL",
+                "severity": "high",
+                "confidence": "high",
+                "verdict": "confirmed",
+                "location": path,
+            }
+        )
+        assert result["bucket"] == "probably_low_risk", path
+
+    low_conf = triage_finding(
+        {
+            "rule_id": "EMPTY-CATCH",
+            "severity": "low",
+            "confidence": "low",
+            "verdict": "weak_lead",
+            "location": "src/app.ts",
+        }
+    )
+    assert low_conf["bucket"] == "probably_low_risk"
+
+    for excerpt in (
+        "const host = 'api.example.test';",
+        "url = 'https://service.invalid/v1'",
+        "BASE_URL = 'http://127.0.0.1:8080'",
+        "PASSWORD = 'changeme'",
+        "TOKEN = 'your-api-token-here'",
+        "STRIPE_KEY = '" + "sk_" + "test_" + "1234567890abcdef'",
+    ):
+        placeholder = triage_finding(
+            {
+                "rule_id": "HARDCODED-CREDENTIAL",
+                "severity": "high",
+                "confidence": "high",
+                "verdict": "confirmed",
+                "location": "src/config.py",
+                "code_excerpt": excerpt,
+            }
+        )
+        assert placeholder["bucket"] == "probably_low_risk", excerpt
+
+
+def test_triage_verify_before_changing_and_patch_safety() -> None:
+    exported = triage_finding(
+        {
+            "rule_id": "ANDROID-EXPORTED-NO-PERMISSION",
+            "severity": "medium",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "android/app/src/main/AndroidManifest.xml",
+            "remediation_before": 'android:exported="true"',
+            "remediation_after": (
+                'android:exported="true" android:permission="your.signature.permission"'
+            ),
+        }
+    )
+    assert exported["bucket"] == "verify_before_changing"
+    assert "launcher" in exported["verify_first"].casefold()
+    assert exported["patch_safety"]["safe_to_apply_blindly"] is False
+
+    broad_intent = triage_finding(
+        {
+            "rule_id": "ANDROID-BROAD-INTENT-FILTER",
+            "severity": "info",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "android/app/src/main/AndroidManifest.xml",
+            "remediation_after": (
+                '<data android:scheme="https" android:host="links.example.invalid" />'
+            ),
+        }
+    )
+    assert broad_intent["bucket"] == "verify_before_changing"
+    assert broad_intent["patch_safety"]["safe_to_apply_blindly"] is False
+
+    cleartext_prod = triage_finding(
+        {
+            "rule_id": "ANDROID-CLEARTEXT-TRAFFIC",
+            "severity": "medium",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "android/app/src/main/AndroidManifest.xml",
+        }
+    )
+    assert cleartext_prod["bucket"] == "verify_before_changing"
+
+    cleartext_debug = triage_finding(
+        {
+            "rule_id": "ANDROID-CLEARTEXT-TRAFFIC",
+            "severity": "medium",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "android/app/src/debug/AndroidManifest.xml",
+        }
+    )
+    assert cleartext_debug["bucket"] == "probably_low_risk"
+
+    firebase = triage_finding(
+        {
+            "rule_id": "FIREBASE-API-KEY-INFO",
+            "severity": "info",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "lib/firebase_options.dart",
+        }
+    )
+    assert firebase["bucket"] == "verify_before_changing"
+
+    anon_key = triage_finding(
+        {
+            "rule_id": "NEXT-PUBLIC-SECRET",
+            "severity": "medium",
+            "confidence": "possible",
+            "verdict": "needs_manual_review",
+            "location": "src/lib/supabase.ts",
+            "code_excerpt": "const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;",
+        }
+    )
+    assert anon_key["bucket"] == "verify_before_changing"
+
+    cors = triage_finding(
+        {
+            "rule_id": "CORS-WILDCARD-CREDENTIALS",
+            "severity": "high",
+            "confidence": "possible",
+            "verdict": "needs_manual_review",
+            "location": "src/server.ts",
+        }
+    )
+    assert cors["bucket"] == "verify_before_changing"
+
+    unresolved = triage_finding(
+        {
+            "rule_id": "CUSTOM-RULE",
+            "severity": "medium",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "src/handler.py",
+            "controls_considered": ["Auth middleware: not verified in this file"],
+            "why_not_higher": "Depends on gateway auth enforcement.",
+        }
+    )
+    assert unresolved["bucket"] == "verify_before_changing"
+    assert any("Unresolved condition" in reason for reason in unresolved["reasons"])
+
+
+def test_triage_worth_fixing_rules_and_error_leakage() -> None:
+    idor = triage_finding(
+        {
+            "rule_id": "IDOR-RESOURCE-ID",
+            "severity": "high",
+            "confidence": "possible",
+            "verdict": "needs_manual_review",
+            "location": "supabase/functions/get-invoice/index.ts",
+        }
+    )
+    assert idor["bucket"] == "worth_fixing"
+    assert idor["verify_first"] == (
+        "Does this function verify the signed-in user and authorize access to the requested record?"
+    )
+
+    edge_auth = triage_finding(
+        {
+            "rule_id": "DENO-SERVICE-ROLE-NO-AUTH",
+            "severity": "high",
+            "confidence": "possible",
+            "verdict": "needs_manual_review",
+            "location": "supabase/functions/admin-sync/index.ts",
+        }
+    )
+    assert edge_auth["bucket"] == "worth_fixing"
+
+    err_leak = triage_finding(
+        {
+            "rule_id": "VERBOSE-ERROR-EXPOSURE",
+            "severity": "medium",
+            "confidence": "possible",
+            "verdict": "needs_manual_review",
+            "location": "src/api/orders.ts",
+            "remediation_before": "return res.status(500).json({ error: err.message });",
+            "remediation_after": "return res.status(500).json({ error: 'Internal error' });",
+        }
+    )
+    assert err_leak["bucket"] == "worth_fixing"
+    assert "generic error message" in err_leak["verify_first"].casefold()
+    assert "status code" in err_leak["verify_first"].casefold()
+    assert err_leak["patch_safety"]["safe_to_apply_blindly"] is False
+
+    real_secret = triage_finding(
+        {
+            "rule_id": "HARDCODED-CREDENTIAL",
+            "severity": "high",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "src/billing/client.py",
+            "code_excerpt": "API_SECRET = '" + "live_" + "9876543210abcdef" + "_prod'",
+        }
+    )
+    assert real_secret["bucket"] == "worth_fixing"
+    assert real_secret["patch_safety"]["safe_to_apply_blindly"] is False
+
+
+def test_extract_group_key_for_edge_functions_and_regular_files() -> None:
+    edge = extract_group_key({"location": "supabase/functions/create-checkout/index.ts"})
+    assert edge == {
+        "file": "supabase/functions/create-checkout/index.ts",
+        "edge_function": "create-checkout",
+    }
+    shared = extract_group_key({"location": "supabase/functions/_shared/auth.ts"})
+    assert shared == {"file": "supabase/functions/_shared/auth.ts", "edge_function": ""}
+
+
+def test_api_finding_summary_and_detail_include_non_persisted_triage(tmp_path) -> None:
+    db_path = tmp_path / "triage_api.sqlite3"
+    creds_path = tmp_path / "private" / "operator.json"
+    create_operator(creds_path, "triage@example.test", "safe local password")
+    os.environ["CHINESCAN_OPERATOR_CREDENTIAL_FILE"] = str(creds_path)
+    setup = create_app(db_path, creds_path, serve_frontend=False)
+    repo = setup.state.repository
+    OrganizationService(repo).ensure_operator(
+        operator_email(creds_path),
+        operator_auth_epoch(creds_path),
+        operator_identity_id(creds_path),
+    )
+    repo.bind_local_operator_context()
+    finding = Finding(
+        finding_id="f-triage-1",
+        title="Internal error details exposed",
+        description="Handler returns raw error message.",
+        severity=Severity.MEDIUM,
+        fingerprint="fp-triage-1",
+        category=FindingCategory.SAST,
+        confidence=Confidence.POSSIBLE,
+        verdict=FindingVerdict.LEAD,
+        scanner="builtin-code",
+        rule_id="VERBOSE-ERROR-EXPOSURE",
+        location="supabase/functions/create-order/index.ts",
+        remediation_before="return Response.json({ error: err.message }, { status: 500 })",
+        remediation_after="return Response.json({ error: 'Request failed' }, { status: 500 })",
+    )
+    repo.save("finding", finding.finding_id, finding.model_dump(mode="json"))
+    repo.close()
+
+    app = create_app(db_path, creds_path, serve_frontend=False)
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "triage@example.test", "password": "safe local password"},
+        headers={"Origin": "http://127.0.0.1"},
+    )
+    assert login.status_code == 200
+    headers = {"Origin": "http://127.0.0.1", "X-CSRF-Token": login.json()["csrf_token"]}
+
+    listing = client.get("/api/findings", headers=headers)
+    assert listing.status_code == 200
+    item = listing.json()["items"][0]
+    assert item["triage"]["bucket"] == "worth_fixing"
+    assert item["triage"]["edge_function"] == "create-order"
+    assert item["triage"]["patch_safety"]["safe_to_apply_blindly"] is False
+
+    detail = client.get(f"/api/findings/{finding.finding_id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["triage"]["bucket"] == "worth_fixing"
+    assert "status code" in detail.json()["triage"]["verify_first"].casefold()
+
+    # Stored finding record was never mutated with triage fields.
+    app.state.repository.bind_local_operator_context()
+    stored = app.state.repository.get("finding", finding.finding_id)
+    assert stored is not None
+    assert "triage" not in stored
+    assert stored["finding_id"] == finding.finding_id
+    app.state.repository.close()
+
+
+def test_detect_project_collects_framework_hints_additively(tmp_path) -> None:
+    (tmp_path / "pubspec.yaml").write_text("name: sample_app\n", encoding="utf-8")
+    (tmp_path / "package.json").write_text(
+        json.dumps({"dependencies": {"next": "15.0.0"}}), encoding="utf-8"
+    )
+    (tmp_path / "requirements.txt").write_text("fastapi==0.115.0\n", encoding="utf-8")
+    android_dir = tmp_path / "android" / "app" / "src" / "main"
+    android_dir.mkdir(parents=True)
+    (android_dir / "AndroidManifest.xml").write_text("<manifest/>", encoding="utf-8")
+    supabase_dir = tmp_path / "supabase" / "functions" / "hello"
+    supabase_dir.mkdir(parents=True)
+    (tmp_path / "supabase" / "config.toml").write_text("project_id = 'demo'\n", encoding="utf-8")
+    (supabase_dir / "index.ts").write_text("export {};\n", encoding="utf-8")
+
+    profile = detect_project(tmp_path)
+    assert "python" in profile.kinds
+    assert "node" in profile.kinds
+    assert set(profile.framework_hints) >= {
+        "android",
+        "fastapi",
+        "flutter",
+        "nextjs",
+        "node",
+        "python",
+        "supabase",
+    }
+
+
+def test_inferred_framework_hints_and_not_covered_checklist() -> None:
+    hints, inferred = infer_framework_hints(
+        ["node"],
+        {"examined": {"files_scanned": 3}},
+        [
+            {"rule_id": "DART-SENSITIVE-LOGGING", "location": "lib/main.dart"},
+            {"rule_id": "ANDROID-ALLOW-BACKUP", "location": "android/AndroidManifest.xml"},
+            {"rule_id": "DENO-SERVICE-ROLE-NO-AUTH", "location": "supabase/functions/fn/index.ts"},
+        ],
+    )
+    assert inferred is True
+    assert set(hints) == {"android", "flutter", "node", "supabase"}
+
+    checklist = not_covered_checklist([*hints, "fastapi"], inferred=inferred)
+    commands = [cmd for item in checklist for cmd in item["commands"]]
+    notes = " ".join(item["note"] for item in checklist)
+    assert "git ls-files -ci --exclude-standard" in commands
+    assert "gitleaks git ." in commands
+    assert "rotated" in notes
+    assert "flutter pub outdated" in commands
+    assert "npm audit" in commands
+    assert "pip-audit" in commands
+    assert "select tablename, rowsecurity from pg_tables where schemaname = 'public';" in commands
+    assert (
+        "select tablename, policyname, roles, cmd, qual, with_check "
+        "from pg_policies where schemaname = 'public';"
+    ) in commands
+    assert "rowsecurity = false" in notes
+
+
+def test_scan_detail_includes_scope_statement_hints_and_not_covered(tmp_path) -> None:
+    db_path = tmp_path / "scan_triage_api.sqlite3"
+    creds_path = tmp_path / "private" / "operator.json"
+    create_operator(creds_path, "scan@example.test", "safe local password")
+    os.environ["CHINESCAN_OPERATOR_CREDENTIAL_FILE"] = str(creds_path)
+    setup = create_app(db_path, creds_path, serve_frontend=False)
+    repo = setup.state.repository
+    OrganizationService(repo).ensure_operator(
+        operator_email(creds_path),
+        operator_auth_epoch(creds_path),
+        operator_identity_id(creds_path),
+    )
+    repo.bind_local_operator_context()
+
+    finding = Finding(
+        finding_id="f-scan-1",
+        title="Permissive RLS",
+        description="Policy allows all.",
+        severity=Severity.HIGH,
+        fingerprint="fp-scan-1",
+        category=FindingCategory.SAST,
+        confidence=Confidence.CONFIRMED,
+        verdict=FindingVerdict.CONFIRMED,
+        scanner="builtin-code",
+        rule_id="SUPABASE-POLICY-PERMISSIVE",
+        location="supabase/migrations/001.sql",
+    )
+    repo.save("finding", finding.finding_id, finding.model_dump(mode="json"))
+    now = datetime.now(UTC)
+    scan = Scan(
+        scan_id="scan-triage-1",
+        target_id="target-1",
+        scanner="builtin-code",
+        started_at=now,
+        finished_at=now,
+        status="complete",
+        project_types=["node"],
+        finding_ids=[finding.finding_id],
+        coverage=CoverageReport(
+            examined={"files_scanned": 1}, framework_hints=["supabase", "nextjs"]
+        ),
+    )
+    repo.save("scan", scan.scan_id, scan.model_dump(mode="json"))
+    repo.close()
+
+    app = create_app(db_path, creds_path, serve_frontend=False)
+    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "scan@example.test", "password": "safe local password"},
+        headers={"Origin": "http://127.0.0.1"},
+    )
+    headers = {"Origin": "http://127.0.0.1", "X-CSRF-Token": login.json()["csrf_token"]}
+
+    detail = client.get(f"/api/scans/{scan.scan_id}", headers=headers)
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["scope_statement"] == HONEST_SCOPE_STATEMENT
+    assert body["framework_hints"] == ["nextjs", "supabase"]
+    assert body["framework_hints_inferred"] is False
+    assert body["triage_summary"]["worth_fixing"] == 1
+    assert body["triage_summary"]["not_covered"] == len(body["not_covered"])
+    assert any("gitleaks git ." in item["commands"] for item in body["not_covered"])
+    app.state.repository.close()

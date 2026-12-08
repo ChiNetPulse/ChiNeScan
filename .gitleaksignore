@@ -10,3 +10,7 @@ f599bbdb138dcffba77619d85644091a40cb6b19:chinescan/core/accounts.py:generic-api-
 7520632108a6ddb67768468aa00edddb463d7de3:tests/unit/test_projects_cli.py:generic-api-key:40
 c09d3f150003421136790c42ffa96d570606da79:tests/unit/test_engagement_security.py:generic-api-key:1442
 c09d3f150003421136790c42ffa96d570606da79:tests/unit/test_engagement_security.py:generic-api-key:2411
+# Synthetic unit-test placeholders in wip commit 5db45a06 (now composed at runtime in tests/unit/test_triage.py).
+5db45a061f126be875eec1682bb7791c4f5dc220:tests/unit/test_triage.py:generic-api-key:67
+5db45a061f126be875eec1682bb7791c4f5dc220:tests/unit/test_triage.py:stripe-access-token:67
+5db45a061f126be875eec1682bb7791c4f5dc220:tests/unit/test_triage.py:generic-api-key:235

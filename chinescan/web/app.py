@@ -128,6 +128,14 @@ from chinescan.core.request_metrics import (
 )
 from chinescan.core.storage.postgres import PostgresRepository
 from chinescan.core.storage.sqlite import SQLiteRepository
+from chinescan.core.triage import (
+    HONEST_SCOPE_STATEMENT,
+    extract_group_key,
+    infer_framework_hints,
+    not_covered_checklist,
+    summarize_triage_buckets,
+    triage_finding,
+)
 from chinescan.core.upload_sessions import UploadSessionError, UploadSessionManager
 from chinescan.integrations.artex.client import ArtexHealthClient, ArtexIntegrationError
 from chinescan.integrations.artex.models import ArtexAuditEvent, ArtexSyncState
@@ -310,11 +318,50 @@ class ScanSummaryResponse(BaseModel):
     coverage_gap_count: int = 0
 
 
+class NotCoveredItemResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    title: str
+    framework: str
+    commands: list[str] = Field(default_factory=list)
+    note: str
+    inferred: bool = False
+
+
+class TriageSummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worth_fixing: int = 0
+    verify_before_changing: int = 0
+    probably_low_risk: int = 0
+    not_covered: int = 0
+
+
 class ScanDetailResponse(ScanSummaryResponse):
     finding_ids: list[str]
     coverage: CoverageReport | None = None
     failures: dict[str, str] = Field(default_factory=dict)
     code_assessment: CodeAssessmentSummary | None = None
+    scope_statement: str = HONEST_SCOPE_STATEMENT
+    framework_hints: list[str] = Field(default_factory=list)
+    framework_hints_inferred: bool = False
+    not_covered: list[NotCoveredItemResponse] = Field(default_factory=list)
+    triage_summary: TriageSummaryResponse | None = None
+
+
+class TriagePatchSafetyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    safe_to_apply_blindly: bool
+    reason: str
+
+
+class FindingTriageResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bucket: Literal["worth_fixing", "verify_before_changing", "probably_low_risk"]
+    reasons: list[str] = Field(default_factory=list)
+    verify_first: str
+    patch_safety: TriagePatchSafetyResponse
+    file: str = "unknown"
+    edge_function: str = ""
 
 
 class FindingSummaryResponse(BaseModel):
@@ -341,6 +388,7 @@ class FindingSummaryResponse(BaseModel):
     verification_step: str | None = None
     why_not_higher: str | None = None
     what_would_raise_it: str | None = None
+    triage: FindingTriageResponse | None = None
 
 
 class FindingDetailResponse(FindingSummaryResponse):
@@ -3616,16 +3664,30 @@ def create_app(
             raise HTTPException(status_code=404, detail="Scan not found.")
         with db_lock:
             raw = repository.get("scan", scan_id)
-        if raw is None:
-            raise HTTPException(status_code=404, detail="Scan not found.")
-        scan = Scan.model_validate(raw)
+            if raw is None:
+                raise HTTPException(status_code=404, detail="Scan not found.")
+            scan = Scan.model_validate(raw)
+            finding_records = [
+                record
+                for fid in scan.finding_ids
+                if (record := repository.get("finding", fid)) is not None
+            ]
+        coverage_dict = scan.coverage.model_dump(mode="json") if scan.coverage else None
+        hints, inferred = infer_framework_hints(scan.project_types, coverage_dict, finding_records)
+        checklist = not_covered_checklist(hints, inferred=inferred)
+        triage_summary = summarize_triage_buckets(finding_records, len(checklist))
         return _scan_summary(scan) | {
             "finding_ids": scan.finding_ids,
-            "coverage": scan.coverage.model_dump(mode="json") if scan.coverage else None,
+            "coverage": coverage_dict,
             "failures": scan.failures,
             "code_assessment": scan.code_assessment.model_dump(mode="json")
             if scan.code_assessment
             else None,
+            "scope_statement": HONEST_SCOPE_STATEMENT,
+            "framework_hints": hints,
+            "framework_hints_inferred": inferred,
+            "not_covered": checklist,
+            "triage_summary": triage_summary,
         }
 
     @application.get("/api/findings", response_model=FindingPageResponse)
@@ -4486,6 +4548,9 @@ def _scan_summary(scan: Scan) -> dict[str, Any]:
 
 def _finding_summary(finding: Finding, *, detail: bool = False) -> dict[str, Any]:
     # Explicit schema allowlist: never send raw evidence or arbitrary persisted JSON to the browser.
+    finding_payload = finding.model_dump(mode="json")
+    triage_data = triage_finding(finding_payload)
+    group_data = extract_group_key(finding_payload)
     value: dict[str, Any] = {
         "finding_id": finding.finding_id,
         "title": redact(finding.title),
@@ -4515,6 +4580,17 @@ def _finding_summary(finding: Finding, *, detail: bool = False) -> dict[str, Any
         "what_would_raise_it": (
             redact(finding.what_would_raise_it) if finding.what_would_raise_it else None
         ),
+        "triage": {
+            "bucket": triage_data["bucket"],
+            "reasons": [redact(item) for item in triage_data["reasons"]],
+            "verify_first": redact(triage_data["verify_first"]),
+            "patch_safety": {
+                "safe_to_apply_blindly": bool(triage_data["patch_safety"]["safe_to_apply_blindly"]),
+                "reason": redact(triage_data["patch_safety"]["reason"]),
+            },
+            "file": safe_display_name(group_data["file"]),
+            "edge_function": redact(group_data["edge_function"]),
+        },
     }
     if detail:
         value["description"] = redact(finding.description)

@@ -41,6 +41,7 @@ class CoverageReport(SchemaRecord):
     files_scanned_by_language: dict[str, int] | None = None
     language_analyzer_status: dict[str, str] | None = None
     not_assessed: list[str] = Field(default_factory=list)
+    framework_hints: list[str] = Field(default_factory=list)
 
 
 class ScoreEvidence(SchemaRecord):
