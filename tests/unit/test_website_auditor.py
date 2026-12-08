@@ -146,7 +146,12 @@ def test_hsts_policy_reports_adequacy_and_informational_directives():
 def test_security_txt_expiry_and_missing_contact_are_reported():
     now = datetime(2026, 12, 7, tzinfo=UTC)
     expired, findings = parse_security_resource(
-        {"status": "found", "body": "Contact: mailto:security@example.test\nExpires: Wed, 01 Jan 2025 00:00:00 GMT"},
+        {
+            "status": "found",
+            "body": (
+                "Contact: mailto:security@example.test\nExpires: Wed, 01 Jan 2025 00:00:00 GMT"
+            ),
+        },
         now=now,
     )
     assert expired["expired"] is True
@@ -158,7 +163,10 @@ def test_security_txt_expiry_and_missing_contact_are_reported():
     assert missing_contact["check_status"] == "failed"
     assert any(item.rule_id == "DAS-SECURITYTXT-002" for item in findings)
     iso_expired, findings = parse_security_resource(
-        {"status": "found", "body": "Contact: mailto:security@example.test\nExpires: 2026-01-01T00:00:00Z"},
+        {
+            "status": "found",
+            "body": "Contact: mailto:security@example.test\nExpires: 2026-01-01T00:00:00Z",
+        },
         now=now,
     )
     assert iso_expired["expired"] is True
@@ -172,7 +180,11 @@ def test_robots_parser_lists_sitemaps_and_sensitive_disallow_as_info():
     summary, findings = parse_robots_resource(
         {
             "status": "found",
-            "body": "Sitemap: https://example.test/map.xml\nDisallow: /admin-backup/\nDisallow: /public/",
+            "body": (
+                "Sitemap: https://example.test/map.xml\n"
+                "Disallow: /admin-backup/\n"
+                "Disallow: /public/"
+            ),
         }
     )
     assert summary["sitemaps"] == ["https://example.test/map.xml"]

@@ -126,8 +126,9 @@ describe('projects workspace', () => {
     expect(within(locations).getAllByText('logs')).toHaveLength(2);
     const analyze = within(locations).getByRole('button', { name: 'Analyze logs' });
     expect(analyze).toBeEnabled();
-    fireEvent.click(within(locations).getByRole('checkbox', { name: 'logs' }));
-    expect(analyze).toBeDisabled();
+    const checkbox = within(locations).getByRole('checkbox', { name: 'logs' });
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toBeDisabled();
     fireEvent.click(within(locations).getByRole('button', { name: 'Remove' }));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Files are never touched; scans and findings are kept.'));
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/log-locations/loc1'))).toBe(false);

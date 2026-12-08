@@ -8,7 +8,6 @@ import socket
 import ssl
 import threading
 import time
-import queue
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -31,8 +30,13 @@ SECURITY_HEADERS = {
     ),
 }
 _REPORTED_HEADERS = set(SECURITY_HEADERS) | {
-    "server", "x-powered-by", "content-type", "location", "referrer-policy",
-    "x-frame-options", "set-cookie",
+    "server",
+    "x-powered-by",
+    "content-type",
+    "location",
+    "referrer-policy",
+    "x-frame-options",
+    "set-cookie",
 }
 
 
@@ -84,7 +88,9 @@ class ProbeResult:
             "addresses": list(self.addresses),
             "http_status": self.http_status,
             "headers": {
-                key: value for key, value in self.headers.items() if key in _REPORTED_HEADERS and key != "set-cookie"
+                key: value
+                for key, value in self.headers.items()
+                if key in _REPORTED_HEADERS and key != "set-cookie"
             },
             "certificate": self.certificate,
             "findings": [
@@ -177,7 +183,9 @@ class NetworkDomainProbe:
             ):
                 return {
                     "status": "skipped-with-reason",
-                    "reason": "Resource redirect is outside the authorized HTTPS scope; not followed.",
+                    "reason": (
+                        "Resource redirect is outside the authorized HTTPS scope; not followed."
+                    ),
                     "redirect_chain": chain,
                     "cookies": cookies,
                 }
@@ -247,7 +255,10 @@ class NetworkDomainProbe:
                 ):
                     return {
                         "status": "skipped-with-reason",
-                        "reason": f"Resource redirects to {next_parsed.hostname or 'an invalid URL'} outside authorized scope; not followed.",
+                        "reason": (
+                            f"Resource redirects to {next_parsed.hostname or 'an invalid URL'} "
+                            "outside authorized scope; not followed."
+                        ),
                         "redirect_chain": chain,
                         "cookies": cookies,
                     }
@@ -292,7 +303,12 @@ class NetworkDomainProbe:
                 "redirect_chain": chain,
                 "cookies": cookies,
             }
-        return {"status": "failed", "reason": "Resource redirect limit exceeded (5 hops).", "redirect_chain": chain, "cookies": cookies}
+        return {
+            "status": "failed",
+            "reason": "Resource redirect limit exceeded (5 hops).",
+            "redirect_chain": chain,
+            "cookies": cookies,
+        }
 
     def assess(self, hostname: str, profile: str) -> ProbeResult:
         self._authorize_next_action()
@@ -350,7 +366,9 @@ class NetworkDomainProbe:
                     status, headers, certificate = _head_request(
                         address, hostname, tls=True, timeout_seconds=self.settings.timeout_seconds
                     )
-                    cookie_results.extend(parse_set_cookie_headers(headers.get("set-cookie", ""), hostname))
+                    cookie_results.extend(
+                        parse_set_cookie_headers(headers.get("set-cookie", ""), hostname)
+                    )
                 except (OSError, ssl.SSLError, TimeoutError, ValueError):
                     errors.append("HTTPS posture request failed")
         else:
@@ -363,7 +381,11 @@ class NetworkDomainProbe:
                 visited_urls.add(current_url)
                 parsed = urlsplit(current_url)
                 current_hostname = parsed.hostname or hostname
-                hop_addresses = checked_addresses if current_hostname == hostname else _resolve_public(current_hostname, self.settings)
+                hop_addresses = (
+                    checked_addresses
+                    if current_hostname == hostname
+                    else _resolve_public(current_hostname, self.settings)
+                )
                 if not hop_addresses:
                     errors.append("Redirect target did not resolve to a public IP address")
                     break
@@ -374,33 +396,41 @@ class NetworkDomainProbe:
                     request_path = parsed.path or "/"
                     if parsed.query:
                         request_path += f"?{parsed.query}"
-                    request_args = {
-                        "tls": True,
-                        "timeout_seconds": self.settings.timeout_seconds,
-                    }
                     if request_path == "/":
                         status, response_headers, cert = _head_request(
-                            address, current_hostname, **request_args
+                            address,
+                            current_hostname,
+                            tls=True,
+                            timeout_seconds=self.settings.timeout_seconds,
                         )
                     else:
                         status, response_headers, cert = _head_request(
-                            address, current_hostname, request_path=request_path, **request_args
+                            address,
+                            current_hostname,
+                            tls=True,
+                            timeout_seconds=self.settings.timeout_seconds,
+                            request_path=request_path,
                         )
                     headers = response_headers
                     certificate = cert
                     cookie_results.extend(
-                        parse_set_cookie_headers(response_headers.get("set-cookie", ""), current_hostname)
+                        parse_set_cookie_headers(
+                            response_headers.get("set-cookie", ""), current_hostname
+                        )
                     )
                     location = response_headers.get("location")
-                    redirect_chain.append({
-                        "url": current_url,
-                        "status": status,
-                        "location": location,
-                        "headers": {
-                            key: value for key, value in response_headers.items()
-                            if key in _REPORTED_HEADERS and key != "set-cookie"
-                        },
-                    })
+                    redirect_chain.append(
+                        {
+                            "url": current_url,
+                            "status": status,
+                            "location": location,
+                            "headers": {
+                                key: value
+                                for key, value in response_headers.items()
+                                if key in _REPORTED_HEADERS and key != "set-cookie"
+                            },
+                        }
+                    )
                     if status not in {301, 302, 303, 307, 308} or not location:
                         break
                     if "\r" in location or "\n" in location:
@@ -456,8 +486,14 @@ class NetworkDomainProbe:
                     errors.append("HTTP posture request failed")
         findings = _header_findings(headers) if status is not None else ()
         return ProbeResult(
-            tuple(addresses), status, headers, certificate, findings, tuple(dict.fromkeys(errors)),
-            tuple(redirect_chain), tuple(cookie_results)
+            tuple(addresses),
+            status,
+            headers,
+            certificate,
+            findings,
+            tuple(dict.fromkeys(errors)),
+            tuple(redirect_chain),
+            tuple(cookie_results),
         )
 
 
@@ -666,7 +702,12 @@ def parse_set_cookie_headers(raw_headers: str, hostname: str) -> list[dict[str, 
         elif name.startswith("__Secure-"):
             prefix_correct = secure
         missing_flags = [
-            flag for flag, present in (("Secure", secure), ("HttpOnly", httponly), ("SameSite", samesite is not None))
+            flag
+            for flag, present in (
+                ("Secure", secure),
+                ("HttpOnly", httponly),
+                ("SameSite", samesite is not None),
+            )
             if not present
         ]
         max_age: int | None = None
@@ -684,7 +725,9 @@ def parse_set_cookie_headers(raw_headers: str, hostname: str) -> list[dict[str, 
                 "prefix_correct": prefix_correct,
                 "domain_scope": {
                     "type": "domain" if domain is not None else "host-only",
-                    "domain": str(domain).lstrip(".").casefold() if domain is not None else hostname,
+                    "domain": (
+                        str(domain).lstrip(".").casefold() if domain is not None else hostname
+                    ),
                 },
                 "persistent": "expires" in attributes or max_age is not None,
                 "max_age": max_age,
@@ -732,10 +775,22 @@ def _header_findings(headers: dict[str, str]) -> tuple[tuple[str, str, str, str]
         or ("://" in token and token.partition("://")[2].startswith("*."))
         for token in csp_sources
     ):
-        missing.append(("DAS-HTTPS-004", "Content-Security-Policy contains weak sources", "low", "Review unsafe-inline, unsafe-eval, and wildcard sources in the final response policy."))
+        missing.append(
+            (
+                "DAS-HTTPS-004",
+                "Content-Security-Policy contains weak sources",
+                "low",
+                "Review unsafe-inline, unsafe-eval, and wildcard sources in the final "
+                "response policy.",
+            )
+        )
     for name, rule, title in (
         ("referrer-policy", "DAS-HTTPS-005", "HTTPS response omits Referrer-Policy"),
-        ("x-frame-options", "DAS-HTTPS-006", "HTTPS response omits X-Frame-Options and CSP frame-ancestors"),
+        (
+            "x-frame-options",
+            "DAS-HTTPS-006",
+            "HTTPS response omits X-Frame-Options and CSP frame-ancestors",
+        ),
     ):
         if name not in headers and (name != "x-frame-options" or "frame-ancestors" not in csp):
             missing.append((rule, title, "low", f"HTTPS response did not include {name}."))
