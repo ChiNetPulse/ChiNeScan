@@ -113,6 +113,68 @@ def test_scoring_fallback_uses_persisted_inputs_and_keeps_empty_state_honest():
     assert scored["finding_penalty"] == 20
     assert "persisted assessment inputs" in scored["why_this_score"]
 
+    reconciled = DashboardIntelligence._add_score_ledger(
+        scored,
+        [
+            {
+                "finding_id": "synthetic-high",
+                "severity": "high",
+                "confidence": 0.8,
+                "age_days": 0.0,
+                "score_factor": 1.0,
+                "effective_confidence": 0.8,
+                "assessment_bucket": None,
+                "excluded_reason": "",
+            }
+        ],
+        {"not_assessed_checks": ["Synthetic uncovered check"]},
+    )
+    assert reconciled["score_ledger_total"] == reconciled["score"]
+    assert any(
+        line["kind"] == "coverage" and "Synthetic uncovered check" in line["detail"]
+        for line in reconciled["score_ledger"]
+    )
+    assert any(line["kind"] == "rounding" for line in reconciled["score_ledger"])
+    assert any(line["kind"] == "clamping" for line in reconciled["score_ledger"])
+
+    capped_input = DashboardIntelligence._fallback_score(
+        {
+            "module": "Synthetic module",
+            "checks_completed": 1,
+            "checks_total": 2,
+            "findings": [
+                {"severity": "critical", "confidence": 1.0, "age_days": 0.0} for _ in range(4)
+            ],
+        }
+    )
+    capped_meta = [
+        {
+            "finding_id": f"synthetic-critical-{index}",
+            "severity": "critical",
+            "confidence": 1.0,
+            "age_days": 0.0,
+            "score_factor": 1.0,
+            "effective_confidence": 1.0,
+            "assessment_bucket": None,
+            "excluded_reason": "",
+        }
+        for index in range(4)
+    ]
+    capped = DashboardIntelligence._add_score_ledger(
+        capped_input,
+        capped_meta,
+        {"not_assessed_checks": ["Synthetic uncovered check"]},
+    )
+    assert capped["score"] == 0
+    assert capped["score_ledger_total"] == 0
+    assert (
+        next(line for line in capped["score_ledger"] if line["kind"] == "finding_cap")["points"]
+        == 60
+    )
+    assert (
+        next(line for line in capped["score_ledger"] if line["kind"] == "clamping")["points"] == 25
+    )
+
     empty = DashboardIntelligence._fallback_score(
         {"module": "Log Analysis", "checks_completed": 0, "checks_total": 0, "findings": []}
     )
