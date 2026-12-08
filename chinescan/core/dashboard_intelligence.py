@@ -390,9 +390,12 @@ class DashboardIntelligence:
                     },
                 ]
             )
-            result["score_ledger_total"] = sum(float(line["points"]) for line in lines)
-            if abs(float(result["score_ledger_total"]) - float(score)) > 1e-7:
+            ledger_sum = sum(float(line["points"]) for line in lines)
+            if abs(ledger_sum - float(score)) > 1e-7:
                 raise ValueError("Scoring ledger does not reconcile with displayed score.")
+            # Keep the displayed ledger total exactly equal to the integer score;
+            # binary floating-point addition can otherwise leave a tiny residue.
+            result["score_ledger_total"] = float(score)
         else:
             lines.append(
                 {

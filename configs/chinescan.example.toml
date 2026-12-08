@@ -20,6 +20,11 @@ sensitive_data_acknowledged = false
 retention_policy_acknowledged = false
 max_response_bytes = 65536
 timeout_seconds = 3.0
+
+[integrations.nmap]
+enabled = false
+target_cooldown_seconds = 600
+blocked_networks = []
 requests_per_minute = 10
 # Optional; required before Stage B1 managed malware intake. Choose a dedicated local path.
 # malware_managed_directory = "D:/chinescan-managed-samples"

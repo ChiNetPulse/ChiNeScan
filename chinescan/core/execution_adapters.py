@@ -459,9 +459,15 @@ class DomainPostureAdapter:
 class GovernedNmapAdapter:
     """Constrained Nmap adapter; admission and authorization stay centralized."""
 
-    def __init__(self, repository: SQLiteRepository, executor: NmapExecutor) -> None:
+    def __init__(
+        self,
+        repository: SQLiteRepository,
+        executor: NmapExecutor,
+        blocked_networks: tuple[str, ...] = (),
+    ) -> None:
         self.repository = repository
         self.executor = executor
+        self.blocked_networks = tuple(blocked_networks)
         self.evidence = EvidenceIngestionService(repository)
         self._capabilities = AdapterCapabilities(
             adapter_id="builtin.governed-nmap",
@@ -510,7 +516,11 @@ class GovernedNmapAdapter:
         ):
             raise AdapterFailure("NMAP_EXECUTION_CONTEXT_INVALID")
         try:
-            validated_target = validate_nmap_target(context.target, asset_type=context.asset_type)
+            validated_target = validate_nmap_target(
+                context.target,
+                asset_type=context.asset_type,
+                blocked_networks=self.blocked_networks,
+            )
             normalized = self.validate_parameters(parameters)
         except (NmapTargetError, ValueError):
             raise AdapterFailure("NMAP_PARAMETERS_INVALID") from None
