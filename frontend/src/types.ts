@@ -33,6 +33,7 @@ export type Scan = {
   framework_hints_inferred?: boolean;
   not_covered?: NotCoveredItem[];
   triage_summary?: TriageSummary | null;
+  assessment_report?: AssessmentReport;
 };
 export type TriageBucket = 'worth_fixing' | 'verify_before_changing' | 'probably_low_risk';
 export type FindingTriage = {
@@ -56,6 +57,30 @@ export type TriageSummary = {
   verify_before_changing: number;
   probably_low_risk: number;
   not_covered: number;
+};
+export type AssessmentItem = {
+  rule_id: string;
+  headline: string;
+  severity: Severity;
+  confidence: string;
+  bucket: TriageBucket;
+  priority_rank: number;
+  why_it_matters: string;
+  fix_steps: string[];
+  verify_steps: string[];
+  effort: 'S' | 'M' | 'L';
+  patch_safety: { safe_to_apply_blindly: boolean; reason: string };
+  locations: Array<{ file: string; line_numbers: number[] }>;
+  also_matched: string[];
+  edge_function: string;
+};
+export type AssessmentReport = {
+  scope_statement: string;
+  fix_list: AssessmentItem[];
+  check_before_changing: AssessmentItem[];
+  no_action_needed: Array<{ reason: string; count: number }>;
+  not_covered: NotCoveredItem[];
+  controls_inventory: Array<{ function: string; controls: Record<string, string> }>;
 };
 export type Finding = {
   finding_id: string;

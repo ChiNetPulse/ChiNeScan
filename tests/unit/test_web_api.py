@@ -264,10 +264,19 @@ def test_complete_jsonl_route_is_authenticated_and_has_completion_record(tmp_pat
     assert response.status_code == 200
     rows = [json.loads(line) for line in response.text.splitlines()]
     assert rows[0]["type"] == "manifest"
+    assert rows[0]["schema"] == "chinescan.findings/2"
     assert rows[0]["total_findings"] == 2
-    assert [row["finding"]["finding_id"] for row in rows[1:-1]] == ["finding-1", "finding-2"]
+    assert rows[1]["type"] == "scan_context"
+    finding_rows = [row for row in rows if row["type"] == "finding"]
+    assert [row["finding"]["finding_id"] for row in finding_rows] == ["finding-1", "finding-2"]
+    assert all("assessment" in row for row in finding_rows)
     assert rows[-1]["type"] == "complete"
     assert rows[-1]["returned_findings"] == 2
+    digest = hashlib.sha256()
+    for line, row in zip(response.text.splitlines()[1:-1], rows[1:-1], strict=True):
+        assert row["type"] in {"scan_context", "finding"}
+        digest.update((line + "\n").encode("utf-8"))
+    assert rows[-1]["sha256"] == digest.hexdigest()
     assert "example-value" not in response.text
     assert response.headers["content-type"].startswith("application/x-ndjson")
 

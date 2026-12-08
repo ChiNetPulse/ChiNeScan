@@ -8,6 +8,10 @@ from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
+from chinescan.core.assessment_report import (
+    build_assessment_report,
+    render_assessment_report_markdown,
+)
 from chinescan.core.models.common import (
     Confidence,
     FindingCategory,
@@ -287,6 +291,39 @@ def test_assessment_projection_downgrades_weak_high_and_invalid_verdict() -> Non
     assert result["fix_steps"]
     assert result["verify_steps"]
     assert result["effort"] in {"S", "M", "L"}
+
+
+def test_assessment_report_groups_locations_and_renders_concise_sections() -> None:
+    findings = [
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "sos-monitor returns internal error text to clients",
+            "description": "The production handler returns internal error text.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "supabase/functions/sos-monitor/index.ts:20",
+            "line_numbers": [20],
+        },
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "sos-monitor returns internal error text to clients",
+            "description": "The production handler returns internal error text.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "supabase/functions/sos-monitor/index.ts:44",
+            "line_numbers": [44],
+        },
+    ]
+    report = build_assessment_report(findings)
+    assert len(report["fix_list"]) == 1
+    assert report["fix_list"][0]["edge_function"] == "sos-monitor"
+    assert len(report["fix_list"][0]["locations"]) == 2
+    markdown = render_assessment_report_markdown(report)
+    assert markdown.count(HONEST_SCOPE_STATEMENT) == 1
+    assert "sos-monitor returns internal error text to clients" in markdown
+    assert "Where: supabase/functions/sos-monitor/index.ts:20" in markdown
 
 
 def test_extract_group_key_for_edge_functions_and_regular_files() -> None:

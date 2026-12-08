@@ -201,6 +201,7 @@ describe('dashboard authentication and overview', () => {
     expect(screen.getByText(/signal-score-v2/)).toBeInTheDocument();
     expect(screen.getByText(/2 observed → 2 counted × 18; contribution 36/)).toBeInTheDocument();
     expect(screen.getByText(/generated: 3 excluded/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show raw findings' }));
     fireEvent.click(screen.getByRole('button', { name: findings[0].finding_id.slice(0, 12) + ' →' }));
     await screen.findByRole('heading', { name: 'Finding details' });
     expect(screen.getByText(/potential impact if the preconditions hold/)).toBeInTheDocument();
