@@ -128,6 +128,7 @@ from chinescan.core.request_metrics import (
 )
 from chinescan.core.storage.postgres import PostgresRepository
 from chinescan.core.storage.sqlite import SQLiteRepository
+from chinescan.core.triage import extract_group_key, triage_finding
 from chinescan.core.upload_sessions import UploadSessionError, UploadSessionManager
 from chinescan.integrations.artex.client import ArtexHealthClient, ArtexIntegrationError
 from chinescan.integrations.artex.models import ArtexAuditEvent, ArtexSyncState
@@ -317,6 +318,22 @@ class ScanDetailResponse(ScanSummaryResponse):
     code_assessment: CodeAssessmentSummary | None = None
 
 
+class TriagePatchSafetyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    safe_to_apply_blindly: bool
+    reason: str
+
+
+class FindingTriageResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bucket: Literal["worth_fixing", "verify_before_changing", "probably_low_risk"]
+    reasons: list[str] = Field(default_factory=list)
+    verify_first: str
+    patch_safety: TriagePatchSafetyResponse
+    file: str = "unknown"
+    edge_function: str = ""
+
+
 class FindingSummaryResponse(BaseModel):
     """Reviewed, redacted finding fields approved for dashboard display."""
 
@@ -341,6 +358,7 @@ class FindingSummaryResponse(BaseModel):
     verification_step: str | None = None
     why_not_higher: str | None = None
     what_would_raise_it: str | None = None
+    triage: FindingTriageResponse | None = None
 
 
 class FindingDetailResponse(FindingSummaryResponse):
@@ -4486,6 +4504,9 @@ def _scan_summary(scan: Scan) -> dict[str, Any]:
 
 def _finding_summary(finding: Finding, *, detail: bool = False) -> dict[str, Any]:
     # Explicit schema allowlist: never send raw evidence or arbitrary persisted JSON to the browser.
+    finding_payload = finding.model_dump(mode="json")
+    triage_data = triage_finding(finding_payload)
+    group_data = extract_group_key(finding_payload)
     value: dict[str, Any] = {
         "finding_id": finding.finding_id,
         "title": redact(finding.title),
@@ -4515,6 +4536,17 @@ def _finding_summary(finding: Finding, *, detail: bool = False) -> dict[str, Any
         "what_would_raise_it": (
             redact(finding.what_would_raise_it) if finding.what_would_raise_it else None
         ),
+        "triage": {
+            "bucket": triage_data["bucket"],
+            "reasons": [redact(item) for item in triage_data["reasons"]],
+            "verify_first": redact(triage_data["verify_first"]),
+            "patch_safety": {
+                "safe_to_apply_blindly": bool(triage_data["patch_safety"]["safe_to_apply_blindly"]),
+                "reason": redact(triage_data["patch_safety"]["reason"]),
+            },
+            "file": safe_display_name(group_data["file"]),
+            "edge_function": redact(group_data["edge_function"]),
+        },
     }
     if detail:
         value["description"] = redact(finding.description)
