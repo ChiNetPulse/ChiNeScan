@@ -9,9 +9,11 @@ export function DashboardScoresAlerts({ onNavigate, onUnauthorized }: { onNaviga
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [working, setWorking] = useState('');
+  const [nmapReadiness, setNmapReadiness] = useState<{ enabled: boolean; configuration_ready: boolean; readiness_reasons: string[] } | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
   const load = useCallback(async () => {
     const [scoreResult, alertResult] = await Promise.allSettled([api.dashboardScores(), api.alerts()]);
+    void api.nmapStatus().then(setNmapReadiness).catch(() => setNmapReadiness(null));
     const failures: string[] = [];
     if (scoreResult.status === 'fulfilled') setScores(scoreResult.value);
     else if (scoreResult.reason instanceof UnauthorizedError) onUnauthorized();
@@ -65,8 +67,8 @@ export function DashboardScoresAlerts({ onNavigate, onUnauthorized }: { onNaviga
       <div className="panel-heading"><div><h2 id="module-scores-heading">Per-module scores</h2><p>Findings and assessment coverage are included in each explanation.</p></div></div>
       {scores.length ? <div className="score-grid">{scores.map((item) => <article data-glass className="score-tile" key={item.module}>
         <div className="score-tile-heading"><h3>{item.module}</h3><strong aria-label={item.score === null ? 'Not scored' : `Score ${item.score} out of 100`}>{item.score === null ? 'Not scored' : `${item.score}/100`}</strong></div>
-        <p className="score-coverage">Based on {item.checks_completed} checks, {item.checks_not_assessed} not assessed</p>
-        <p className="score-why">{item.why_this_score}</p>
+        {item.module === 'Network Scanner' && item.score === null ? <p className="score-coverage">{nmapReadiness?.enabled && nmapReadiness.configuration_ready ? 'Not scored: no Nmap checks have been completed.' : `Not scored: unavailable on this host — ${(nmapReadiness?.readiness_reasons ?? ['nmap_readiness_unavailable']).join(', ')}`}</p> : <p className="score-coverage">Based on {item.checks_completed} checks, {item.checks_not_assessed} not assessed</p>}
+        <p className="score-why">{item.module === 'Network Scanner' && item.score === null && nmapReadiness && (!nmapReadiness.enabled || !nmapReadiness.configuration_ready) ? 'The score is unavailable because Nmap is disabled or the host has not met its execution requirements.' : item.why_this_score}</p>
         <details><summary>Score inputs and formula</summary><p>{item.formula}</p><ul>{item.score_ledger?.length ? item.score_ledger.map((line, index) => <li key={`${line.kind}-${index}`}>{line.label}{line.detail ? `: ${line.detail}` : ''}{line.points === null ? '' : ` (${line.points >= 0 ? '+' : '−'}${Math.abs(line.points).toFixed(2)} points)`}</li>) : item.findings.map((finding, index) => <li key={`${finding.severity}-${index}`}>{finding.explanation}: −{finding.penalty.toFixed(1)}</li>)}</ul>{item.score_ledger_total !== null && item.score_ledger_total !== undefined && <p>Reconciled ledger total: {item.score_ledger_total.toFixed(2)}</p>}{item.inputs?.reason && <p>{item.inputs.reason}</p>}</details>
         <div className="score-links" aria-label={`${item.module} related views`}>
           <button type="button" onClick={() => onNavigate('scans')}>Scans</button>

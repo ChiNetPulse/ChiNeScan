@@ -28,6 +28,7 @@ export type EngagementSectionTab =
   | 'chain'
   | 'jobs'
   | 'scanners'
+  | 'nmap'
   | 'findings'
   | 'reports'
   | 'audit';
@@ -233,6 +234,7 @@ export function UnifiedEngagementWorkspace({
     { id: 'chain', label: 'Chain Tracing' },
     { id: 'jobs', label: 'Execution Jobs' },
     { id: 'scanners', label: 'Scanners' },
+    { id: 'nmap', label: 'Network Scanner' },
     { id: 'findings', label: 'Findings & Results' },
     { id: 'reports', label: 'Reports' },
     { id: 'audit', label: 'Audit History' },
@@ -451,7 +453,11 @@ export function UnifiedEngagementWorkspace({
       )}
 
       {tab === 'scanners' && (
-        <ScannerWorkspace organizationId={orgId} engagementId={engId} onUnauthorized={onUnauthorized} />
+        <ScannerWorkspace organizationId={orgId} engagementId={engId} assets={assets} onUnauthorized={onUnauthorized} />
+      )}
+
+      {tab === 'nmap' && (
+        <ScannerWorkspace organizationId={orgId} engagementId={engId} assets={assets} onUnauthorized={onUnauthorized} />
       )}
 
       {tab === 'findings' && (

@@ -14,6 +14,7 @@ from chinescan.core.config.settings import NmapIntegrationSettings
 from chinescan.core.engagement_security import EngagementSecurityService
 from chinescan.core.execution_adapters import GovernedNmapAdapter, build_default_adapter_registry
 from chinescan.core.execution_governance import ExecutionGovernanceService, GovernedDomainWorker
+from chinescan.core.execution_isolation import IsolationProfile, IsolationUnavailableError
 from chinescan.core.organizations import OrganizationService
 from chinescan.core.resource_governance import ResourceLimitError
 from chinescan.core.storage.sqlite import SQLiteRepository, users
@@ -54,6 +55,7 @@ def test_nmap_status_is_authenticated_and_disabled_by_default(tmp_path: Path) ->
     status = client.get("/api/integrations/nmap/status")
     assert status.status_code == 200
     assert status.json()["enabled"] is False
+    assert "nmap_disabled" in status.json()["readiness_reasons"]
     assert status.json()["hostname_targets_supported"] is False
     organization_id = "11111111-1111-4111-8111-111111111111"
     engagement_id = "22222222-2222-4222-8222-222222222222"
@@ -100,6 +102,22 @@ def test_nuclei_status_is_authenticated_and_disabled_by_default(tmp_path: Path) 
     assert status.status_code == 200
     assert status.json()["enabled"] is False
     assert status.json()["configuration_ready"] is False
+
+
+def test_nmap_executor_preserves_isolation_reason_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_isolation(_profile: IsolationProfile) -> None:
+        raise IsolationUnavailableError(
+            "NETWORK_ISOLATION_UNAVAILABLE", "deployment network isolation is not managed"
+        )
+
+    monkeypatch.setattr("chinescan.integrations.nmap.executor.require_isolation", fail_isolation)
+    executor = NmapExecutor(
+        require_hardened_isolation=True,
+        isolation_profile=IsolationProfile(network_isolation_required=True),
+    )
+    with pytest.raises(NmapExecutionError) as exc_info:
+        executor.check_available()
+    assert exc_info.value.code == "network_isolation_unavailable"
 
 
 def test_nmap_executor_rejects_bad_versions_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:

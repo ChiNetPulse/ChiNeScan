@@ -252,6 +252,10 @@ export type ExecutionJob = {
   cancellation_requested_at: string | null; cancellation_requested_by: string | null;
   cancellation_observed_at: string | null;
 };
+export type NmapScanResult = {
+  profile: string; target: string; nmap_version: string; host_count: number; port_count: number;
+  finished_at: string; hosts: Array<{ address: string; address_type: 'ipv4' | 'ipv6'; status: string; hostnames: string[]; ports: Array<{ port: number; protocol: string; state: string; service: string | null; product: string | null; version: string | null }> }>;
+};
 export type ExecutionQuota = {
   organization_id: string;
   queued_jobs: number;
