@@ -77,7 +77,7 @@ test('production dashboard workflows, redaction, downloads, keyboard, and logout
   const { readFile } = await import('node:fs/promises');
   const findingLines = (await readFile(findingPath!, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { type: string; total_findings?: number; returned_findings?: number; finding?: { finding_id: string }; sha256?: string });
   expect(findingLines[0]).toMatchObject({ type: 'manifest', total_findings: 2 });
-  expect(findingLines.slice(1, -1).map((row) => row.finding?.finding_id)).toEqual(['browser-finding-high', 'browser-finding-critical']);
+  expect(findingLines.filter((row) => row.type === 'finding').map((row) => row.finding?.finding_id)).toEqual(['browser-finding-high', 'browser-finding-critical']);
   expect(findingLines.at(-1)).toMatchObject({ type: 'complete', returned_findings: 2 });
   expect(findingLines.at(-1)?.sha256).toMatch(/^[a-f0-9]{64}$/);
   await page.getByRole('button', { name: 'Create case from this scan' }).click();
@@ -199,7 +199,7 @@ test('approved project assessment persists findings and creates a case across re
   await expect(jobRow).toContainText('succeeded', { timeout: 15_000 });
   await jobRow.getByRole('button', { name: /Open scan findings/ }).click();
   await expect(page.getByRole('heading', { name: 'Scan details' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Persisted findings' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Assessment report' })).toBeVisible();
   await page.getByRole('button', { name: /Create case from this scan/ }).click();
   await expect(page.getByLabel('Persisted scan ID')).not.toHaveValue('');
   await page.getByLabel('Case title').fill('Browser accepted local assessment');
