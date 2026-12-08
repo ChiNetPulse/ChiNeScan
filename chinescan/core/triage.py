@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import logging
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 HONEST_SCOPE_STATEMENT = (
     "No critical findings does not mean the application is secure. This scan only covered the "
@@ -400,14 +403,44 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
     remediation_after = str(finding.get("remediation_after") or "")
     verification_step = str(finding.get("verification_step") or "").strip()
 
+    original_severity = severity
+    original_confidence = confidence
+    original_verdict = verdict
     reasons: list[str] = []
     non_prod_segment = _classify_non_prod_path(path)
     is_placeholder = _has_placeholder_evidence(code_excerpt, title, description)
     is_public_key = _is_public_client_key(rule_id, title, description, code_excerpt)
+    is_real_secret = rule_id in _SECRET_RULES and not is_placeholder and not is_public_key
     unresolved_notes = _unresolved_explanation_notes(finding)
 
+    # Triage is a view projection. Keep the persisted finding untouched while
+    # preventing weak evidence from being presented as a high-severity verdict.
+    if confidence == "possible" and verdict in {"likely", "confirmed"}:
+        logger.warning(
+            "Downgrading %s verdict for possible-confidence finding %s", verdict, rule_id
+        )
+        verdict = "lead"
+        reasons.append("Possible evidence cannot support a likely or confirmed verdict.")
+    if severity in {"high", "critical"} and (
+        (non_prod_segment and not is_real_secret) or confidence not in {"likely", "confirmed"}
+    ):
+        severity = "info" if non_prod_segment and not is_real_secret else "medium"
+        logger.warning(
+            "Downgrading %s assessment severity for finding %s", original_severity, rule_id
+        )
+        reasons.append(
+            "Assessment severity was reduced because production reach or confidence is unconfirmed."
+        )
+    if non_prod_segment and not is_real_secret:
+        severity = "info"
+    if is_real_secret:
+        reasons.append("A non-placeholder secret match remains actionable regardless of its path.")
+
     bucket: TriageBucket
-    if non_prod_segment or "non-production-copy" in tags:
+    if is_real_secret:
+        bucket = "worth_fixing"
+        reasons.append("A committed non-public secret can be exposed from any project path.")
+    elif non_prod_segment or "non-production-copy" in tags:
         bucket = "probably_low_risk"
         label = non_prod_segment or "non-production-copy"
         reasons.append(f"Path or tag indicates non-production code ({label}).")
@@ -487,13 +520,68 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
         )
     )
 
+    if non_prod_segment and not is_real_secret:
+        bucket = "probably_low_risk"
+    if (
+        bucket == "worth_fixing"
+        and (severity not in {"medium", "high", "critical"} or non_prod_segment)
+        and not is_real_secret
+    ):
+        bucket = "verify_before_changing" if severity != "info" else "probably_low_risk"
+        reasons.append("Worth fixing requires at least medium severity in a production path.")
+
+    safe_remediation = remediation
+    if _REMEDIATION_PLACEHOLDER_RE.search(
+        "\n".join((remediation, remediation_before, remediation_after))
+    ):
+        safe_remediation = (
+            "Use a verified application-specific value and preserve the existing control flow."
+        )
+    if (
+        is_placeholder
+        and rule_id in {"ANDROID-EXPORTED-NO-PERMISSION"}
+        and "launcher" in (title + description + code_excerpt).casefold()
+    ):
+        safe_remediation = (
+            "Keep the launcher component exported so users and the system can start the app."
+        )
+
+    headline = title.strip() or rule_id.replace("-", " ").title() or "Code assessment finding"
+    why = description.strip() or (
+        reasons[0] if reasons else "Review the evidence in its application context."
+    )
+    fix_steps = (
+        [safe_remediation]
+        if safe_remediation
+        else ["Apply the smallest change that addresses the observed behavior."]
+    )
+    verify_steps = [verify_first]
+    if verification_step and verification_step != verify_first:
+        verify_steps.append(verification_step)
+    rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}.get(severity, 4)
+    effort = "S" if rule_id in _INFORMATIONAL_ONLY_RULES or severity in {"info", "low"} else "M"
+
     return {
+        "severity": severity,
+        "confidence": confidence,
+        "verdict": verdict,
         "bucket": bucket,
+        "priority_rank": rank,
+        "headline": headline,
+        "why_it_matters": why,
+        "fix_steps": fix_steps,
+        "verify_steps": verify_steps,
+        "effort": effort,
         "reasons": reasons,
         "verify_first": verify_first,
         "patch_safety": _patch_safety(
             bucket, rule_id, remediation, remediation_before, remediation_after
         ),
+        "original": {
+            "severity": original_severity,
+            "confidence": original_confidence,
+            "verdict": original_verdict,
+        },
     }
 
 

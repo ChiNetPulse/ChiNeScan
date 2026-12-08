@@ -48,7 +48,7 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
     ):
         result = triage_finding(
             {
-                "rule_id": "HARDCODED-CREDENTIAL",
+                "rule_id": "EMPTY-CATCH",
                 "severity": "high",
                 "confidence": "high",
                 "verdict": "confirmed",
@@ -56,6 +56,19 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
             }
         )
         assert result["bucket"] == "probably_low_risk", path
+
+    real_secret = triage_finding(
+        {
+            "rule_id": "HARDCODED-CREDENTIAL",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "tests/fixtures/config.py",
+            "code_excerpt": "SERVICE_PASSWORD = 'live-secret-value'",
+        }
+    )
+    assert real_secret["bucket"] == "worth_fixing"
+    assert real_secret["severity"] == "high"
 
     low_conf = triage_finding(
         {
@@ -239,7 +252,7 @@ def test_triage_worth_fixing_rules_and_error_leakage() -> None:
         {
             "rule_id": "HARDCODED-CREDENTIAL",
             "severity": "high",
-            "confidence": "high",
+            "confidence": "likely",
             "verdict": "confirmed",
             "location": "src/billing/client.py",
             "code_excerpt": "API_SECRET = '" + "live_" + "9876543210abcdef" + "_prod'",
@@ -247,6 +260,33 @@ def test_triage_worth_fixing_rules_and_error_leakage() -> None:
     )
     assert real_secret["bucket"] == "worth_fixing"
     assert real_secret["patch_safety"]["safe_to_apply_blindly"] is False
+
+
+def test_assessment_projection_downgrades_weak_high_and_invalid_verdict() -> None:
+    finding = {
+        "rule_id": "CUSTOM-RULE",
+        "severity": "critical",
+        "confidence": "possible",
+        "verdict": "likely",
+        "location": "src/handler.py",
+        "title": "Unsafe handler",
+        "description": "Unverified sink.",
+    }
+    result = triage_finding(finding)
+    assert result["severity"] == "medium"
+    assert result["confidence"] == "possible"
+    assert result["verdict"] == "lead"
+    assert result["bucket"] != "worth_fixing"
+    assert result["original"] == {
+        "severity": "critical",
+        "confidence": "possible",
+        "verdict": "likely",
+    }
+    assert result["headline"] == "Unsafe handler"
+    assert result["why_it_matters"] == "Unverified sink."
+    assert result["fix_steps"]
+    assert result["verify_steps"]
+    assert result["effort"] in {"S", "M", "L"}
 
 
 def test_extract_group_key_for_edge_functions_and_regular_files() -> None:
