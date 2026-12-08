@@ -134,6 +134,14 @@ def test_website_auditor_persists_findings_and_scores_after_authorized_probe(tmp
     assert scores["Website Auditor"]["checks_completed"] == 1
     assert scores["Website Auditor"]["score"] is not None
     assert scores["Website Auditor"]["score"] > 0
+    website_score = scores["Website Auditor"]
+    assert any(
+        item["severity"] == "low" and item["penalty"] > 0 for item in website_score["findings"]
+    )
+    assert all(
+        item["penalty"] == 0 for item in website_score["findings"] if item["severity"] == "info"
+    )
+    assert website_score["score_ledger_total"] == website_score["score"]
     assert scores["Code Assessment"]["checks_completed"] == 0
 
 

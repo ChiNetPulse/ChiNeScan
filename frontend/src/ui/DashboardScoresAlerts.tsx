@@ -67,7 +67,7 @@ export function DashboardScoresAlerts({ onNavigate, onUnauthorized }: { onNaviga
         <div className="score-tile-heading"><h3>{item.module}</h3><strong aria-label={item.score === null ? 'Not scored' : `Score ${item.score} out of 100`}>{item.score === null ? 'Not scored' : `${item.score}/100`}</strong></div>
         <p className="score-coverage">Based on {item.checks_completed} checks, {item.checks_not_assessed} not assessed</p>
         <p className="score-why">{item.why_this_score}</p>
-        <details><summary>Score inputs and formula</summary><p>{item.formula}</p><ul>{item.findings.map((finding, index) => <li key={`${finding.severity}-${index}`}>{finding.explanation}: −{finding.penalty.toFixed(1)}</li>)}</ul>{item.inputs?.reason && <p>{item.inputs.reason}</p>}</details>
+        <details><summary>Score inputs and formula</summary><p>{item.formula}</p><ul>{item.score_ledger?.length ? item.score_ledger.map((line, index) => <li key={`${line.kind}-${index}`}>{line.label}{line.detail ? `: ${line.detail}` : ''}{line.points === null ? '' : ` (${line.points >= 0 ? '+' : '−'}${Math.abs(line.points).toFixed(2)} points)`}</li>) : item.findings.map((finding, index) => <li key={`${finding.severity}-${index}`}>{finding.explanation}: −{finding.penalty.toFixed(1)}</li>)}</ul>{item.score_ledger_total !== null && item.score_ledger_total !== undefined && <p>Reconciled ledger total: {item.score_ledger_total.toFixed(2)}</p>}{item.inputs?.reason && <p>{item.inputs.reason}</p>}</details>
         <div className="score-links" aria-label={`${item.module} related views`}>
           <button type="button" onClick={() => onNavigate('scans')}>Scans</button>
           <button type="button" onClick={() => onNavigate('findings')}>Findings</button>

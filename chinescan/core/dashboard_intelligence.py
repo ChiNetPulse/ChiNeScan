@@ -13,6 +13,7 @@ from sqlalchemy.engine import Connection
 from chinescan.core.capabilities import module_capabilities
 from chinescan.core.dashboard_alerts import DashboardAlerts
 from chinescan.core.storage.sqlite import SQLiteRepository
+from chinescan.core.triage import triage_finding
 from chinescan.malware_analysis.process import WorkerFailure, run_native_parser_worker
 
 CONFIDENCE = {"confirmed": 1.0, "likely": 0.8, "possible": 0.55, "informational": 0.25}
@@ -58,7 +59,11 @@ class DashboardIntelligence:
         capabilities = module_capabilities()
         completed: dict[str, int] = {}
         not_assessed: dict[str, int] = {}
+        not_assessed_labels: dict[str, set[str]] = {}
         findings: dict[str, list[dict[str, Any]]] = {
+            str(module["name"]): [] for module in capabilities
+        }
+        finding_ledger_inputs: dict[str, list[dict[str, Any]]] = {
             str(module["name"]): [] for module in capabilities
         }
         records_by_type = self.repository.list_record_types(["scan", "finding", "malware_analysis"])
@@ -86,6 +91,19 @@ class DashboardIntelligence:
                     + len(coverage.get("not_assessed", []))
                 )
                 completed[module] = completed.get(module, 0) + checks
+                labels = not_assessed_labels.setdefault(module, set())
+                for item in coverage.get("not_assessed", []):
+                    if isinstance(item, str) and item.strip():
+                        labels.add(item.strip())
+                for gap in coverage.get("gaps", []):
+                    if isinstance(gap, dict):
+                        reason = str(
+                            gap.get("reason") or gap.get("code") or "Unspecified coverage gap"
+                        )
+                        count = max(1, int(gap.get("count", 1) or 1))
+                        labels.add(f"{reason} ({count})")
+                if excluded:
+                    labels.add(f"Files excluded by scan policy ({excluded})")
         for finding in records_by_type["finding"]:
             module_name = _module_for_scanner(str(finding.get("scanner", "")))
             occurred = (
@@ -109,13 +127,47 @@ class DashboardIntelligence:
             confidence = str(finding.get("confidence", "possible")).casefold()
             if module_name not in findings:
                 findings[module_name] = []
-            findings[module_name].append(
-                {
-                    "severity": str(finding.get("severity", "info")),
-                    "confidence": CONFIDENCE.get(confidence, 0.55),
-                    "age_days": age,
-                }
+                finding_ledger_inputs[module_name] = []
+            raw_severity = str(finding.get("severity", "info")).casefold()
+            raw_confidence = CONFIDENCE.get(confidence, 0.55)
+            is_code_assessment = module_name == "Code Assessment"
+            assessment = triage_finding(finding) if is_code_assessment else None
+            bucket = str(assessment["bucket"]) if assessment else ""
+            score_factor = (
+                1.0
+                if not assessment or bucket == "worth_fixing"
+                else 0.5
+                if bucket == "verify_before_changing"
+                else 0.0
             )
+            excluded_reason = (
+                "Informational findings are excluded from scoring."
+                if raw_severity == "info"
+                else (
+                    "Low-risk or non-production Code Assessment findings are excluded from scoring."
+                )
+                if is_code_assessment and score_factor == 0.0
+                else ""
+            )
+            metadata = {
+                "finding_id": str(finding.get("finding_id") or ""),
+                "severity": raw_severity,
+                "confidence": raw_confidence,
+                "age_days": age,
+                "score_factor": score_factor,
+                "effective_confidence": raw_confidence * score_factor,
+                "assessment_bucket": bucket or None,
+                "excluded_reason": excluded_reason,
+            }
+            finding_ledger_inputs[module_name].append(metadata)
+            if not excluded_reason:
+                findings[module_name].append(
+                    {
+                        "severity": raw_severity,
+                        "confidence": metadata["effective_confidence"],
+                        "age_days": age,
+                    }
+                )
         for analysis in records_by_type["malware_analysis"]:
             status = str(analysis.get("status", "")).casefold()
             if status not in {"complete", "completed", "partial", "succeeded"}:
@@ -140,6 +192,18 @@ class DashboardIntelligence:
                             "age_days": 0.0,
                         }
                     )
+                    finding_ledger_inputs.setdefault(module_name, []).append(
+                        {
+                            "finding_id": str(analysis.get("analysis_id") or ""),
+                            "severity": severity,
+                            "confidence": 0.8 if severity == "critical" else 0.65,
+                            "age_days": 0.0,
+                            "score_factor": 1.0,
+                            "effective_confidence": 0.8 if severity == "critical" else 0.65,
+                            "assessment_bucket": None,
+                            "excluded_reason": "",
+                        }
+                    )
         inputs: list[dict[str, Any]] = []
         for module_row in capabilities:
             name = str(module_row["name"])
@@ -147,12 +211,16 @@ class DashboardIntelligence:
             missing = module_row.get("not_assessed", [])
             unassessed_default = len(missing) if isinstance(missing, list) else 0
             unassessed = not_assessed.get(name, unassessed_default)
+            check_labels = not_assessed_labels.get(name)
+            if not check_labels and done == 0 and isinstance(missing, list):
+                check_labels = {str(item) for item in missing}
             inputs.append(
                 {
                     "module": name,
                     "checks_completed": done,
                     "checks_total": done + unassessed,
                     "findings": findings.get(name, []),
+                    "not_assessed_checks": sorted(check_labels or set()),
                 }
             )
         try:
@@ -161,11 +229,169 @@ class DashboardIntelligence:
             results = response.get("result")
             if not isinstance(results, list) or len(results) != len(inputs):
                 raise WorkerFailure("Scoring worker returned an invalid result.")
-            return [dict(result) for result in results if isinstance(result, dict)]
+            return [
+                self._add_score_ledger(
+                    dict(result),
+                    finding_ledger_inputs.get(str(result.get("module", "")), []),
+                    next(
+                        (item for item in inputs if item["module"] == result.get("module")),
+                        {},
+                    ),
+                )
+                for result in results
+                if isinstance(result, dict)
+            ]
         except (WorkerFailure, ValueError, TypeError):
             # This formula operates only on the persisted inputs assembled above;
             # keep dashboard scoring useful if the isolated Rust worker is absent.
-            return [self._fallback_score(item) for item in inputs]
+            return [
+                self._add_score_ledger(
+                    self._fallback_score(item),
+                    finding_ledger_inputs.get(str(item.get("module", "")), []),
+                    item,
+                )
+                for item in inputs
+            ]
+
+    @staticmethod
+    def _add_score_ledger(
+        result: dict[str, Any],
+        all_findings: list[dict[str, Any]],
+        score_input: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Add a reconciled explanation around the unchanged Rust formula."""
+        breakdown = result.get("findings")
+        score_findings = (
+            [item for item in breakdown if isinstance(item, dict)]
+            if isinstance(breakdown, list)
+            else []
+        )
+        scored_meta = [item for item in all_findings if not item.get("excluded_reason")]
+        ledger_findings: list[dict[str, Any]] = []
+        lines: list[dict[str, Any]] = [{"kind": "base", "label": "Starting score", "points": 100.0}]
+        raw_penalty = 0.0
+        for meta, scored in zip(scored_meta, score_findings, strict=False):
+            entry = dict(scored)
+            entry.update(
+                {
+                    "finding_id": meta.get("finding_id"),
+                    "original_confidence": meta.get("confidence"),
+                    "score_factor": meta.get("score_factor"),
+                    "assessment_bucket": meta.get("assessment_bucket"),
+                    "excluded_reason": None,
+                }
+            )
+            penalty = float(scored.get("penalty", 0.0))
+            raw_penalty += penalty
+            ledger_findings.append(entry)
+            rule_label = f"Finding {meta.get('finding_id') or '(id unavailable)'}"
+            factor = float(meta.get("score_factor", 1.0))
+            original_confidence = float(meta.get("confidence", 0.0))
+            effective_confidence = float(meta.get("effective_confidence", 0.0))
+            weight = float(scored.get("severity_weight", 0.0))
+            decay = float(scored.get("decay_factor", 1.0))
+            lines.append(
+                {
+                    "kind": "finding",
+                    "label": rule_label,
+                    "points": -penalty,
+                    "detail": (
+                        f"{meta.get('severity')} weight {weight:g} × effective confidence "
+                        f"{effective_confidence:.4f} ({original_confidence:.4f} × {factor:.2f}) "
+                        f"× age decay {decay:.4f}"
+                    ),
+                }
+            )
+        for meta in all_findings:
+            if not meta.get("excluded_reason"):
+                continue
+            entry = {
+                "severity": meta.get("severity", "info"),
+                "severity_weight": 0.0,
+                "confidence": meta.get("effective_confidence", 0.0),
+                "original_confidence": meta.get("confidence", 0.0),
+                "age_days": meta.get("age_days", 0.0),
+                "decay_factor": 2.0 ** (-float(meta.get("age_days", 0.0)) / 60.0),
+                "penalty": 0.0,
+                "explanation": str(meta["excluded_reason"]),
+                "finding_id": meta.get("finding_id"),
+                "score_factor": 0.0,
+                "assessment_bucket": meta.get("assessment_bucket"),
+                "excluded_reason": meta["excluded_reason"],
+            }
+            ledger_findings.append(entry)
+            lines.append(
+                {
+                    "kind": "finding",
+                    "label": f"Finding {meta.get('finding_id') or '(id unavailable)'}",
+                    "points": 0.0,
+                    "detail": str(meta["excluded_reason"]),
+                }
+            )
+        result["findings"] = ledger_findings
+        capped_penalty = float(result.get("finding_penalty", 0.0))
+        cap_credit = max(0.0, raw_penalty - capped_penalty)
+        lines.append(
+            {
+                "kind": "finding_cap",
+                "label": "100-point finding-penalty cap",
+                "points": cap_credit,
+                "detail": "Finding deductions are capped at 100 points.",
+            }
+        )
+        coverage_penalty = float(result.get("coverage_penalty", 0.0))
+        completed = int(result.get("checks_completed", 0) or 0)
+        total = int(result.get("checks_total", 0) or 0)
+        checks = score_input.get("not_assessed_checks", [])
+        check_names = ", ".join(str(item) for item in checks) if isinstance(checks, list) else ""
+        if not check_names:
+            check_names = "no named checks were supplied"
+        lines.append(
+            {
+                "kind": "coverage",
+                "label": "Coverage penalty",
+                "points": -coverage_penalty,
+                "detail": (f"50 × (1 − {completed}/{total}); checks not completed: {check_names}"),
+            }
+        )
+        score = result.get("score")
+        if score is not None:
+            pre_round = 100.0 - capped_penalty - coverage_penalty
+            rounded = math.floor(pre_round + 0.5) if pre_round >= 0 else math.ceil(pre_round - 0.5)
+            clamped = min(100, max(0, rounded))
+            round_adjustment = rounded - pre_round
+            clamp_adjustment = clamped - rounded
+            lines.extend(
+                [
+                    {
+                        "kind": "rounding",
+                        "label": "Rounding to nearest integer",
+                        "points": round_adjustment,
+                        "detail": f"{pre_round:.6f} rounds to {rounded}.",
+                    },
+                    {
+                        "kind": "clamping",
+                        "label": "Clamping to 0–100",
+                        "points": clamp_adjustment,
+                        "detail": f"{rounded} is clamped to {clamped}.",
+                    },
+                ]
+            )
+            result["score_ledger_total"] = sum(float(line["points"]) for line in lines)
+            if abs(float(result["score_ledger_total"]) - float(score)) > 1e-7:
+                raise ValueError("Scoring ledger does not reconcile with displayed score.")
+        else:
+            lines.append(
+                {
+                    "kind": "not_scored",
+                    "label": "Final score",
+                    "points": None,
+                    "detail": "Not scored until at least one check completes.",
+                }
+            )
+            result["score_ledger_total"] = None
+        result["score_ledger"] = lines
+        return result
 
     @staticmethod
     def _fallback_score(item: dict[str, Any]) -> dict[str, Any]:
