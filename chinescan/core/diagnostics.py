@@ -238,8 +238,8 @@ def build_report(
                     revision = connection.execute(
                         text("SELECT version_num FROM alembic_version LIMIT 1")
                     ).scalar_one_or_none()
-                if revision != "0016_phase6_governance":
-                    raise OSError("PostgreSQL schema revision is not the reviewed baseline")
+                if revision != "0017_owner_user_id":
+                    raise OSError("PostgreSQL schema revision is not the reviewed owner schema")
             finally:
                 engine.dispose()
             counts = {

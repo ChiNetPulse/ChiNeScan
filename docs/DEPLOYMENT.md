@@ -244,7 +244,7 @@ CHINESCAN_DATABASE_URL=postgresql+psycopg://<backend-user>:<password>@<supabase-
 ```
 
 The URL is backend-only and must be supplied through the Oracle secret environment. The backend
-refuses to start unless the reviewed `supabase/migrations/20261127000000_chinescan_baseline.sql`
-has already been applied and `alembic_version` is `0016_phase6_governance`. Do not put the URL in
+refuses to start unless the reviewed baseline and owner migration have been applied and
+`alembic_version` is `0017_owner_user_id`. Do not put the URL in
 Vercel variables or frontend bundles. The PostgreSQL adapter does not yet replace SQLite backup,
 restore, or evidence-object lifecycle operations.

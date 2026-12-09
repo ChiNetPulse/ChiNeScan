@@ -36,6 +36,7 @@ from sqlalchemy import (
     null,
     or_,
     select,
+    text,
     union_all,
 )
 from sqlalchemy import (
@@ -1391,6 +1392,9 @@ class SQLiteRepository(Repository):
         self._migrate(url)
         self.engine: Engine = create_engine(url)
         self._enable_foreign_keys(self.engine)
+        self._owner_migration_applied = "owner_user_id" in {
+            column["name"] for column in inspect(self.engine).get_columns("records")
+        }
         self._initialize_context()
 
     def _initialize_context(self) -> None:
@@ -1574,6 +1578,13 @@ class SQLiteRepository(Repository):
     def _current_organization_id(self) -> str | None:
         return self._organization_context.get()
 
+    def _current_user_id(self) -> str | None:
+        return (
+            self._organization_principal_id.get()
+            or self._authenticated_principal_id.get()
+            or self._local_operator_user_id
+        )
+
     @contextmanager
     def execution_provenance_context(self, context: dict[str, Any]) -> Iterator[None]:
         """Associate only newly created result records with a validated execution job."""
@@ -1607,35 +1618,46 @@ class SQLiteRepository(Repository):
             owner.c.record_id == records.c.record_id,
             owner.c.organization_id == organization_id,
         ]
-        principal_id = self._organization_principal_id.get()
-        if principal_id is not None:
-            membership = organization_memberships.alias("record_membership")
-            assignment = engagement_assignments.alias("record_assignment")
-            organization_roles = (
-                ("owner", "admin") if for_write else ("owner", "admin", "auditor", "viewer")
+        if self._owner_migration_applied:
+            principal_id = self._current_user_id()
+            if principal_id is None:
+                raise StorageError("Repository access requires an authenticated owner identity.")
+            conditions.append(
+                text(
+                    "owned_record.owner_user_id = :owner_user_id AND "
+                    "records.owner_user_id = :owner_user_id"
+                ).bindparams(owner_user_id=principal_id)
             )
-            organization_admin = (
-                select(membership.c.id)
-                .where(
-                    membership.c.organization_id == owner.c.organization_id,
-                    membership.c.user_id == principal_id,
-                    membership.c.status == "active",
-                    membership.c.role.in_(organization_roles),
+        else:
+            principal_id = self._organization_principal_id.get()
+            if principal_id is not None:
+                membership = organization_memberships.alias("record_membership")
+                assignment = engagement_assignments.alias("record_assignment")
+                organization_roles = (
+                    ("owner", "admin") if for_write else ("owner", "admin", "auditor", "viewer")
                 )
-                .exists()
-            )
-            assignment_conditions = [
-                assignment.c.organization_id == owner.c.organization_id,
-                assignment.c.engagement_id == owner.c.engagement_id,
-                assignment.c.user_id == principal_id,
-                assignment.c.status == "active",
-            ]
-            if self._organization_write_access.get():
-                assignment_conditions.append(
-                    assignment.c.role.in_(("lead", "assessor", "reviewer"))
+                organization_admin = (
+                    select(membership.c.id)
+                    .where(
+                        membership.c.organization_id == owner.c.organization_id,
+                        membership.c.user_id == principal_id,
+                        membership.c.status == "active",
+                        membership.c.role.in_(organization_roles),
+                    )
+                    .exists()
                 )
-            assigned_engagement = select(assignment.c.id).where(*assignment_conditions).exists()
-            conditions.append(or_(organization_admin, assigned_engagement))
+                assignment_conditions = [
+                    assignment.c.organization_id == owner.c.organization_id,
+                    assignment.c.engagement_id == owner.c.engagement_id,
+                    assignment.c.user_id == principal_id,
+                    assignment.c.status == "active",
+                ]
+                if self._organization_write_access.get():
+                    assignment_conditions.append(
+                        assignment.c.role.in_(("lead", "assessor", "reviewer"))
+                    )
+                assigned_engagement = select(assignment.c.id).where(*assignment_conditions).exists()
+                conditions.append(or_(organization_admin, assigned_engagement))
         return select(owner.c.record_id).where(*conditions).exists()
 
     def _ensure_record_ownership(
@@ -1650,6 +1672,9 @@ class SQLiteRepository(Repository):
         organization_id = self._current_organization_id()
         if organization_id is None:
             raise StorageError("Repository writes require an authorized organization context.")
+        principal_id = self._current_user_id()
+        if principal_id is None:
+            raise StorageError("Repository writes require an authenticated owner identity.")
         if not self._organization_write_access.get():
             raise StorageError("Repository writes require an authorized write context.")
         provenance = self._execution_provenance_context.get()
@@ -1779,7 +1804,8 @@ class SQLiteRepository(Repository):
                 revision = MigrationContext.configure(connection).get_current_revision()
             if engine.dialect.name != "sqlite":
                 config = self._alembic_config(url)
-                command.upgrade(config, "head")
+                if revision not in {"0017_owner_user_id"}:
+                    command.upgrade(config, "0016_phase6_governance")
             elif revision is None and tables:
                 if tables != {"records"} or not self._is_initial_records_schema(inspector):
                     raise StorageError(
@@ -1788,10 +1814,11 @@ class SQLiteRepository(Repository):
                     )
                 config = self._alembic_config(url)
                 command.stamp(config, "0001_initial")
-                command.upgrade(config, "head")
+                command.upgrade(config, "0016_phase6_governance")
             else:
-                config = self._alembic_config(url)
-                command.upgrade(config, "head")
+                if revision != "0017_owner_user_id":
+                    config = self._alembic_config(url)
+                    command.upgrade(config, "0016_phase6_governance")
         except StorageError:
             raise
         except Exception as exc:

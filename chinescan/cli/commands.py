@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 import tempfile
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -11,6 +12,9 @@ from typing import Any, cast
 from uuid import uuid4
 
 import typer
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
+from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from chinescan import __version__
@@ -70,6 +74,7 @@ from chinescan.core.repository_assessment import (
     RepositorySnapshotError,
     RepositorySnapshotStore,
 )
+from chinescan.core.storage.owner_migration import owner_migration_report
 from chinescan.core.storage.recovery import (
     RecoveryError,
     backup_database,
@@ -2074,6 +2079,120 @@ case_note_app = typer.Typer(help="Add and review append-only analyst notes.")
 case_app.add_typer(case_note_app, name="note")
 
 db_app = typer.Typer(help="Create, verify, and restore local SQLite backups.")
+
+
+@db_app.command("owner-migration-report")
+def database_owner_migration_report(
+    database_path: Path = typer.Option(  # noqa: B008
+        ..., "--database-path", help="Explicit local SQLite copy to inspect read-only."
+    ),
+    output_format: str = typer.Option("human", "--format", help="Output format: human or json."),  # noqa: B008
+) -> None:
+    """Print ownership migration preflight counts without opening a writable connection."""
+    if output_format not in {"human", "json"}:
+        raise typer.BadParameter("must be human or json")
+    resolved = database_path.expanduser().resolve(strict=True)
+    if not resolved.is_file():
+        raise typer.BadParameter("must point to a local SQLite database file")
+    uri = f"file:{resolved.as_posix()}?mode=ro"
+    raw = sqlite3.connect(uri, uri=True)
+    engine = create_engine("sqlite+pysqlite://", creator=lambda: raw)
+    try:
+        with engine.connect() as connection:
+            report = owner_migration_report(connection)
+    except (sqlite3.Error, SQLAlchemyError) as exc:
+        typer.echo(f"Could not read the requested database copy: {redact(str(exc))}", err=True)
+        raise typer.Exit(code=1) from exc
+    finally:
+        engine.dispose()
+    if output_format == "json":
+        typer.echo(json.dumps(report, sort_keys=True, indent=2))
+        return
+    state = "READY" if report["ready"] else "BLOCKED"
+    typer.echo(f"Ownership migration preflight: {state}")
+    typer.echo(f"Resolved owner user ID: {report.get('owner_user_id') or 'unresolved'}")
+    for key, value in report.get("counts", {}).items():
+        typer.echo(f"{key.replace('_', ' ').capitalize()}: {value}")
+    typer.echo("Organization details:")
+    for item in report.get("organization_details", []):
+        typer.echo(f"  id={item['id']}; name={item['name']}; owner_user_id={item['owner_user_id']}")
+    typer.echo("User details:")
+    for item in report.get("user_details", []):
+        typer.echo(
+            f"  id={item['id']}; status={item['status']}; platform_role={item['platform_role']}"
+        )
+    typer.echo("Table counts:")
+    for item in report.get("tables", []):
+        typer.echo(f"  {item['table']}: {item['rows']} rows; {item['orphan_rows']} orphan rows")
+    for blocker in report.get("blockers", []):
+        typer.echo(f"BLOCKER: {blocker}")
+    if not report["ready"]:
+        raise typer.Exit(code=2)
+
+
+@db_app.command("migrate-owner")
+def database_migrate_owner(
+    database_path: Path = typer.Option(  # noqa: B008
+        ..., "--database-path", help="Explicit disposable SQLite copy to migrate."
+    ),
+    apply_to_copy: bool = typer.Option(
+        False,
+        "--apply-to-copy",
+        help="Confirm this is a disposable copy restored from a verified backup.",
+    ),
+) -> None:
+    """Apply only the owner migration to an explicitly selected local copy."""
+    if not apply_to_copy:
+        typer.echo("Refusing migration without --apply-to-copy.", err=True)
+        raise typer.Exit(code=2)
+    resolved = database_path.expanduser().resolve(strict=True)
+    if not resolved.is_file():
+        raise typer.BadParameter("must point to a local SQLite database file")
+    uri = f"file:{resolved.as_posix()}?mode=ro"
+    raw = sqlite3.connect(uri, uri=True)
+    engine = create_engine("sqlite+pysqlite://", creator=lambda: raw)
+    try:
+        with engine.connect() as connection:
+            report = owner_migration_report(connection)
+            revision = connection.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one_or_none()
+    except (sqlite3.Error, SQLAlchemyError) as exc:
+        typer.echo(f"Could not inspect the requested database copy: {redact(str(exc))}", err=True)
+        raise typer.Exit(code=1) from exc
+    finally:
+        engine.dispose()
+    if not report["ready"]:
+        typer.echo(
+            "Ownership migration preflight is blocked; no schema changes were made.", err=True
+        )
+        for blocker in report["blockers"]:
+            typer.echo(f"BLOCKER: {blocker}", err=True)
+        raise typer.Exit(code=2)
+    if revision == "0017_owner_user_id":
+        typer.echo("Owner migration is already applied; database left unchanged.")
+        return
+    if revision != "0016_phase6_governance":
+        typer.echo(
+            f"Expected database revision 0016_phase6_governance; found {revision or 'none'}. "
+            "Database left unchanged.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    project_root = Path(__file__).resolve().parents[2]
+    config = AlembicConfig(str(project_root / "alembic.ini"))
+    config.set_main_option("script_location", str(project_root / "migrations"))
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{resolved.as_posix()}")
+    try:
+        alembic_command.upgrade(config, "0017_owner_user_id")
+    except Exception as exc:
+        typer.echo(
+            "Owner migration failed on the selected copy; preserve it for diagnosis and "
+            f"restore from the pre-migration backup. {redact(str(exc))}",
+            err=True,
+        )
+        raise typer.Exit(code=1) from exc
+    typer.echo("Owner migration applied to the selected copy.")
 
 
 def _authorize_local_database_maintenance(database_path: Path) -> None:
