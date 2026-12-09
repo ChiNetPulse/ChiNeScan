@@ -42,8 +42,9 @@ export function TerminalBackdrop({ mode }: Props) {
 
   if (mode === 'off') return null;
   const sceneMode = systemReduced ? 'reduced' : mode;
+  const activeSceneMode = visible ? sceneMode : 'reduced';
   return <div className={`terminal-ambient ${sceneMode === 'reduced' ? 'is-static' : ''} ${sceneMode === 'full' && visible ? 'is-active' : ''}`} aria-hidden="true">
     <div className="ambient-grid"/><div className="terminal-glow"/><div className="terminal-scanlines"/>
-    {webglAvailable && <Suspense fallback={null}><TerminalBackdropScene mode={sceneMode}/></Suspense>}
+    {webglAvailable && <Suspense fallback={null}><TerminalBackdropScene mode={activeSceneMode}/></Suspense>}
   </div>;
 }

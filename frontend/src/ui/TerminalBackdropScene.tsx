@@ -83,10 +83,11 @@ export function TerminalBackdropScene({ mode }: Props) {
       const angle = Math.PI * (3 - Math.sqrt(5)) * index;
       dots.push(new THREE.Vector3(Math.cos(angle) * r * radius, y * radius, Math.sin(angle) * r * radius));
     }
-    globe.add(new THREE.Points(
+    const dotCloud = new THREE.Points(
       new THREE.BufferGeometry().setFromPoints(dots),
       new THREE.PointsMaterial({ color: 0x58dfd1, size: mode === 'full' ? .021 : .03, transparent: true, opacity: .34 }),
-    ));
+    );
+    globe.add(dotCloud);
     addLandmasses(globe, radius);
 
     const gridMaterial = new THREE.LineBasicMaterial({ color: 0x2b98a3, transparent: true, opacity: .22 });
@@ -157,10 +158,15 @@ export function TerminalBackdropScene({ mode }: Props) {
         root.dataset.fps = String(fps);
         if (fps < 40) {
           if (!lowFpsSince) lowFpsSince = now;
-          if (shouldReduceSceneQuality(fps, lowFpsSince, now)) root.dataset.quality = 'reduced';
+          if (shouldReduceSceneQuality(fps, lowFpsSince, now)) {
+            root.dataset.quality = 'reduced';
+            renderer.setPixelRatio(1);
+            dotCloud.visible = false;
+          }
         } else {
           lowFpsSince = 0;
           root.dataset.quality = 'full';
+          dotCloud.visible = true;
         }
         sampleStart = now;
         renderedFrames = 0;

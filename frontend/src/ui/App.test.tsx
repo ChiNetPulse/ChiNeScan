@@ -15,7 +15,7 @@ function json(body: unknown, status = 200) {
 }
 
 describe('dashboard authentication and overview', () => {
-  beforeEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear(); });
+  beforeEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear(); window.history.replaceState({}, '', '/'); });
 
   it('shows sign in after an unauthorized session check and loads stored metrics after login', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -452,5 +452,30 @@ describe('dashboard authentication and overview', () => {
     const guidance = await screen.findByRole('region', { name: 'Triage guidance' });
     expect(guidance).toHaveTextContent('Does this function verify the caller JWT?');
     expect(within(guidance).getByRole('alert')).toHaveTextContent('Do not apply this patch blindly');
+  });
+
+  it('syncs section navigation with URL paths and browser history', async () => {
+    window.history.replaceState({}, '', '/scans');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === '/api/auth/session') return json({ authenticated: true, email_masked: 'a***@example.test', signup_available: false });
+      if (path === '/api/auth/csrf') return json({ csrf_token: 'csrf-value' });
+      if (path === '/api/overview') return json({ scan_count: 0, finding_count: 0, findings_by_severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, recent_scans: [] });
+      if (path.startsWith('/api/scans?')) return json({ items: [], total: 0, limit: 20, offset: 0 });
+      if (path.startsWith('/api/findings?')) return json({ items: [], total: 0, limit: 20, offset: 0 });
+      return json({});
+    });
+
+    render(<App/>);
+    expect(await screen.findByRole('heading', { name: 'Scan history' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/scans');
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /Findings/ }));
+    expect(await screen.findByRole('heading', { name: 'Findings' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/findings');
+
+    window.history.replaceState({}, '', '/scans');
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(await screen.findByRole('heading', { name: 'Scan history' })).toBeInTheDocument();
   });
 });
