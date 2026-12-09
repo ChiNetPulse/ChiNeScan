@@ -771,19 +771,22 @@ function AssessmentReportView({ report }: { report: NonNullable<Scan['assessment
     {items.length ? <ol>{items.map((item, index) => <li key={`${item.rule_id}-${index}`}>
       <strong>{item.headline}</strong>
       {item.also_matched.length > 0 && <p>Also matched: {item.also_matched.join(', ')}</p>}
-      <p><strong>Where:</strong> {item.locations.map((loc) => `${loc.file}:${loc.line_numbers.join(',') || '?'}`).join('; ')}</p>
-      <p><strong>Why it matters:</strong> {item.why_it_matters}</p>
-      <p><strong>Fix:</strong> {item.fix_steps.join(' ')}</p>
-      {!item.patch_safety.safe_to_apply_blindly && <p className="evidence-note">{item.patch_safety.reason}</p>}
-      <p><strong>Verify:</strong> {item.verify_steps.join(' ')}</p>
-      <p><strong>Effort:</strong> {item.effort}</p>
+      {(item.problems?.length ? item.problems : [item]).map((problem, problemIndex) => <section key={`${problem.rule_id}-${problemIndex}`}>
+        {item.problems?.length ? <p><strong>{problem.headline}</strong> · {TRIAGE_BUCKET_LABELS[problem.bucket]}</p> : null}
+        <p><strong>Where:</strong> {problem.locations.map((loc) => `${loc.file}:${loc.line_numbers.join(',') || '?'}`).join('; ')}</p>
+        <p><strong>Why it matters:</strong> {problem.why_it_matters}</p>
+        <p><strong>Fix:</strong> {problem.fix_steps.join(' ')}</p>
+        {!problem.patch_safety.safe_to_apply_blindly && <p className="evidence-note">{problem.patch_safety.reason}</p>}
+        <p><strong>Verify:</strong> {problem.verify_steps.join(' ')}</p>
+        <p><strong>Effort:</strong> {problem.effort}</p>
+      </section>)}
     </li>)}</ol> : <p>No items in this section.</p>}
   </section>;
   return <section aria-label="Assessment report">
     <section className="evidence-section"><h3>Assessment report</h3><p>{report.scope_statement}</p></section>
     {renderItems('Fix list', report.fix_list)}
     {renderItems('Check before changing', report.check_before_changing)}
-    <details className="evidence-section"><summary>No action needed ({report.no_action_needed.reduce((sum, item) => sum + item.count, 0)})</summary><ul>{report.no_action_needed.map((item) => <li key={item.reason}>{item.reason} ({item.count})</li>)}</ul></details>
+    <details className="evidence-section"><summary>No action needed ({report.no_action_needed.reduce((sum, item) => sum + item.count, 0)})</summary><ul>{report.no_action_needed.map((item, index) => <li key={`${item.rule_id ?? 'legacy'}-${index}`}><strong>{item.headline ?? item.reason}</strong>{item.rule_id ? ` (${item.rule_id})` : ''}{item.locations?.length ? ` — ${item.locations.map((loc) => `${loc.file}:${loc.line_numbers.join(',') || '?'}`).join('; ')}` : ''}: {item.reason}</li>)}</ul></details>
     <section className="evidence-section" aria-label="Not covered"><h3>Not covered</h3><ul>{report.not_covered.map((item) => <li key={item.id}>{item.title}: {item.note}{item.commands.map((command) => <pre className="evidence-text" key={command}>{command}</pre>)}</li>)}</ul></section>
     {report.controls_inventory.map((item) => <section className="evidence-section" key={item.function}><h3>Controls observed for {item.function}</h3><dl>{Object.entries(item.controls).map(([control, state]) => <DetailValue key={control} label={control}>{state}</DetailValue>)}</dl></section>)}
   </section>;

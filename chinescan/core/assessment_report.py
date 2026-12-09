@@ -88,6 +88,11 @@ def build_assessment_report(
         group = extract_group_key(finding)
         location = str(finding.get("location") or "unknown")
         lines = finding.get("line_numbers") or []
+        parsed_path, separator, parsed_line = group["file"].rpartition(":")
+        if separator and parsed_line.isdigit():
+            group["file"] = parsed_path
+            if not any(str(line).isdigit() for line in lines):
+                lines = [int(parsed_line)]
         loc = {
             "file": group["file"],
             "line_numbers": sorted({int(line) for line in lines if str(line).isdigit()}),
@@ -97,6 +102,20 @@ def build_assessment_report(
             if tail.isdigit():
                 loc = {"file": path, "line_numbers": [int(tail)]}
         rule = str(finding.get("rule_id") or "UNKNOWN")
+        problem = {
+            "rule_id": rule,
+            "headline": assessment["headline"],
+            "severity": assessment["severity"],
+            "confidence": assessment["confidence"],
+            "bucket": assessment["bucket"],
+            "priority_rank": assessment["priority_rank"],
+            "why_it_matters": assessment["why_it_matters"],
+            "fix_steps": assessment["fix_steps"],
+            "verify_steps": assessment["verify_steps"],
+            "effort": assessment["effort"],
+            "patch_safety": assessment["patch_safety"],
+            "locations": [loc],
+        }
         logical_file = group["edge_function"] or group["file"]
         key = ("edge-function", logical_file) if group["edge_function"] else ("rule", rule)
         item = groups.get(key)
@@ -114,13 +133,36 @@ def build_assessment_report(
                 "effort": assessment["effort"],
                 "patch_safety": assessment["patch_safety"],
                 "locations": [],
+                "problems": [],
                 "also_matched": set(),
                 "edge_function": group["edge_function"],
             }
             groups[key] = item
-        else:
-            if item["rule_id"] != rule:
-                item["also_matched"].update({item["rule_id"], rule})
+        duplicate_problem = next(
+            (
+                current
+                for current in item["problems"]
+                if all(
+                    current[field] == problem[field]
+                    for field in (
+                        "rule_id",
+                        "headline",
+                        "bucket",
+                        "why_it_matters",
+                        "fix_steps",
+                        "verify_steps",
+                        "effort",
+                    )
+                )
+            ),
+            None,
+        )
+        if duplicate_problem is None:
+            item["problems"].append(problem)
+        elif loc not in duplicate_problem["locations"]:
+            duplicate_problem["locations"].append(loc)
+        if item["rule_id"] != rule:
+            item["also_matched"].add(rule)
         if item["rule_id"] != rule and assessment["priority_rank"] < item["priority_rank"]:
             item.update(
                 {
@@ -161,6 +203,25 @@ def build_assessment_report(
                     continue
                 primary["also_matched"].add(item["rule_id"])
                 primary["also_matched"].update(item["also_matched"])
+                primary["problems"].extend(
+                    problem
+                    for problem in item["problems"]
+                    if not any(
+                        all(
+                            current[field] == problem[field]
+                            for field in (
+                                "rule_id",
+                                "headline",
+                                "bucket",
+                                "why_it_matters",
+                                "fix_steps",
+                                "verify_steps",
+                                "effort",
+                            )
+                        )
+                        for current in primary["problems"]
+                    )
+                )
                 locations = [*primary["locations"], *item["locations"]]
                 primary["locations"] = list(
                     {
@@ -173,7 +234,15 @@ def build_assessment_report(
     items = [
         {
             **item,
-            "also_matched": sorted(item["also_matched"]),
+            "also_matched": sorted(item["also_matched"] - {item["rule_id"]}),
+            "problems": sorted(
+                item["problems"],
+                key=lambda problem: (
+                    problem["priority_rank"],
+                    problem["rule_id"],
+                    problem["headline"].casefold(),
+                ),
+            ),
             "locations": sorted(
                 item["locations"], key=lambda loc: (loc["file"], loc["line_numbers"])
             ),
@@ -184,19 +253,35 @@ def build_assessment_report(
     items.sort(
         key=lambda item: (item["priority_rank"], item["headline"].casefold(), item["rule_id"])
     )
-    low_risk: dict[str, int] = defaultdict(int)
+    low_risk: list[dict[str, Any]] = []
     for item in items:
-        if item["bucket"] == "probably_low_risk":
-            low_risk[str(item["why_it_matters"])] += 1
+        for problem in item["problems"]:
+            if problem["bucket"] == "probably_low_risk":
+                low_risk.append(
+                    {
+                        "reason": problem["why_it_matters"],
+                        "rule_id": problem["rule_id"],
+                        "headline": problem["headline"],
+                        "locations": problem["locations"],
+                        "count": 1,
+                    }
+                )
+    actionable = [
+        item
+        for item in items
+        if any(problem["bucket"] == "worth_fixing" for problem in item["problems"])
+    ]
+    checks = [
+        item
+        for item in items
+        if not any(problem["bucket"] == "worth_fixing" for problem in item["problems"])
+        and any(problem["bucket"] == "verify_before_changing" for problem in item["problems"])
+    ]
     return {
         "scope_statement": HONEST_SCOPE_STATEMENT,
-        "fix_list": [item for item in items if item["bucket"] == "worth_fixing"],
-        "check_before_changing": [
-            item for item in items if item["bucket"] == "verify_before_changing"
-        ],
-        "no_action_needed": [
-            {"reason": reason, "count": count} for reason, count in sorted(low_risk.items())
-        ],
+        "fix_list": actionable,
+        "check_before_changing": checks,
+        "no_action_needed": low_risk,
         "not_covered": list(not_covered),
         "controls_inventory": list(controls_inventory),
     }
@@ -225,7 +310,8 @@ def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
         lines.append("No items need an intent check before changing.")
     lines.extend(["", "## NO ACTION NEEDED", "", "<details><summary>Low-risk items</summary>", ""])
     for item in report.get("no_action_needed") or []:
-        lines.append(f"- {item['reason']} ({item['count']})")
+        where = _render_locations(item.get("locations") or [])
+        lines.append(f"- **{item['headline']}** ({item['rule_id']}) — {where}: {item['reason']}")
     lines.extend(["", "</details>", "", "## NOT COVERED", ""])
     for item in report.get("not_covered") or []:
         lines.append(
@@ -243,27 +329,31 @@ def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
 
 
 def _render_item(index: int, item: Mapping[str, Any]) -> list[str]:
-    locations = item.get("locations") or []
-    where = (
-        ", ".join(
-            f"{loc.get('file')}:"
-            f"{','.join(str(line) for line in loc.get('line_numbers', [])) or '?'}"
-            for loc in locations
-        )
-        or "Location unavailable"
-    )
-    why = str(
-        item.get("why_it_matters") or "Review the observed behavior in its application context."
-    )
-    fix = "; ".join(str(step) for step in item.get("fix_steps") or [])
-    verify = "; ".join(str(step) for step in item.get("verify_steps") or [])
     extra = ", ".join(item.get("also_matched") or [])
     headline = str(item.get("headline") or "Code assessment item")
-    return [
-        f"{index}. **{headline}**" + (f" (also matched: {extra})" if extra else ""),
-        f"   - Where: {where}",
-        f"   - Why it matters: {why}",
-        f"   - Fix: {fix or 'Apply a context-appropriate change.'}",
-        f"   - Verify: {verify or 'Run the relevant tests and inspect the behavior.'}",
-        f"   - Effort: {item.get('effort', 'M')}",
-    ]
+    lines = [f"{index}. **{headline}**" + (f" (also matched: {extra})" if extra else "")]
+    for problem in item.get("problems") or [item]:
+        where = _render_locations(problem.get("locations") or item.get("locations") or [])
+        fix = "; ".join(str(step) for step in problem.get("fix_steps") or [])
+        verify = "; ".join(str(step) for step in problem.get("verify_steps") or [])
+        lines.extend(
+            [
+                f"   - Problem ({problem.get('bucket')}): {problem.get('headline')}",
+                f"     - Where: {where}",
+                f"     - Why it matters: {problem.get('why_it_matters')}",
+                f"     - Fix: {fix}",
+                f"     - Verify: {verify}",
+                f"     - Effort: {problem.get('effort')}",
+            ]
+        )
+    return lines
+
+
+def _render_locations(locations: Sequence[Mapping[str, Any]]) -> str:
+    rendered = []
+    for location in locations:
+        file = str(location.get("file") or "unknown")
+        lines = sorted({int(line) for line in location.get("line_numbers", [])})
+        suffix = ",".join(str(line) for line in lines) if lines else "?"
+        rendered.append(f"{file}:{suffix}")
+    return ", ".join(rendered) or "Location unavailable"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
@@ -238,6 +239,38 @@ _RULE_VERIFY_QUESTIONS: dict[str, str] = {
         "Is this a private secret accidentally prefixed with NEXT_PUBLIC_, or an intentionally "
         "public client identifier?"
     ),
+    "DYNAMIC-EVAL": "Pass untrusted text as data; assert it cannot execute as code.",
+    "NODE-EXEC-INTERPOLATION": "Pass metacharacter input; assert no extra process launches.",
+    "PY-SHELL": "Pass metacharacter input; assert a shell does not interpret it.",
+    "SQL-INJECTION": "Submit SQL metacharacters; assert parameters preserve query structure.",
+    "NOSQL-OPERATOR-INJECTION": "Submit operator input; assert it cannot change the query.",
+    "PATH-TRAVERSAL": "Request parent paths; assert access stays in the allowed directory.",
+    "XSS-DANGEROUS-HTML": "Render markup input; assert it stays text or is sanitized.",
+    "CORS-WILDCARD-CREDENTIALS": "Send credentials from an unlisted origin; assert rejection.",
+    "TLS-VERIFY-DISABLED": "Present an untrusted certificate; assert the client rejects it.",
+    "SSRF-USER-URL": "Submit private and link-local URLs; assert the server rejects them.",
+    "REQUEST-NO-SCHEMA": "Submit malformed fields; assert schema validation rejects them.",
+    "SWALLOWED-PROMISE": "Reject the async operation; assert the caller receives a safe failure.",
+    "ASYNC-ROUTE-ERROR": "Reject the handler; assert middleware returns a bounded response.",
+    "SENSITIVE-CONSOLE-LOG": "Log synthetic sensitive data; assert the recorded value is redacted.",
+    "SECURITY-TODO": "Resolve the stated control and add a regression test for it.",
+    "DART-SENSITIVE-LOGGING": "Log synthetic token data; assert the recorded value is redacted.",
+    "DART-INSECURE-TOKEN-STORAGE": "Store a token; verify ordinary preferences do not contain it.",
+    "DART-CERTIFICATE-CHECK-DISABLED": "Present an untrusted certificate; assert Dart rejects it.",
+    "ANDROID-ALLOW-BACKUP": "Inspect release backup rules; verify sensitive state is excluded.",
+    "ANDROID-CLEARTEXT-TRAFFIC": "Inspect the release manifest; assert cleartext is disabled.",
+    "ANDROID-DEBUGGABLE": "Inspect the release manifest; verify android:debuggable is false.",
+    "ANDROID-EXPORTED-NO-PERMISSION": "Check merged manifest; confirm launcher and export intent.",
+    "ANDROID-BROAD-INTENT-FILTER": "Check Digital Asset Links for owned host; reject others.",
+    "SUPABASE-MIGRATION-RLS": "Apply the migration; verify each created table has RLS enabled.",
+    "SUPABASE-POLICY-PERMISSIVE": "Test two users; verify each sees only authorized rows.",
+    "DENO-SERVICE-ROLE-NO-AUTH": "Call without a JWT; verify rejection precedes privileged access.",
+    "SUPABASE-TABLE-SERVICE-ROLE-INFO": "Verify auth runs before service-role table calls.",
+    "SUPABASE-POLICY-SERVICE-ROLE-INFO": "Verify service-role use preserves row ownership checks.",
+    "SUPABASE-SERVICE-ROLE-CLIENT": "Check the client bundle for service-role credentials.",
+    "UPLOAD-CONTROLS-OBSERVED": "Test oversized and mismatched uploads; verify checks reject them.",
+    "UNPINNED-DEPENDENCY": "Regenerate the lockfile; confirm it pins the intended version.",
+    "ENV-FILE-PRESENT": "Check Git tracking; verify local environment files are excluded.",
 }
 
 RULE_TRIAGE_INVENTORY: dict[str, TriageBucket] = {
@@ -279,6 +312,82 @@ def _assessment_text(value: str, fallback: str) -> str:
     cleaned = re.sub(r"\bconfidence\b", "support", cleaned, flags=re.I)
     cleaned = re.sub(r"\bverdict\b", "result", cleaned, flags=re.I)
     return cleaned if re.search(r"\w", cleaned) else fallback
+
+
+@lru_cache(maxsize=1)
+def _builtin_rule_remediations() -> dict[str, str]:
+    # The scanner's Rule table remains the canonical source for scanner guidance.
+    from chinescan.core.orchestration.code_rules import RULES
+
+    return {rule.rule_id: rule.remediation for rule in RULES if rule.remediation.strip()}
+
+
+def _rule_specific_remediation(rule_id: str, supplied: str) -> str:
+    if supplied.strip():
+        return supplied
+    if rule_id == "VERBOSE-ERROR-EXPOSURE":
+        return "Return a generic client error and keep redacted diagnostics in server logs."
+    if rule_id == "ANDROID-EXPORTED-NO-PERMISSION":
+        return "Check whether this component must be public; keep launcher activities exported."
+    if rule_id == "ANDROID-BROAD-INTENT-FILTER":
+        return (
+            "Set android:host to a domain you own and verify the app link with Digital Asset Links."
+        )
+    if rule_id == "DENO-SERVICE-ROLE-NO-AUTH":
+        return (
+            "Verify the caller JWT and authorize the requested operation before using "
+            "service-role access."
+        )
+    supplemental = {
+        "ENV-FILE-PRESENT": "Remove committed credentials; Git-ignore local environment files.",
+        "SUPABASE-MIGRATION-RLS": "Enable RLS and add an access policy to each created table.",
+        "SUPABASE-POLICY-PERMISSIVE": "Replace unrestricted predicates with owner or role checks.",
+        "SUPABASE-TABLE-SERVICE-ROLE-INFO": "Keep service-role server-side; authenticate first.",
+        "SUPABASE-POLICY-SERVICE-ROLE-INFO": "Keep service-role server-side; retain row checks.",
+        "SUPABASE-SERVICE-ROLE-CLIENT": "Move service-role credentials server-side; authenticate.",
+        "UPLOAD-CONTROLS-OBSERVED": "Keep file type and size checks in place before storage.",
+        "UNPINNED-DEPENDENCY": "Pin the dependency version in the project lockfile.",
+        "FIREBASE-API-KEY-INFO": "Restrict the client key to required APIs and app identity.",
+        "HARDCODED-SECRET-SHAPE": "If live, revoke the value and remove it from source history.",
+        "CLIENT-COMPONENT-SECRET": "Move privileged values server-side; expose authorized APIs.",
+        "DART-SENSITIVE-LOGGING": "Redact sensitive values before writing diagnostic logs.",
+        "DART-INSECURE-TOKEN-STORAGE": "Store session tokens in the platform secure storage API.",
+        "DART-CERTIFICATE-CHECK-DISABLED": "Restore certificate validation and its trust settings.",
+        "ANDROID-ALLOW-BACKUP": "Exclude sensitive app state from release backup rules.",
+        "ANDROID-CLEARTEXT-TRAFFIC": "Disable release cleartext; allow exceptions only in debug.",
+        "ANDROID-DEBUGGABLE": "Set android:debuggable to false in release configuration.",
+        "ANDROID-EXPORTED-NO-PERMISSION": "Restrict exports unless public launch is required.",
+        "ANDROID-BROAD-INTENT-FILTER": "Set an owned host; verify it with Digital Asset Links.",
+    }
+    if rule_id in supplemental:
+        return supplemental[rule_id]
+    if rule_id.startswith("OFFLINE-ADVISORY-"):
+        return (
+            "Upgrade the affected package to its fixed release and regenerate the dependency "
+            "lockfile."
+        )
+    return _builtin_rule_remediations().get(
+        rule_id,
+        f"Inspect the matched {rule_id or 'unknown rule'} condition and preserve existing "
+        "access controls while correcting it.",
+    )
+
+
+def _rule_specific_verification(rule_id: str, supplied: str) -> str:
+    if supplied.strip():
+        return supplied
+    mapped = _RULE_VERIFY_QUESTIONS.get(rule_id)
+    if mapped:
+        return mapped
+    if rule_id.startswith("OFFLINE-ADVISORY-"):
+        return (
+            "Regenerate the lockfile and rerun offline dependency analysis to confirm the fixed "
+            "release."
+        )
+    return (
+        f"Verify the {rule_id or 'unclassified'} match against the affected source and test "
+        "its control."
+    )
 
 
 def _is_public_client_key(rule_id: str, *texts: str) -> bool:
@@ -535,14 +644,7 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
     if unresolved_notes and bucket == "verify_before_changing":
         reasons.append(f"Unresolved condition: {unresolved_notes[0]}")
 
-    verify_first = (
-        _RULE_VERIFY_QUESTIONS.get(rule_id)
-        or verification_step
-        or (
-            "Confirm whether this code path is reachable in production and what mitigating "
-            "controls apply before making changes."
-        )
-    )
+    verify_first = _rule_specific_verification(rule_id, verification_step)
 
     if non_prod_segment and not is_real_secret:
         bucket = "probably_low_risk"
@@ -554,14 +656,15 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
         bucket = "verify_before_changing" if severity != "info" else "probably_low_risk"
         reasons.append("Worth fixing requires at least medium severity in a production path.")
 
-    safe_remediation = _assessment_text(
-        remediation, "Apply the smallest change that addresses the observed behavior."
-    )
+    rule_remediation = _rule_specific_remediation(rule_id, remediation)
+    safe_remediation = _assessment_text(rule_remediation, rule_remediation)
     if _REMEDIATION_PLACEHOLDER_RE.search(
         "\n".join((remediation, remediation_before, remediation_after))
     ):
-        safe_remediation = (
-            "Use a verified application-specific value and preserve the existing control flow."
+        safe_remediation = _assessment_text(
+            _rule_specific_remediation(rule_id, ""),
+            f"Correct the matched {rule_id or 'configuration'} condition while preserving "
+            "its controls.",
         )
     if (
         is_placeholder
@@ -590,14 +693,8 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
         description,
         reasons[0] if reasons else "Review the evidence in its application context.",
     )
-    fix_steps = (
-        [safe_remediation]
-        if safe_remediation
-        else ["Apply the smallest change that addresses the observed behavior."]
-    )
-    verify_steps = [
-        _assessment_text(verify_first, "Verify the behavior in its application context.")
-    ]
+    fix_steps = [safe_remediation]
+    verify_steps = [_assessment_text(verify_first, verify_first)]
     if verification_step and verification_step != verify_first:
         verify_steps.append(
             _assessment_text(verification_step, "Verify the observed behavior with a test.")

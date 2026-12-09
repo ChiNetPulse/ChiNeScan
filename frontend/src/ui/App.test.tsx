@@ -179,8 +179,20 @@ describe('dashboard authentication and overview', () => {
         fix_steps: ['Use a parameterized query.'], verify_steps: ['Run a payload test.'], effort: 'M',
         patch_safety: { safe_to_apply_blindly: false, reason: 'Review the query context.' },
         locations: [{ file: 'src/query.py', line_numbers: [8] }], also_matched: [], edge_function: '',
+        problems: [{
+          rule_id: 'SQL-INJECTION', headline: 'Untrusted query reaches SQL', bucket: 'worth_fixing',
+          why_it_matters: 'The query can alter database results.', fix_steps: ['Use a parameterized query.'],
+          verify_steps: ['Run a payload test.'], effort: 'M',
+          patch_safety: { safe_to_apply_blindly: false, reason: 'Review the query context.' },
+          locations: [{ file: 'src/query.py', line_numbers: [8] }],
+        }],
       }],
-      check_before_changing: [], no_action_needed: [], not_covered: [], controls_inventory: [],
+      check_before_changing: [],
+      no_action_needed: [{
+        reason: 'Informational signal only.', count: 1, rule_id: 'FIREBASE-API-KEY-INFO',
+        headline: 'Firebase client key', locations: [{ file: 'src/config.ts', line_numbers: [12] }],
+      }],
+      not_covered: [], controls_inventory: [],
     } as const;
     const summary = {
       scan_id: scan.scan_id,
@@ -213,7 +225,10 @@ describe('dashboard authentication and overview', () => {
     expect(screen.getByText(/2 observed → 2 counted × 18; contribution 36/)).toBeInTheDocument();
     expect(screen.getByText(/generated: 3 excluded/)).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Assessment report' })).toBeInTheDocument();
-    expect(screen.getByText('Untrusted query reaches SQL')).toBeInTheDocument();
+    expect(screen.getByText('Use a parameterized query.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/No action needed \(1\)/));
+    expect(screen.getByText(/src\/config.ts:12: Informational signal only\./)).toBeInTheDocument();
+    expect(screen.getAllByText('Untrusted query reaches SQL')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Show raw findings' }));
     fireEvent.click(screen.getByRole('button', { name: findings[0].finding_id.slice(0, 12) + ' →' }));
     await screen.findByRole('heading', { name: 'Finding details' });
