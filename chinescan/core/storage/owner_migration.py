@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import inspect, text
+from sqlalchemy import exists, func, inspect, or_, select, text
 from sqlalchemy.engine import Connection
 
 from chinescan.core.storage.sqlite import metadata
@@ -74,34 +74,50 @@ def owner_migration_report(connection: Connection) -> dict[str, Any]:
             continue
         table = metadata.tables[name]
         if "organization_id" in table.c:
-            count = int(connection.execute(text(f'SELECT count(*) FROM "{name}"')).scalar_one())
+            count = int(connection.execute(select(func.count()).select_from(table)).scalar_one())
+            data_row = table.alias("data_row")
+            organizations = metadata.tables["organizations"].alias("org")
             orphan_count = int(
                 connection.execute(
-                    text(
-                        f'SELECT count(*) FROM "{name}" AS data_row '
-                        "WHERE data_row.organization_id IS NULL OR NOT EXISTS "
-                        "(SELECT 1 FROM organizations AS org "
-                        "WHERE org.id = data_row.organization_id)"
+                    select(func.count())
+                    .select_from(data_row)
+                    .where(
+                        or_(
+                            data_row.c.organization_id.is_(None),
+                            ~exists(
+                                select(1)
+                                .select_from(organizations)
+                                .where(organizations.c.id == data_row.c.organization_id)
+                            ),
+                        )
                     )
                 ).scalar_one()
             )
             source = "organizations.owner_user_id via organization_id"
         elif name == "records":
-            count = int(connection.execute(text("SELECT count(*) FROM records")).scalar_one())
+            records = metadata.tables["records"].alias("data_row")
+            count = int(connection.execute(select(func.count()).select_from(records)).scalar_one())
+            ownership = metadata.tables["record_ownership"].alias("ownership")
+            organizations = metadata.tables["organizations"].alias("org")
             orphan_count = int(
                 connection.execute(
-                    text(
-                        "SELECT count(*) FROM records AS data_row WHERE NOT EXISTS ("
-                        "SELECT 1 FROM record_ownership AS ownership "
-                        "JOIN organizations AS org ON org.id = ownership.organization_id "
-                        "WHERE ownership.record_type = data_row.record_type "
-                        "AND ownership.record_id = data_row.record_id)"
+                    select(func.count())
+                    .select_from(records)
+                    .where(
+                        ~exists(
+                            select(1)
+                            .select_from(ownership.join(organizations))
+                            .where(
+                                ownership.c.record_type == records.c.record_type,
+                                ownership.c.record_id == records.c.record_id,
+                            )
+                        )
                     )
                 ).scalar_one()
             )
             source = "record_ownership.organization_id → organizations.owner_user_id"
         elif name in {"organization_bootstrap_reports", "worker_leases"}:
-            count = int(connection.execute(text(f'SELECT count(*) FROM "{name}"')).scalar_one())
+            count = int(connection.execute(select(func.count()).select_from(table)).scalar_one())
             orphan_count = 0
             source = "sole ChiNeScan Administration owner"
         else:
