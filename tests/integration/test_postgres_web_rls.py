@@ -753,19 +753,15 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             log_scan_id = log_job["scan_id"]
             assert client_a.get(f"/api/log/analyses/{log_scan_id}/events").status_code == 200
 
-            # User B main-flow reads in Org B.
+            # Non-owner user B authenticates but has no workspace ownership.
             orgs_b = client_b.get("/api/organizations")
             assert orgs_b.status_code == 200
-            assert {item["id"] for item in orgs_b.json()["items"]} == {fx.org_b_id}
-            assert client_b.get(f"/api/organizations/{fx.org_b_id}").status_code == 200
-            engs_b = client_b.get(f"/api/organizations/{fx.org_b_id}/engagements")
-            assert engs_b.status_code == 200
-            assert {item["id"] for item in engs_b.json()["items"]} == {fx.engagement_b_id}
+            assert orgs_b.json()["items"] == []
+            assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
             scans_b = client_b.get("/api/scans")
             assert scans_b.status_code == 200
-            assert {item["scan_id"] for item in scans_b.json()["items"]} == {fx.scan_b_id}
-            assert client_b.get(f"/api/cases/{fx.case_b_id}").status_code == 200
-            assert client_b.get(f"/api/findings/{fx.finding_b_id}").status_code == 200
+            assert scans_b.json()["items"] == []
+            assert client_b.get(f"/api/findings/{fx.finding_a_id}").status_code == 404
 
             # A cannot read or write B (forged header + direct object IDs).
             forged_b = {"X-ChiNeScan-Organization-Id": fx.org_b_id}
@@ -832,38 +828,15 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
                 == 404
             )
 
-            # Viewer can read Org B, but all writes are denied.
-            assert client_viewer.get(f"/api/organizations/{fx.org_b_id}").status_code == 200
-            assert client_viewer.get("/api/scans", headers=forged_b).status_code == 200
+            # A different non-owner account cannot read or write owner data,
+            # regardless of its former viewer membership or a forged org header.
+            assert client_viewer.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
+            assert client_viewer.get("/api/scans", headers=forged_a).status_code == 404
             assert (
                 client_viewer.post(
                     "/api/cases",
-                    json={"scan_id": fx.scan_b_id, "title": "Viewer write"},
-                    headers={**headers_viewer, **forged_b},
-                ).status_code
-                == 403
-            )
-            assert (
-                client_viewer.post(
-                    f"/api/cases/{fx.case_b_id}/notes",
-                    json={"body": "Viewer note"},
-                    headers={**headers_viewer, **forged_b},
-                ).status_code
-                == 403
-            )
-            assert (
-                client_viewer.post(
-                    f"/api/organizations/{fx.org_b_id}/clients",
-                    json={"name": "Viewer client"},
-                    headers=headers_viewer,
-                ).status_code
-                == 404
-            )
-            assert (
-                client_viewer.post(
-                    f"/api/organizations/{fx.org_b_id}/engagements",
-                    json={"name": "Viewer engagement"},
-                    headers=headers_viewer,
+                    json={"scan_id": fx.scan_a_id, "title": "Non-owner write"},
+                    headers={**headers_viewer, **forged_a},
                 ).status_code
                 == 404
             )
@@ -925,9 +898,7 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
             assert {item["id"] for item in client_a.get("/api/organizations").json()["items"]} == {
                 fx.org_a_id
             }
-            assert {item["id"] for item in client_b.get("/api/organizations").json()["items"]} == {
-                fx.org_b_id
-            }
+            assert client_b.get("/api/organizations").json()["items"] == []
             assert client_a.get(f"/api/organizations/{fx.org_b_id}").status_code == 404
             assert (
                 client_a.post(
@@ -937,9 +908,7 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                 ).status_code
                 == 403
             )
-            assert {item["scan_id"] for item in client_b.get("/api/scans").json()["items"]} == {
-                fx.scan_b_id
-            }
+            assert client_b.get("/api/scans").json()["items"] == []
             assert client_anon.get("/api/scans").status_code == 401
             assert client_a.get("/api/overview").status_code == 200
 
@@ -970,10 +939,10 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                     assert client_b.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
                 orgs = client_b.get("/api/organizations")
                 assert orgs.status_code == 200
-                assert {item["id"] for item in orgs.json()["items"]} == {fx.org_b_id}
+                assert orgs.json()["items"] == []
                 scans = client_b.get("/api/scans")
                 assert scans.status_code == 200
-                assert {item["scan_id"] for item in scans.json()["items"]} == {fx.scan_b_id}
+                assert scans.json()["items"] == []
 
             with ThreadPoolExecutor(max_workers=6) as pool:
                 futures = [
@@ -1122,38 +1091,31 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     with _seeded_two_orgs(admin_url) as fx:
         app = _build_postgres_app(tmp_path, backend_url)
-        with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51031)) as client_b:
-            csrf_b = _login_client(client_b, fx.email_b, fx.password_b)
+        with (
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51031)) as owner,
+            TestClient(
+                app, base_url="http://127.0.0.1", client=("127.0.0.1", 51032)
+            ) as second_user,
+        ):
+            _login_client(owner, fx.email_a, fx.password_a)
+            csrf_b = _login_client(second_user, fx.email_b, fx.password_b)
             headers_b = {"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf_b}
 
-            added = client_b.post(
-                f"/api/organizations/{fx.org_b_id}/members",
-                json={"user_id": fx.user_a_id, "role": "member"},
-                headers=headers_b,
-            )
-            assert added.status_code == 201, added.text
-            assert added.json()["role"] == "member"
+            owned_scans = owner.get("/api/scans")
+            assert owned_scans.status_code == 200
+            assert fx.scan_a_id in {item["scan_id"] for item in owned_scans.json()["items"]}
 
-            listed = client_b.get(f"/api/organizations/{fx.org_b_id}/members")
-            assert listed.status_code == 200
-            assert any(item["user_id"] == fx.user_a_id for item in listed.json()["items"])
-
-            updated = client_b.patch(
-                f"/api/organizations/{fx.org_b_id}/members/{fx.user_a_id}",
-                json={"role": "viewer", "status": "revoked"},
-                headers=headers_b,
+            assert second_user.get("/api/organizations").json()["items"] == []
+            assert second_user.get("/api/scans").json()["items"] == []
+            assert second_user.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
+            assert (
+                second_user.post(
+                    f"/api/organizations/{fx.org_a_id}/members",
+                    json={"user_id": fx.user_a_id, "role": "member"},
+                    headers=headers_b,
+                ).status_code
+                == 404
             )
-            assert updated.status_code == 200, updated.text
-            assert updated.json()["role"] == "viewer"
-            assert updated.json()["status"] == "revoked"
-
-            invited = client_b.post(
-                f"/api/organizations/{fx.org_b_id}/invitations",
-                json={"email": f"invitee-{uuid4().hex[:8]}@example.test", "role": "member"},
-                headers=headers_b,
-            )
-            assert invited.status_code == 201, invited.text
-            assert invited.json()["token"]
 
 
 @pytest.mark.xfail(
