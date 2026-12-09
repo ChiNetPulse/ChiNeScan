@@ -134,8 +134,9 @@ credentials.
 
 ## Database and evidence
 
-Alembic’s expected application revision is `0016_phase6_governance`. The
-PostgreSQL baseline creates 40 application tables, RLS policies, 15 integrity
+Alembic’s SQLite workspace initializes at `0016_phase6_governance`; after
+reviewing a verified copy's owner report, apply the explicit ownership revision
+to reach `0017_owner_user_id`. The PostgreSQL baseline creates 40 application tables, RLS policies, 15 integrity
 triggers, helper functions, and browser privilege denial.
 
 Evidence currently remains in local content-addressed storage. This release

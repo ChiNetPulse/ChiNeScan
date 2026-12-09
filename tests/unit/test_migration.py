@@ -16,7 +16,7 @@ def test_initial_migration_creates_records_table(tmp_path: Path) -> None:
     database = tmp_path / "migration.sqlite3"
     config = Config("alembic.ini")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{database.as_posix()}")
-    command.upgrade(config, "head")
+    command.upgrade(config, "0016_phase6_governance")
     engine = create_engine(f"sqlite:///{database.as_posix()}")
     try:
         assert "records" in inspect(engine).get_table_names()
@@ -29,7 +29,7 @@ def test_repository_asset_migration_upgrades_and_empty_downgrade_is_safe(tmp_pat
     config = Config("alembic.ini")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{database.as_posix()}")
     command.upgrade(config, "0009_execution_result_provenance")
-    command.upgrade(config, "head")
+    command.upgrade(config, "0016_phase6_governance")
     engine = create_engine(f"sqlite:///{database.as_posix()}")
 
     @event.listens_for(engine, "connect")
@@ -56,7 +56,7 @@ def test_repository_asset_migration_upgrades_and_empty_downgrade_is_safe(tmp_pat
             ).scalar_one()
             assert revision == "0009_execution_result_provenance"
             assert "repository_snapshots" not in inspect(connection).get_table_names()
-        command.upgrade(config, "head")
+        command.upgrade(config, "0016_phase6_governance")
         with engine.connect() as connection:
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
@@ -158,7 +158,7 @@ def test_repository_migration_preserves_records_and_enforces_tenant_binding(
                     "VALUES ('case','legacy','{\"title\":\"Preserve\"}')"
                 )
             )
-        command.upgrade(config, "head")
+        command.upgrade(config, "0016_phase6_governance")
         with engine.connect() as connection:
             assert connection.execute(text("PRAGMA foreign_keys")).scalar_one() == 1
             assert (
@@ -258,7 +258,7 @@ def test_malware_evidence_migration_enforces_tenant_constraints_and_downgrades_e
     config = Config("alembic.ini")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{database.as_posix()}")
     command.upgrade(config, "0011_governed_log_evidence")
-    command.upgrade(config, "head")
+    command.upgrade(config, "0016_phase6_governance")
     engine = create_engine(f"sqlite:///{database.as_posix()}")
 
     @event.listens_for(engine, "connect")
@@ -417,7 +417,7 @@ def test_engagement_security_migration_upgrades_and_empty_downgrade_is_safe(
     config = Config("alembic.ini")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{database.as_posix()}")
     command.upgrade(config, "0005_identity_organizations")
-    command.upgrade(config, "head")
+    command.upgrade(config, "0016_phase6_governance")
     engine = create_engine(f"sqlite:///{database.as_posix()}")
     try:
         names = set(inspect(engine).get_table_names())
@@ -461,7 +461,7 @@ def test_engagement_security_migration_upgrades_and_empty_downgrade_is_safe(
     finally:
         engine.dispose()
     command.downgrade(config, "0005_identity_organizations")
-    command.upgrade(config, "head")
+    command.upgrade(config, "0016_phase6_governance")
     engine = create_engine(f"sqlite:///{database.as_posix()}")
     try:
         assert {"assessment_audit_events", "execution_jobs", "execution_result_provenance"} <= set(
@@ -494,7 +494,7 @@ def test_engagement_audit_metadata_matches_migrated_foreign_keys(tmp_path: Path)
     metadata_engine = engine_with_foreign_keys(metadata_database)
     try:
         metadata.create_all(metadata_engine)
-        command.upgrade(config, "head")
+        command.upgrade(config, "0016_phase6_governance")
         migrated_engine.dispose()
         migrated_engine = engine_with_foreign_keys(migrated_database)
 

@@ -31,7 +31,7 @@ def test_postgres_backend_connects_to_reviewed_baseline(tmp_path):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert revision == "0016_phase6_governance"
+            assert revision == "0017_owner_user_id"
     finally:
         repository.close()
 
@@ -49,6 +49,19 @@ def _acceptance_inputs() -> tuple[str, dict[str, str]] | None:
     if importlib.util.find_spec("psycopg") is None:
         return None
     return url, required
+
+
+def _active_superuser_id(repository: PostgresRepository) -> str:
+    with repository.engine.connect() as connection:
+        return str(
+            connection.execute(
+                text(
+                    "SELECT id FROM public.users "
+                    "WHERE platform_role = 'superuser' AND status = 'active' "
+                    "ORDER BY id LIMIT 1"
+                )
+            ).scalar_one()
+        )
 
 
 def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
@@ -179,9 +192,9 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                         """
                         INSERT INTO public.scope_revisions
                             (id, organization_id, engagement_id, revision, status,
-                             created_by, created_at, change_summary)
+                             created_by, created_at, change_summary, owner_user_id)
                         VALUES (:id, :organization_id, :engagement_id, :revision,
-                                'draft', :user_id, '2030-01-01T00:00:00+00:00', 'test')
+                                'draft', :user_id, '2030-01-01T00:00:00+00:00', 'test', :user_id)
                         """
                     ),
                     {**values, "id": draft_id, "revision": revision},
@@ -192,10 +205,10 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                         INSERT INTO public.scope_rules
                             (id, organization_id, scope_revision_id, asset_id,
                              asset_type_snapshot, target_snapshot, effect, match_mode,
-                             techniques, created_at)
+                             techniques, created_at, owner_user_id)
                         VALUES (:id, :organization_id, :scope_revision_id, :asset_id,
                                 'domain', 'draft.example', 'include', 'exact',
-                                '["domain"]'::jsonb, '2030-01-01T00:00:00+00:00')
+                                '["domain"]'::jsonb, '2030-01-01T00:00:00+00:00', :user_id)
                         """
                     ),
                     {**values, "id": rule_id, "scope_revision_id": draft_id},
@@ -220,9 +233,9 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                         """
                         INSERT INTO public.scope_revisions
                             (id, organization_id, engagement_id, revision, status,
-                             created_by, created_at, change_summary)
+                             created_by, created_at, change_summary, owner_user_id)
                         VALUES (:id, :organization_id, :engagement_id, :revision,
-                                'draft', :user_id, '2030-01-01T00:00:00+00:00', 'test')
+                                'draft', :user_id, '2030-01-01T00:00:00+00:00', 'test', :user_id)
                         """
                     ),
                     {**values, "id": published_id, "revision": revision + 1},
@@ -233,10 +246,10 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                         INSERT INTO public.scope_rules
                             (id, organization_id, scope_revision_id, asset_id,
                              asset_type_snapshot, target_snapshot, effect, match_mode,
-                             techniques, created_at)
+                             techniques, created_at, owner_user_id)
                         VALUES (:id, :organization_id, :scope_revision_id, :asset_id,
                                 'domain', 'published.example', 'include', 'exact',
-                                '["domain"]'::jsonb, '2030-01-01T00:00:00+00:00')
+                                '["domain"]'::jsonb, '2030-01-01T00:00:00+00:00', :user_id)
                         """
                     ),
                     {**values, "id": published_rule_id, "scope_revision_id": published_id},
@@ -262,10 +275,10 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                         INSERT INTO public.scope_rules
                             (id, organization_id, scope_revision_id, asset_id,
                              asset_type_snapshot, target_snapshot, effect, match_mode,
-                             techniques, created_at)
+                             techniques, created_at, owner_user_id)
                         VALUES (:id, :organization_id, :scope_revision_id, :asset_id,
                                 'domain', 'blocked.example', 'include', 'exact',
-                                '["domain"]'::jsonb, '2030-01-01T00:00:00+00:00')
+                                '["domain"]'::jsonb, '2030-01-01T00:00:00+00:00', :user_id)
                         """
                     ),
                     {**values, "id": rule_id, "scope_revision_id": published_id},
@@ -334,22 +347,19 @@ def test_postgres_backend_identity_binding_blocks_cross_organization_reads(tmp_p
             "backend database role owns application tables; database tenant "
             "isolation is not effective without FORCE ROW LEVEL SECURITY"
         )
-        with repository.engine.connect() as connection:
-            identity = connection.execute(
-                text(
-                    """
-                    SELECT u.id AS user_id, o.id AS organization_id
-                      FROM public.users u
-                      JOIN public.organizations o ON o.owner_user_id = u.id
-                     WHERE u.platform_role = 'superuser'
-                       AND u.status = 'active'
-                       AND o.status = 'active'
-                     ORDER BY u.id, o.id
-                     LIMIT 1
-                    """
+        user_a = _active_superuser_id(repository)
+        with repository.identity_context(user_a):
+            with repository.engine.connect() as connection:
+                organization_a = str(
+                    connection.execute(
+                        text(
+                            "SELECT id FROM public.organizations "
+                            "WHERE owner_user_id = :user_id AND status = 'active' "
+                            "ORDER BY id LIMIT 1"
+                        ),
+                        {"user_id": user_a},
+                    ).scalar_one()
                 )
-            ).one()
-        organization_a, user_a = str(identity.organization_id), str(identity.user_id)
         organization_b = str(uuid4())
         with repository.member_context(organization_a, user_a):
             with repository.engine.connect() as connection:
@@ -377,22 +387,19 @@ def test_postgres_authenticated_identity_bootstraps_membership_queries(tmp_path)
 
     repository = PostgresRepository(url, storage_root=tmp_path)
     try:
-        with repository.engine.connect() as connection:
-            identity = connection.execute(
-                text(
-                    """
-                    SELECT u.id AS user_id, o.id AS organization_id
-                      FROM public.users u
-                      JOIN public.organizations o ON o.owner_user_id = u.id
-                     WHERE u.platform_role = 'superuser'
-                       AND u.status = 'active'
-                       AND o.status = 'active'
-                     ORDER BY u.id, o.id
-                     LIMIT 1
-                    """
+        user_id = _active_superuser_id(repository)
+        with repository.identity_context(user_id):
+            with repository.engine.connect() as connection:
+                organization_id = str(
+                    connection.execute(
+                        text(
+                            "SELECT id FROM public.organizations "
+                            "WHERE owner_user_id = :user_id AND status = 'active' "
+                            "ORDER BY id LIMIT 1"
+                        ),
+                        {"user_id": user_id},
+                    ).scalar_one()
                 )
-            ).one()
-        user_id, organization_id = str(identity.user_id), str(identity.organization_id)
         organizations = OrganizationService(repository)
 
         with repository.identity_context(user_id):

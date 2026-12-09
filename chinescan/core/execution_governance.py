@@ -11,12 +11,13 @@ import json
 import secrets
 import threading
 import time
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from threading import Event
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 
 from chinescan.chain_trace.registry import CHAINS, normalize_address
 from chinescan.core.chain_trace_execution import (
@@ -1675,7 +1676,13 @@ class ExecutionGovernanceService:
     def register_worker(self, worker_id: str, *, now: float | None = None) -> None:
         ts = time.time() if now is None else float(now)
         stamp = now_iso()
-        with self.engine.connect() as connection:
+        repository = self.security.repository
+        owner_context = (
+            repository.local_operator_context()
+            if getattr(repository, "_owner_migration_applied", False)
+            else nullcontext()
+        )
+        with owner_context, self.engine.connect() as connection:
             begin_immediate(connection)
             try:
                 existing = connection.execute(
@@ -1704,7 +1711,13 @@ class ExecutionGovernanceService:
 
     def mark_worker_stopping(self, worker_id: str, *, now: float | None = None) -> None:
         ts = time.time() if now is None else float(now)
-        with self.engine.begin() as connection:
+        repository = self.security.repository
+        owner_context = (
+            repository.local_operator_context()
+            if getattr(repository, "_owner_migration_applied", False)
+            else nullcontext()
+        )
+        with owner_context, self.engine.begin() as connection:
             connection.execute(
                 update(worker_leases)
                 .where(worker_leases.c.worker_id == worker_id)
@@ -1713,7 +1726,13 @@ class ExecutionGovernanceService:
 
     def unregister_worker(self, worker_id: str, *, now: float | None = None) -> None:
         ts = time.time() if now is None else float(now)
-        with self.engine.begin() as connection:
+        repository = self.security.repository
+        owner_context = (
+            repository.local_operator_context()
+            if getattr(repository, "_owner_migration_applied", False)
+            else nullcontext()
+        )
+        with owner_context, self.engine.begin() as connection:
             connection.execute(
                 update(worker_leases)
                 .where(worker_leases.c.worker_id == worker_id)
@@ -2049,10 +2068,21 @@ class ExecutionGovernanceService:
         lease_duration_seconds: float,
         ts: float,
     ) -> dict[str, Any] | None:
+        owner_conditions = []
+        if self.security.repository._owner_migration_applied:
+            owner_user_id = self.security.repository._current_user_id()
+            if owner_user_id is None:
+                return None
+            owner_conditions.append(
+                text("execution_jobs.owner_user_id = :owner_user_id").bindparams(
+                    owner_user_id=owner_user_id
+                )
+            )
         row = connection.execute(
             select(execution_jobs).where(
                 execution_jobs.c.id == job_id,
                 execution_jobs.c.status == "queued",
+                *owner_conditions,
             )
         ).first()
         if not row:
@@ -2158,6 +2188,11 @@ class ExecutionGovernanceService:
         now: float | None = None,
     ) -> dict[str, Any] | None:
         self._validate_lease_bounds(lease_duration_seconds)
+        if (
+            self.security.repository._owner_migration_applied
+            and self.security.repository._current_user_id() is None
+        ):
+            return None
         eff_worker_id = worker_id or f"worker-{secrets.token_hex(8)}"
         ts = time.time() if now is None else float(now)
         with self.engine.connect() as connection:
@@ -2180,6 +2215,18 @@ class ExecutionGovernanceService:
         now: float | None = None,
     ) -> dict[str, Any] | None:
         self._validate_lease_bounds(lease_duration_seconds)
+        owner_user_id = self.security.repository._current_user_id()
+        if self.security.repository._owner_migration_applied and owner_user_id is None:
+            return None
+        owner_conditions = (
+            [
+                text("execution_jobs.owner_user_id = :owner_user_id").bindparams(
+                    owner_user_id=owner_user_id
+                )
+            ]
+            if self.security.repository._owner_migration_applied
+            else []
+        )
         ts = time.time() if now is None else float(now)
         with self.engine.connect() as connection:
             begin_immediate(connection)
@@ -2188,7 +2235,10 @@ class ExecutionGovernanceService:
                     select(
                         execution_jobs.c.organization_id,
                         execution_jobs.c.asset_type,
-                    ).where(execution_jobs.c.status.in_(["claimed", "running"]))
+                    ).where(
+                        execution_jobs.c.status.in_(["claimed", "running"]),
+                        *owner_conditions,
+                    )
                 ).all()
                 global_active = len(active_rows)
                 if global_active >= self.resource_limits.global_active_limit:
@@ -2210,7 +2260,10 @@ class ExecutionGovernanceService:
                         execution_jobs.c.asset_type,
                         execution_jobs.c.created_at,
                     )
-                    .where(execution_jobs.c.status == "queued")
+                    .where(
+                        execution_jobs.c.status == "queued",
+                        *owner_conditions,
+                    )
                     .order_by(execution_jobs.c.created_at)
                 ).all()
                 if not queued_rows:

@@ -59,6 +59,7 @@ class PostgresRepository(SQLiteRepository):
             self.database_role_bypasses_rls,
             self.database_role_owns_application_tables,
         ) = self._verify_schema(driver_url)
+        self._owner_migration_applied = True
         self.engine: Engine = create_engine(
             driver_url,
             pool_pre_ping=True,
@@ -121,31 +122,35 @@ class PostgresRepository(SQLiteRepository):
 
         if not organization_id or not user_id:
             raise StorageError("An authenticated organization membership is required.")
-        with self.organization_context(organization_id):
-            principal_token = self._organization_principal_id.set(user_id)
-            write_token = self._organization_write_access.set(write)
-            try:
-                with self.engine.connect() as connection:
-                    membership = connection.execute(
-                        text(
-                            """
-                            SELECT role
-                              FROM public.organization_memberships
-                             WHERE organization_id = :organization_id
-                               AND user_id = :user_id
-                               AND status = 'active'
-                            """
-                        ),
-                        {"organization_id": organization_id, "user_id": user_id},
-                    ).scalar_one_or_none()
-                if membership is None:
-                    raise StorageError("The organization membership is unavailable.")
-                if write and membership not in {"owner", "admin", "member"}:
-                    raise StorageError("The organization role does not allow this action.")
-                yield
-            finally:
-                self._organization_write_access.reset(write_token)
-                self._organization_principal_id.reset(principal_token)
+        organization_token = self._organization_context.set(organization_id)
+        principal_token = self._organization_principal_id.set(user_id)
+        write_token = self._organization_write_access.set(write)
+        try:
+            with self.engine.connect() as connection:
+                membership = connection.execute(
+                    text(
+                        """
+                        SELECT membership.role
+                          FROM public.organization_memberships membership
+                          JOIN public.organizations organization
+                            ON organization.id = membership.organization_id
+                         WHERE membership.organization_id = :organization_id
+                           AND membership.user_id = :user_id
+                           AND membership.status = 'active'
+                           AND organization.status = 'active'
+                        """
+                    ),
+                    {"organization_id": organization_id, "user_id": user_id},
+                ).scalar_one_or_none()
+            if membership is None:
+                raise StorageError("The organization membership is unavailable.")
+            if write and membership not in {"owner", "admin", "member"}:
+                raise StorageError("The organization role does not allow this action.")
+            yield
+        finally:
+            self._organization_write_access.reset(write_token)
+            self._organization_principal_id.reset(principal_token)
+            self._organization_context.reset(organization_token)
 
     @contextmanager
     def local_operator_context(self) -> Iterator[None]:
@@ -234,6 +239,37 @@ class PostgresRepository(SQLiteRepository):
                         )
                     ).scalar_one()
                 )
+                missing_owner_columns = int(
+                    connection.execute(
+                        text(
+                            """
+                            SELECT count(*)
+                              FROM information_schema.tables table_info
+                             WHERE table_info.table_schema = 'public'
+                               AND table_info.table_type = 'BASE TABLE'
+                               AND table_info.table_name <> 'alembic_version'
+                               AND (
+                                 EXISTS (
+                                   SELECT 1 FROM information_schema.columns organization_column
+                                    WHERE organization_column.table_schema = 'public'
+                                      AND organization_column.table_name = table_info.table_name
+                                      AND organization_column.column_name = 'organization_id'
+                                 )
+                                 OR table_info.table_name IN (
+                                   'records', 'organization_bootstrap_reports', 'worker_leases'
+                                 )
+                               )
+                               AND NOT EXISTS (
+                                 SELECT 1 FROM information_schema.columns owner_column
+                                  WHERE owner_column.table_schema = 'public'
+                                    AND owner_column.table_name = table_info.table_name
+                                    AND owner_column.column_name = 'owner_user_id'
+                                    AND owner_column.is_nullable = 'NO'
+                               )
+                            """
+                        )
+                    ).scalar_one()
+                )
                 owns_tables: bool = bool(
                     connection.execute(
                         text(
@@ -254,10 +290,15 @@ class PostgresRepository(SQLiteRepository):
                         )
                     ).scalar_one()
                 )
-            if missing or revision != "0016_phase6_governance":
+            if missing or revision != "0017_owner_user_id":
                 raise StorageError(
-                    "PostgreSQL schema is not the reviewed ChineScan baseline; "
-                    "apply the local Supabase migration before starting the backend."
+                    "PostgreSQL schema is not the reviewed owner-based ChineScan schema; "
+                    "apply the owner migration to a verified copy and review it before startup."
+                )
+            if missing_owner_columns:
+                raise StorageError(
+                    "PostgreSQL schema is missing NOT NULL owner_user_id columns on "
+                    f"{missing_owner_columns} retained workspace tables."
                 )
             if role is None:
                 raise StorageError("PostgreSQL connection role could not be verified.")

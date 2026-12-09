@@ -47,8 +47,8 @@ custom host for controlled deployments, but loopback remains the default.
 
 The repository now has an explicit PostgreSQL adapter and a generated baseline
 at `supabase/migrations/20261127000000_chinescan_baseline.sql`. The adapter is
-opt-in through `CHINESCAN_DATABASE_URL` and requires the reviewed baseline to
-already be present at revision `0016_phase6_governance`.
+opt-in through `CHINESCAN_DATABASE_URL` and requires the reviewed owner-based
+schema to already be present at revision `0017_owner_user_id`.
 
 The existing SQLite recovery verifier and backup commands remain SQLite-only.
 PostgreSQL deployments must use PostgreSQL/Supabase backup and restore
