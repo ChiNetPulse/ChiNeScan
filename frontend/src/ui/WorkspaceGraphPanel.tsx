@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import type { DashboardAlert, ModuleScore, Overview, Scan } from '../types';
+import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import type { CaseSummary, DashboardAlert, Finding, ModuleScore, Overview, Scan } from '../types';
 import { buildWorkspaceGraph, type GraphLayoutMode, type GraphNode } from './graph-data';
 
 const WorkspaceGraphCanvas = lazy(() =>
@@ -8,16 +8,21 @@ const WorkspaceGraphCanvas = lazy(() =>
 
 type Props = {
   overview: Overview;
+  scans: Scan[];
+  findings: Finding[];
+  cases: CaseSummary[];
   scores: ModuleScore[];
   alerts: DashboardAlert[];
   motionMode: 'full' | 'reduced' | 'off';
   onOpenScan: (scanId: string) => void;
+  onOpenFinding: (findingId: string) => void;
+  onOpenCase: (caseId: string) => void;
   onNavigateModule: (
-    section: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings',
+    section: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings' | 'cases' | 'projects' | 'account' | 'status' | 'modules',
   ) => void;
 };
 
-type OrbCategory = 'scans' | 'findings' | 'critical' | 'score';
+type OrbCategory = 'scans' | 'findings' | 'cases' | 'critical' | 'score';
 
 function detectWebGL(): boolean {
   try {
@@ -32,10 +37,15 @@ function detectWebGL(): boolean {
 
 export function WorkspaceGraphPanel({
   overview,
+  scans,
+  findings,
+  cases,
   scores,
   alerts,
   motionMode,
   onOpenScan,
+  onOpenFinding,
+  onOpenCase,
   onNavigateModule,
 }: Props) {
   const [layout, setLayout] = useState<GraphLayoutMode>('force');
@@ -46,9 +56,11 @@ export function WorkspaceGraphPanel({
   const [query, setQuery] = useState('');
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const [selectedModuleName, setSelectedModuleName] = useState<string | null>(null);
+  const [showCategories, setShowCategories] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<OrbCategory | null>(null);
   const [selectedScan, setSelectedScan] = useState<Scan | null>(null);
   const [webglReady] = useState(() => detectWebGL());
+  const [listView, setListView] = useState(false);
 
   const graph = useMemo(
     () =>
@@ -57,27 +69,42 @@ export function WorkspaceGraphPanel({
         moduleFilter,
         severityFilter,
         maxDays,
-      }),
-    [overview, scores, alerts, layout, moduleFilter, severityFilter, maxDays],
+      }, { scans, findings, cases }),
+    [overview, scans, findings, cases, scores, alerts, layout, moduleFilter, severityFilter, maxDays],
   );
 
   const selectedModule = useMemo(
     () => graph.modules.find((m) => m.name === selectedModuleName) ?? null,
     [graph.modules, selectedModuleName],
   );
+  const selectedScore = useMemo(
+    () => scores.find((score) => score.module === selectedModule?.name) ?? null,
+    [scores, selectedModule],
+  );
+
+  useEffect(() => {
+    setShowCategories(false);
+    if (!selectedModuleName) return;
+    if (motionMode !== 'full') { setShowCategories(true); return; }
+    const timer = window.setTimeout(() => setShowCategories(true), 720);
+    return () => window.clearTimeout(timer);
+  }, [selectedModuleName, motionMode]);
 
   const searchMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return { criticals: [] as typeof overview.top_fix_first, scans: [] as Scan[] };
+    if (!q) return { findings: [] as Finding[], topFixes: [] as NonNullable<Overview['top_fix_first']>, scans: [] as Scan[] };
     return {
-      criticals: (overview.top_fix_first ?? [])
+      findings: findings
+        .filter((item) => item.title.toLowerCase().includes(q) || (item.location ?? '').toLowerCase().includes(q))
+        .slice(0, 4),
+      topFixes: (overview.top_fix_first ?? [])
         .filter((item) => item.title.toLowerCase().includes(q) || item.location.toLowerCase().includes(q))
         .slice(0, 4),
-      scans: overview.recent_scans
-        .filter((s) => s.scan_id.toLowerCase().includes(q) || s.scanner.toLowerCase().includes(q))
+      scans: scans
+        .filter((s) => s.scan_id.toLowerCase().includes(q) || s.scanner.toLowerCase().includes(q) || s.project_types.some((type) => type.toLowerCase().includes(q)))
         .slice(0, 5),
     };
-  }, [overview, query]);
+  }, [scans, findings, query]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -105,14 +132,15 @@ export function WorkspaceGraphPanel({
       return;
     }
     if (node.kind === 'scan' && node.scanId) {
-      const scan = overview.recent_scans.find((s) => s.scan_id === node.scanId) ?? null;
+      const scan = scans.find((s) => s.scan_id === node.scanId) ?? null;
       if (node.moduleName) setSelectedModuleName(node.moduleName);
       setSelectedCategory('scans');
       setSelectedScan(scan);
       return;
     }
     if (node.kind === 'finding') {
-      onNavigateModule('findings');
+      if (node.findingId) onOpenFinding(node.findingId);
+      else onNavigateModule('findings');
     }
   };
 
@@ -129,8 +157,28 @@ export function WorkspaceGraphPanel({
 
   const activeModulesCount = graph.modules.filter((m) => m.scanCount > 0).length;
 
+  const submitCommand = (raw: string) => {
+    const command = raw.trim().toLowerCase();
+    if (/^go to website auditor$/.test(command)) onNavigateModule('website-auditor');
+    else if (/^go to (code assessment|code)$/.test(command)) onNavigateModule('jobs');
+    else if (/^go to (network scanner|network)$/.test(command)) onNavigateModule('nmap');
+    else if (/^go to (log analysis|logs)$/.test(command)) onNavigateModule('logs');
+    else if (/^go to malware triage$/.test(command)) onNavigateModule('malware');
+    else if (/^go to ssl analyzer$/.test(command)) onNavigateModule('ssl-analyzer');
+    else if (/^go to on-chain tracing$/.test(command)) onNavigateModule('chain');
+    else if (/^go to cases$/.test(command)) onNavigateModule('cases');
+    else if (/^go to projects$/.test(command)) onNavigateModule('projects');
+    else if (/^go to account security$/.test(command)) onNavigateModule('account');
+    else if (/^go to system status$/.test(command)) onNavigateModule('status');
+    else if (/^go to modules$/.test(command)) onNavigateModule('modules');
+    else if (/^go to scans$/.test(command)) onNavigateModule('scans');
+    else if (/^go to findings$/.test(command)) onNavigateModule('findings');
+    else if (/^open critical findings$/.test(command)) onNavigateModule('findings');
+    else if (/^scan\s+\S+/i.test(command)) onNavigateModule('website-auditor');
+  };
+
   return (
-    <section className="graph-stage panel" aria-label="Interactive workspace graph">
+    <section className={`graph-stage panel ${selectedModule ? 'has-selected-module' : ''}`} aria-label="Interactive workspace graph">
       <div className="graph-vignette" aria-hidden="true" />
 
       <header className="graph-toolbar">
@@ -163,6 +211,9 @@ export function WorkspaceGraphPanel({
           <button type="button" className="graph-chip-btn" onClick={resetView}>
             Reset
           </button>
+          <button type="button" className="graph-chip-btn" aria-pressed={listView} onClick={() => setListView((current) => !current)}>
+            {listView ? 'Graph view' : 'List view'}
+          </button>
           <button type="button" className="primary-button graph-run-btn" onClick={() => onNavigateModule('jobs')}>
             New Assessment
           </button>
@@ -182,7 +233,7 @@ export function WorkspaceGraphPanel({
         </button>
       </aside>
 
-      {!selectedModule ? (
+      {!selectedModule && !listView ? (
         <div className="graph-canvas-wrap">
           {webglReady && motionMode !== 'off' ? (
             <Suspense fallback={<div className="skeleton-card" />}>
@@ -191,6 +242,7 @@ export function WorkspaceGraphPanel({
                 edges={graph.edges}
                 selectedNodeId={null}
                 zoomLevel={zoom}
+                onZoomChange={setZoom}
                 motionMode={motionMode}
                 onSelectNode={handleSelectNode}
                 onHoverNode={setHoveredNode}
@@ -202,13 +254,19 @@ export function WorkspaceGraphPanel({
             </div>
           )}
 
-          <div className="graph-node-list" aria-label="Graph module nodes">
-            {graph.modules.map((mod) => (
+            <div className="graph-node-list" aria-label="Graph module nodes">
+              <button type="button" className="graph-hub-label" onClick={() => { setSelectedModuleName(null); setSelectedCategory(null); }}>
+                <strong>ChiNeScan</strong><small>{overview.scan_count} scans · {overview.finding_count} findings</small>
+              </button>
+              {graph.modules.map((mod) => {
+                const graphNode = graph.nodes.find((node) => node.kind === 'module' && node.moduleName === mod.name);
+                return (
               <button
                 key={mod.name}
                 type="button"
                 data-glass
-                className={`graph-node-pill ${mod.criticalCount > 0 ? 'is-critical' : ''}`}
+                  className={`graph-node-pill graph-node-label ${mod.criticalCount > 0 ? 'is-critical' : ''}`}
+                  style={graphNode ? { left: `calc(50% + ${graphNode.x * 10}%)`, top: `calc(46% + ${graphNode.z * 9}%)` } : undefined}
                 onClick={() => {
                   setSelectedModuleName(mod.name);
                   setSelectedCategory(null);
@@ -219,10 +277,11 @@ export function WorkspaceGraphPanel({
                 <span>{mod.name}</span>
                 <small>{mod.scanCount} scans</small>
               </button>
-            ))}
+                );
+              })}
           </div>
         </div>
-      ) : (
+      ) : selectedModule ? (
         <div className="graph-orb-stage" role="region" aria-label={`${selectedModule.name} orb view`}>
           <div className={`graph-orb-left ${selectedCategory ? 'is-shrunk' : ''}`}>
             <div className="graph-orb-sphere" aria-hidden="true">
@@ -234,17 +293,20 @@ export function WorkspaceGraphPanel({
                 ← Back to graph
               </button>
               <h3>{selectedModule.name}</h3>
-              <p>{selectedModule.scanCount} stored scan(s) · {selectedModule.findingCount} finding(s)</p>
+            <p>{selectedModule.scanCount} stored scan(s) · {selectedModule.findingCount} finding(s)</p>
+            <div className="graph-score-meter"><strong style={{ '--score': selectedScore?.score ?? 0 } as CSSProperties}>{selectedScore?.score === null || selectedScore?.score === undefined ? 'Not assessed' : `${selectedScore.score}/100`}</strong><span>{selectedScore ? `${Math.round(selectedScore.coverage_fraction * 100)}% coverage` : 'No score returned by this workspace API'}</span></div>
+            <details className="graph-score-explanation"><summary>Score inputs and formula</summary>{selectedScore ? <><p>{selectedScore.why_this_score}</p><code>{selectedScore.formula}</code><small>{selectedScore.checks_completed} checks completed · {selectedScore.checks_not_assessed} not assessed</small></> : <p>This module has no score available. It has not been assessed; this is not a failed score.</p>}</details>
             </div>
           </div>
 
-          <div className="graph-orb-cards" aria-label="Module category cards">
+          {showCategories && <div className="graph-orb-cards" aria-label="Module category cards">
             {(
               [
                 { key: 'scans', label: 'Scans', value: selectedModule.scanCount },
                 { key: 'findings', label: 'Findings', value: selectedModule.findingCount },
+                { key: 'cases', label: 'Cases', value: graph.cases.length },
                 { key: 'critical', label: 'Critical', value: selectedModule.criticalCount },
-                { key: 'score', label: 'Score', value: selectedModule.score ?? '—' },
+                { key: 'score', label: 'Score', value: selectedModule.score ?? 'Not assessed' },
               ] as const
             ).map((card) => (
               <button
@@ -264,20 +326,34 @@ export function WorkspaceGraphPanel({
                 <span>{card.label}</span>
               </button>
             ))}
-          </div>
+          </div>}
 
           {selectedCategory && (
-            <div className="graph-tree" role="region" aria-label="Module scan tree">
+            <div className="graph-tree" role="region" aria-label={selectedCategory === 'findings' ? 'Module finding tree' : selectedCategory === 'cases' ? 'Module case tree' : 'Module scan tree'}>
               <div className="graph-tree-header">
                 <strong>{selectedModule.name} · {selectedCategory}</strong>
                 <button type="button" className="text-button" onClick={() => onNavigateModule(selectedModule.section)}>
                   Open workspace →
                 </button>
               </div>
-              {selectedModule.scans.length ? (
+              {selectedCategory === 'findings' && selectedModule.findings.length ? (
                 <ul className="graph-tree-rows">
-                  {selectedModule.scans.slice(0, 15).map((scan) => (
-                    <li key={scan.scan_id}>
+                  {selectedModule.findings.slice(0, 15).map((finding, index) => (
+                    <li key={finding.finding_id} style={{ '--row-index': index + 1 } as CSSProperties}><button type="button" className="graph-tree-row" onClick={() => onOpenFinding(finding.finding_id)}><span>{finding.title}</span><span className={`severity-pill ${finding.severity}`}>{finding.severity}</span></button></li>
+                  ))}
+                </ul>
+              ) : selectedCategory === 'findings' ? (
+                <p className="graph-empty-note">No findings were returned for this module.</p>
+              ) : selectedCategory === 'cases' && graph.cases.length ? (
+                <ul className="graph-tree-rows">
+                  {graph.cases.slice(0, 15).map((caseItem) => (
+                    <li key={caseItem.case_id}><button type="button" className="graph-tree-row" onClick={() => onOpenCase(caseItem.case_id)}><span>{caseItem.title}</span><span className={`severity-pill ${caseItem.severity}`}>{caseItem.status}</span></button></li>
+                  ))}
+                </ul>
+              ) : selectedCategory === 'scans' && selectedModule.scans.length ? (
+                <ul className="graph-tree-rows">
+                  {selectedModule.scans.slice(0, 15).map((scan, index) => (
+                    <li key={scan.scan_id} style={{ '--row-index': index + 1 } as CSSProperties}>
                       <button
                         type="button"
                         className={`graph-tree-row ${selectedScan?.scan_id === scan.scan_id ? 'is-selected' : ''}`}
@@ -328,6 +404,12 @@ export function WorkspaceGraphPanel({
             </aside>
           )}
         </div>
+      ) : (
+        <section className="scene-list-view" aria-label="Workspace graph data list">
+          <h2>Workspace nodes</h2>
+          <p>Showing real nodes returned by the authenticated workspace APIs.</p>
+          <div className="table-scroll"><table><caption className="scene-sr-only">Workspace graph nodes and their record counts</caption><thead><tr><th scope="col">Node</th><th scope="col">Type</th><th scope="col">Count</th></tr></thead><tbody>{graph.nodes.map((node) => <tr key={node.id}><td><button type="button" className="scene-list-entry" onClick={() => handleSelectNode(node)}><span className={`scene-list-dot ${node.kind} ${node.severity ?? ''}`} aria-hidden="true"/><span>{node.label}</span></button></td><td>{node.kind}</td><td>{node.count ?? '—'}</td></tr>)}</tbody></table></div>
+        </section>
       )}
 
       <div className="graph-legend" aria-label="Graph legend">
@@ -340,10 +422,10 @@ export function WorkspaceGraphPanel({
 
       <div className="graph-command-bar" data-glass>
         <div className="graph-command-stats">
-          <span><b>{overview.scan_count}</b> Scans</span>
-          <span><b>{overview.finding_count}</b> Findings</span>
-          <span><b>{overview.findings_by_severity.critical}</b> Critical</span>
-          <span><b>{activeModulesCount}</b> Active Modules</span>
+          <span><strong>{overview.scan_count}</strong> Scans</span>
+          <span><strong>{overview.finding_count}</strong> Findings</span>
+          <span><strong>{overview.findings_by_severity.critical}</strong> Critical</span>
+          <span><strong>{activeModulesCount}</strong> Active Modules</span>
         </div>
 
         {query.trim() && (
@@ -351,20 +433,11 @@ export function WorkspaceGraphPanel({
             <div className="graph-popover-head">
               <strong>Matches for “{query.trim()}”</strong>
               <span className="status-badge">
-                {searchMatches.criticals.length + searchMatches.scans.length}
+                  {searchMatches.findings.length + searchMatches.topFixes.length + searchMatches.scans.length}
               </span>
             </div>
-            {searchMatches.criticals.map((item, idx) => (
-              <button
-                key={`${item.location}-${idx}`}
-                type="button"
-                className="graph-popover-row is-critical"
-                onClick={() => onNavigateModule('findings')}
-              >
-                <span>{item.title}</span>
-                <small>{item.severity}</small>
-              </button>
-            ))}
+            {searchMatches.findings.map((item) => <button key={item.finding_id} type="button" className={`graph-popover-row ${item.severity === 'critical' ? 'is-critical' : ''}`} onClick={() => onOpenFinding(item.finding_id)}><span>{item.title}</span><small>{item.severity}</small></button>)}
+            {searchMatches.topFixes.map((item, index) => <button key={`${item.location}-${index}`} type="button" className={`graph-popover-row ${item.severity === 'critical' ? 'is-critical' : ''}`} onClick={() => onNavigateModule('findings')}><span>{item.title}</span><small>{item.severity}</small></button>)}
             {searchMatches.scans.map((scan) => (
               <button
                 key={scan.scan_id}
@@ -376,7 +449,7 @@ export function WorkspaceGraphPanel({
                 <small>{scan.scanner}</small>
               </button>
             ))}
-            {searchMatches.criticals.length === 0 && searchMatches.scans.length === 0 && (
+            {searchMatches.findings.length === 0 && searchMatches.topFixes.length === 0 && searchMatches.scans.length === 0 && (
               <p className="graph-empty-note">No stored scans or findings match this filter.</p>
             )}
           </div>
@@ -389,6 +462,7 @@ export function WorkspaceGraphPanel({
             placeholder="Filter modules, scan IDs, or findings…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') submitCommand(query); }}
           />
         </div>
         <div className="graph-mode-chips">

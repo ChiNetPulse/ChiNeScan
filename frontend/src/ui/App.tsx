@@ -2,8 +2,11 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, apiRequest, apiUrl, setCsrfToken, ApiError, UnauthorizedError } from '../api';
 import type {
   AssessmentItem,
+  CaseSummary,
+  DashboardAlert,
   Finding,
   ModuleCapability,
+  ModuleScore,
   Overview,
   Page,
   Scan,
@@ -21,7 +24,6 @@ const MalwareWorkspace = lazy(() => import('./MalwareWorkspace').then((m) => ({ 
 const ProjectsWorkspace = lazy(() => import('./ProjectsWorkspace').then((m) => ({ default: m.ProjectsWorkspace })));
 const ScanityReportImport = lazy(() => import('./ScanityReportImport').then((m) => ({ default: m.ScanityReportImport })));
 const SystemStatus = lazy(() => import('./SystemStatus').then((m) => ({ default: m.SystemStatus })));
-const DashboardScoresAlerts = lazy(() => import('./DashboardScoresAlerts').then((m) => ({ default: m.DashboardScoresAlerts })));
 const ScannerWorkspace = lazy(() => import('./ScannerWorkspace').then((m) => ({ default: m.ScannerWorkspace })));
 const WebsiteAuditorWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.WebsiteAuditorWorkspace })));
 const SSLAnalyzerWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.SSLAnalyzerWorkspace })));
@@ -91,6 +93,11 @@ export function App() {
   const [error, setError] = useState('');
   const [section, setSection] = useState<Section>(() => sectionFromPath());
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [graphScans, setGraphScans] = useState<Scan[]>([]);
+  const [graphFindings, setGraphFindings] = useState<Finding[]>([]);
+  const [graphCases, setGraphCases] = useState<CaseSummary[]>([]);
+  const [graphScores, setGraphScores] = useState<ModuleScore[]>([]);
+  const [graphAlerts, setGraphAlerts] = useState<DashboardAlert[]>([]);
   const [scanPage, setScanPage] = useState<Page<Scan> | null>(null);
   const [findingPage, setFindingPage] = useState<Page<Finding> | null>(null);
   const [page, setPage] = useState(0);
@@ -102,17 +109,17 @@ export function App() {
   const [loginTransition, setLoginTransition] = useState(false);
   const [authPage, setAuthPage] = useState<AuthPage>(routeFromPath());
   const [caseScanId, setCaseScanId] = useState('');
+  const [initialCaseId, setInitialCaseId] = useState('');
   const [modules, setModules] = useState<ModuleCapability[]>([]);
   const loadModules = useCallback(async () => setModules(await api.modules()), []);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [backgroundMode, setBackgroundMode] = useState<'full' | 'reduced' | 'off'>(() => {
     try {
-      const legacy = window.localStorage.getItem('gnet-scan-terminal-motion');
-      const saved = window.localStorage.getItem('chinescan-terminal-motion') ?? legacy;
+      const saved = window.localStorage.getItem('chinescan-terminal-motion');
       if (saved === 'off') return 'off';
       if (saved === 'reduced') return 'reduced';
-      if (legacy !== null && window.localStorage.getItem('chinescan-terminal-motion') === null) window.localStorage.setItem('chinescan-terminal-motion', 'full');
-      return 'full';
+      if (saved === 'full') return 'full';
+      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      return prefersReducedMotion ? 'reduced' : 'full';
     }
     catch { return 'full'; }
   });
@@ -120,7 +127,7 @@ export function App() {
 
   const signOut = useCallback(() => {
     setCsrfToken(''); setEmail(''); setOverview(null); setScanPage(null); setFindingPage(null);
-    setDetail(null); setDetailData(null);
+    setDetail(null); setDetailData(null); setGraphScans([]); setGraphFindings([]); setGraphCases([]); setGraphScores([]); setGraphAlerts([]);
     setAuthPage('login'); window.history.replaceState({}, '', '/');
   }, []);
 
@@ -160,6 +167,14 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && detail) setDetail(null);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [detail]);
+
   const navigateSection = useCallback((next: Section, options?: { keepDetail?: boolean }) => {
     const nextPath = SECTION_PATHS[next];
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
@@ -167,10 +182,41 @@ export function App() {
     setPage(0);
     setFilter('');
     if (!options?.keepDetail) setDetail(null);
-    setMobileNavOpen(false);
+    if (next !== 'cases') setInitialCaseId('');
   }, []);
 
   useEffect(() => { if (email) void loadSection(section, page * 20, filter); }, [email, section, page, filter, loadSection]);
+
+  useEffect(() => {
+    if (!email || section !== 'overview' || !overview) return;
+    let stale = false;
+    const loadGraphRecords = async () => {
+      void api.dashboardScores().then((value) => setGraphScores(Array.isArray(value) ? value : [])).catch(() => setGraphScores([]));
+      void api.alerts().then((value) => setGraphAlerts(Array.isArray(value) ? value : [])).catch(() => setGraphAlerts([]));
+      void api.cases(0, '', '', 100).then((result) => setGraphCases(result.items)).catch((reason: unknown) => {
+        if (reason instanceof UnauthorizedError) signOut();
+        else setGraphCases([]);
+      });
+      try {
+        const [scanResult, findingResult] = await Promise.allSettled([api.scans(0, '', '', 100), api.findings(0, '', 100)]);
+        const scanFirst = scanResult.status === 'fulfilled' ? scanResult.value : { items: overview.recent_scans, total: overview.scan_count };
+        const findingFirst = findingResult.status === 'fulfilled' ? findingResult.value : { items: [] as Finding[], total: 0 };
+        const scanOffsets = Array.from({ length: Math.ceil((Math.min(scanFirst.total, 500) - scanFirst.items.length) / 100) }, (_, index) => (index + 1) * 100);
+        const findingOffsets = Array.from({ length: Math.ceil((Math.min(findingFirst.total, 500) - findingFirst.items.length) / 100) }, (_, index) => (index + 1) * 100);
+        const [moreScans, moreFindings] = await Promise.all([
+          Promise.allSettled(scanOffsets.map((offset) => api.scans(offset, '', '', 100))),
+          Promise.allSettled(findingOffsets.map((offset) => api.findings(offset, '', 100))),
+        ]);
+        const scans = [...scanFirst.items, ...moreScans.flatMap((pageResult) => pageResult.status === 'fulfilled' ? pageResult.value.items : [])];
+        const found = [...findingFirst.items, ...moreFindings.flatMap((pageResult) => pageResult.status === 'fulfilled' ? pageResult.value.items : [])];
+        if (!stale) { setGraphScans(scans.slice(0, 500)); setGraphFindings(found.slice(0, 500)); }
+      } catch (reason) {
+        if (reason instanceof UnauthorizedError) signOut();
+      }
+    };
+    void loadGraphRecords();
+    return () => { stale = true; };
+  }, [email, section, signOut, overview]);
 
   useEffect(() => {
     if (!detail) { setDetailData(null); return; }
@@ -233,36 +279,54 @@ export function App() {
   if (loginTransition) return <LoginTransition />;
 
   const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
-  const nav = (id: Section, label: string, glyph: string) => <button data-glass className={`nav-link ${section === id ? 'active' : ''}`} key={id} onClick={() => navigateSection(id)}><span className="nav-glyph" aria-hidden="true">{glyph}</span>{label}{id === 'scans' && overview ? <span className="nav-count">{overview.scan_count}</span> : null}</button>;
 
-  return <div className="app-shell">
+  return <div className={`app-shell video-shell ${section === 'overview' ? 'is-graph-home' : 'has-workspace-panel'}`}>
     <svg className="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="glass-refraction"><feTurbulence type="fractalNoise" baseFrequency=".012 .025" numOctaves="2" seed="8"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></svg>
-    <TerminalBackdrop mode={backgroundMode}/>
-    <aside id="main-sidebar" className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
-      <div className="brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem" /><div><strong>ChiNeScan</strong><small>LOCAL SECURITY WORKSTATION</small></div></div>
-      <div className="nav-caption">WORKSPACE</div>
-      <nav aria-label="Main navigation">{nav('overview', 'Overview', '⌂')}{nav('projects', 'Projects', '▧')}{nav('jobs', 'Code assessments', '⌘')}{nav('logs', 'Log analysis', '≋')}{nav('malware', 'Malware triage', '◇')}{nav('nmap', 'Network Scanner', '⌖')}{nav('website-auditor', 'Website Auditor', '⌁')}{nav('ssl-analyzer', 'SSL Analyzer', '◉')}{nav('chain', 'On-chain tracing', '◎')}{nav('scans', 'Scans', '⌕')}{nav('findings', 'Findings', '◈')}{nav('cases', 'Cases', '▤')}{nav('account', 'Account security', '◉')}{nav('modules', 'Modules', '▦')}{nav('status', 'System status', '◉')}</nav>
-      <div className="sidebar-bottom"><div className="local-indicator"><span />HOSTED WORKSPACE</div><p>Assessment data is stored in this hosted workspace.</p><div className="profile"><div className="avatar">{email.slice(0, 1).toUpperCase()}</div><div className="profile-name"><strong>{email}</strong><small>Workspace operator</small></div><button className="signout-button" onClick={logout} disabled={busy} aria-label="Sign out" title="Sign out"><span aria-hidden="true">↗</span> Sign out</button></div></div>
-    </aside>
-    <main className="main-content">
-      <header className="topbar"><div className="breadcrumbs"><button type="button" className="mobile-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="main-sidebar" onClick={() => setMobileNavOpen((v) => !v)}>☰</button><span>ChiNeScan</span><b>/</b><strong>{title}</strong></div><div className="topbar-right"><label className="motion-control">Background<select className="motion-toggle" aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Full</option><option value="reduced">Reduced</option><option value="off">Off</option></select></label><span className="secure-pill"><span>●</span> Secure hosted session</span><div className="top-avatar">{email.slice(0, 1).toUpperCase()}</div></div></header>
-      <section className="page-content">
-        <div className="page-heading"><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
+    <header className="video-topbar">
+      <button type="button" className="video-brand" aria-label="ChiNeScan home" onClick={() => navigateSection('overview')}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
+      <div className="video-topbar-center" aria-label="Scene controls"><span className="video-scene-state"><i/> {section === 'overview' ? 'WORKSPACE GRAPH' : title.toUpperCase()}</span><button type="button" className="video-icon-button" aria-label="Reset workspace view" onClick={() => navigateSection('overview')}>⌂</button></div>
+      <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
+    </header>
+    <nav className="video-dock" aria-label="Workspace navigation">
+      {([['overview','◉','Graph'],['jobs','⌘','Code Assessment'],['logs','≋','Log Analysis'],['malware','◇','Malware Triage'],['nmap','⌖','Network Scanner'],['website-auditor','⌁','Website Auditor'],['ssl-analyzer','◍','SSL Analyzer'],['chain','◎','On-chain Tracing'],['scans','⌕','Scans'],['findings','◈','Findings'],['cases','▤','Cases'],['projects','▧','Projects'],['modules','▦','Modules'],['status','◉','System status']] as Array<[Section,string,string]>).map(([target, glyph, label]) => <button key={target} type="button" className={`video-dock-button ${section === target ? 'is-active' : ''}`} aria-label={label} title={label} onClick={() => navigateSection(target)}>{glyph}</button>)}
+    </nav>
+    {section !== 'overview' && overview && <div className="graph-underlay" aria-hidden="true" inert>
+      <WorkspaceGraphPanel
+        overview={overview}
+        scans={graphScans.length ? graphScans : overview.recent_scans}
+        findings={graphFindings}
+        cases={graphCases}
+        scores={graphScores}
+        alerts={graphAlerts}
+        motionMode={backgroundMode}
+        onOpenScan={() => {}}
+        onOpenFinding={() => {}}
+        onOpenCase={() => {}}
+        onNavigateModule={() => {}}
+      />
+    </div>}
+    <main className="video-main">
+      {section === 'overview' && <h1 className="scene-sr-heading">Overview</h1>}
+      <section className={`page-content video-workspace-content ${section === 'overview' ? 'is-home' : ''}`}>
+        <div className={`page-heading ${section === 'overview' ? 'home-page-heading' : ''}`} aria-hidden={section === 'overview'}><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
         {error && <div className="alert-error" role="alert"><span>!</span><div><strong>We couldn’t load this view</strong><p>{error}</p></div><button onClick={() => void loadSection(section, page * 20, filter)}>Retry</button></div>}
         {busy && <div className="loading-line" aria-label="Loading"><span /></div>}
         <Suspense fallback={<div className="skeleton-card"/>}>
           {section === 'overview' && overview && (
             <WorkspaceGraphPanel
               overview={overview}
-              scores={[]}
-              alerts={[]}
+              scans={graphScans.length ? graphScans : overview.recent_scans}
+              findings={graphFindings}
+              cases={graphCases}
+              scores={graphScores}
+              alerts={graphAlerts}
               motionMode={backgroundMode}
               onOpenScan={(id) => setDetail({ kind: 'scan', id })}
+              onOpenFinding={(id) => setDetail({ kind: 'finding', id })}
+              onOpenCase={(id) => { setCaseScanId(''); setInitialCaseId(id); navigateSection('cases'); }}
               onNavigateModule={(target) => navigateSection(target)}
             />
           )}
-          {section === 'overview' && overview && <DashboardScoresAlerts onUnauthorized={signOut} onNavigate={(target) => navigateSection(target)} />}
-          {section === 'overview' && <OverviewPanel data={overview} onScans={() => navigateSection('scans')} onFindings={() => navigateSection('findings')} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
           {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} />}
           {section === 'account' && (
             <AccountSecurityWorkspace
@@ -276,7 +340,7 @@ export function App() {
           {section === 'projects' && <ProjectsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
           {section === 'logs' && <LogJobsWorkspace onUnauthorized={signOut} />}
           {section === 'malware' && <MalwareWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
-          {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId}/>}
+          {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId} initialCaseId={initialCaseId}/>}
           {section === 'status' && <SystemStatus onUnauthorized={signOut} />}
           {section === 'modules' && <ModulesWorkspace modules={modules} onLoad={loadModules} onUnauthorized={signOut} />}
           {section === 'website-auditor' && <WebsiteAuditorWorkspace onUnauthorized={signOut} />}
@@ -352,17 +416,6 @@ function ResetPassword({ busy, error, onBack, onSuccess }: { busy: boolean; erro
 }
 
 function CenteredState({ title, detail }: { title: string; detail: string }) { return <div className="center-state"><div className="spinner"/><h1>{title}</h1><p>{detail}</p></div>; }
-
-function OverviewPanel({ data, onScans, onFindings, onOpen }: { data: Overview | null; onScans: () => void; onFindings: () => void; onOpen: (id: string) => void }) {
-  if (!data) return <div className="skeleton-card"/>;
-  const severities: Array<keyof Overview['findings_by_severity']> = ['critical', 'high', 'medium', 'low', 'info'];
-  const verdictSummary = <section className="panel"><div className="panel-heading"><div><h2>Findings by verdict</h2><p>Leads are kept separate from confirmed and likely issues.</p></div></div><div className="severity-list">{(['confirmed', 'likely', 'lead'] as const).map((verdict) => <div className="severity-row" key={verdict}><span>{verdict}</span><div className="severity-track"/><strong>{data.findings_by_verdict?.[verdict] ?? 0}</strong></div>)}</div></section>;
-  const topFixFirst = data.top_fix_first ?? [];
-  const fixFirst = <section className="panel"><div className="panel-heading"><div><h2>Fix first</h2><p>Confirmed and likely findings only</p></div></div>{topFixFirst.length ? <ol>{topFixFirst.map((item, index) => <li key={`${item.location}-${index}`}><strong>{item.title}</strong> · {item.severity} · <code>{item.location}</code></li>)}</ol> : <p>No confirmed or likely findings are queued for fixes.</p>}</section>;
-  return <>{verdictSummary}{fixFirst}<div className="welcome-strip"><div className="welcome-symbol">✳</div><div><strong>Your local workspace is ready</strong><p>Data shown here is read from your configured ChiNeScan database.</p></div><span className="connected"><i/> Connected</span></div><div className="metric-grid"><Metric label="STORED SCANS" value={data.scan_count} icon="⌕" tone="blue" onClick={onScans}/><Metric label="STORED FINDINGS" value={data.finding_count} icon="◈" tone="violet" onClick={onFindings}/><Metric label="CRITICAL FINDINGS" value={data.findings_by_severity.critical} icon="↑" tone="red" onClick={onFindings}/></div><div className="overview-grid"><section className="panel recent-panel"><div className="panel-heading"><div><h2>Recent scans</h2><p>Your latest locally stored assessments</p><p className="evidence-note">Matches are leads rather than proof; no matches do not prove safety.</p></div><button className="text-button" onClick={onScans}>View all <span>→</span></button></div>{data.recent_scans.length ? <div className="table-scroll"><table><thead><tr><th>SCAN</th><th>TYPE</th><th>STARTED</th><th>FINISHED</th><th>FINDINGS</th><th>VERDICT</th><th>GAPS</th><th>STATUS</th></tr></thead><tbody>{data.recent_scans.map((scan) => <tr data-glass key={scan.scan_id} role="button" aria-label={`Open scan ${scan.scan_id}`} onClick={() => onOpen(scan.scan_id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(scan.scan_id); } }}><td><span className="scan-icon">⌕</span><span className="mono">{scan.scan_id.slice(0, 8)}</span></td><td>{scan.project_types[0] ?? scan.scanner}</td><td>{dateOf(scan.started_at)}</td><td>{dateOf(scan.finished_at)}</td><td>{scan.finding_count}</td><td>{scan.verdict ?? '—'}</td><td>{scan.coverage_gap_count ?? 0}</td><td><Status status={scan.status}/></td></tr>)}</tbody></table></div> : <Empty title="No scans yet" text="Stored local assessments will appear here."/>}</section><section className="panel severity-panel"><div className="panel-heading"><div><h2>Findings by severity</h2><p>Counts from persisted findings</p></div></div><div className="severity-list">{severities.map((severity) => <div className="severity-row" key={severity}><SeverityPill severity={severity}/><div className="severity-track"><i className={`severity-fill ${severity}`} style={{ width: `${data.finding_count ? Math.max(4, data.findings_by_severity[severity] / data.finding_count * 100) : 0}%` }}/></div><strong>{data.findings_by_severity[severity]}</strong></div>)}</div><button className="secondary-button" onClick={onFindings}>Explore findings <span>→</span></button></section></div><div className="scope-note"><span>ⓘ</span><p><strong>Local-only workspace</strong> · No background jobs or network assessments are started from this dashboard.</p></div></>;
-}
-
-function Metric({ label, value, icon, tone, onClick }: { label: string; value: number; icon: string; tone: string; onClick: () => void }) { return <button data-glass className="metric-card" onClick={onClick}><div className={`metric-icon ${tone}`}>{icon}</div><span>{label}</span><strong>{value.toLocaleString()}</strong><small>From stored records <b>→</b></small></button>; }
 
 function ScanTable({ data, page, onPage, onOpen }: { data: Page<Scan> | null; page: number; onPage: (page: number) => void; onOpen: (id: string) => void }) {
   if (!data) return <div className="skeleton-card"/>;
