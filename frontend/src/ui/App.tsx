@@ -25,6 +25,7 @@ const DashboardScoresAlerts = lazy(() => import('./DashboardScoresAlerts').then(
 const ScannerWorkspace = lazy(() => import('./ScannerWorkspace').then((m) => ({ default: m.ScannerWorkspace })));
 const WebsiteAuditorWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.WebsiteAuditorWorkspace })));
 const SSLAnalyzerWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.SSLAnalyzerWorkspace })));
+const WorkspaceGraphPanel = lazy(() => import('./WorkspaceGraphPanel').then((m) => ({ default: m.WorkspaceGraphPanel })));
 
 type Section =
   | 'overview'
@@ -250,6 +251,16 @@ export function App() {
         {error && <div className="alert-error" role="alert"><span>!</span><div><strong>We couldn’t load this view</strong><p>{error}</p></div><button onClick={() => void loadSection(section, page * 20, filter)}>Retry</button></div>}
         {busy && <div className="loading-line" aria-label="Loading"><span /></div>}
         <Suspense fallback={<div className="skeleton-card"/>}>
+          {section === 'overview' && overview && (
+            <WorkspaceGraphPanel
+              overview={overview}
+              scores={[]}
+              alerts={[]}
+              motionMode={backgroundMode}
+              onOpenScan={(id) => setDetail({ kind: 'scan', id })}
+              onNavigateModule={(target) => navigateSection(target)}
+            />
+          )}
           {section === 'overview' && overview && <DashboardScoresAlerts onUnauthorized={signOut} onNavigate={(target) => navigateSection(target)} />}
           {section === 'overview' && <OverviewPanel data={overview} onScans={() => navigateSection('scans')} onFindings={() => navigateSection('findings')} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
           {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} />}
