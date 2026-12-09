@@ -340,8 +340,8 @@ export function WorkspaceGraphPanel({
 
       <div className="graph-command-bar" data-glass>
         <div className="graph-command-stats">
-          <span><b>{overview.scan_count}</b> Stored Scans</span>
-          <span><b>{overview.finding_count}</b> Stored Findings</span>
+          <span><b>{overview.scan_count}</b> Scans</span>
+          <span><b>{overview.finding_count}</b> Findings</span>
           <span><b>{overview.findings_by_severity.critical}</b> Critical</span>
           <span><b>{activeModulesCount}</b> Active Modules</span>
         </div>
