@@ -73,12 +73,29 @@ export type AssessmentItem = {
   locations: Array<{ file: string; line_numbers: number[] }>;
   also_matched: string[];
   edge_function: string;
+  problems?: Array<{
+    rule_id: string;
+    headline: string;
+    bucket: TriageBucket;
+    why_it_matters: string;
+    fix_steps: string[];
+    verify_steps: string[];
+    effort: 'S' | 'M' | 'L';
+    patch_safety: { safe_to_apply_blindly: boolean; reason: string };
+    locations: Array<{ file: string; line_numbers: number[] }>;
+  }>;
 };
 export type AssessmentReport = {
   scope_statement: string;
   fix_list: AssessmentItem[];
   check_before_changing: AssessmentItem[];
-  no_action_needed: Array<{ reason: string; count: number }>;
+  no_action_needed: Array<{
+    reason: string;
+    count: number;
+    rule_id?: string;
+    headline?: string;
+    locations?: Array<{ file: string; line_numbers: number[] }>;
+  }>;
   not_covered: NotCoveredItem[];
   controls_inventory: Array<{ function: string; controls: Record<string, string> }>;
 };

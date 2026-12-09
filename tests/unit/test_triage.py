@@ -22,6 +22,7 @@ from chinescan.core.models.common import (
 )
 from chinescan.core.models.finding import Finding
 from chinescan.core.models.investigation import CoverageReport, Scan
+from chinescan.core.orchestration.code_rules import RULES
 from chinescan.core.orchestration.code_scan import detect_project
 from chinescan.core.organizations import OrganizationService
 from chinescan.core.triage import (
@@ -380,6 +381,10 @@ def test_assessment_report_groups_locations_and_renders_concise_sections() -> No
     assert function_group["edge_function"] == "sos-monitor"
     assert len(function_group["locations"]) == 2
     assert overlap_group["also_matched"] == ["REQUEST-NO-SCHEMA"]
+    assert all(
+        problem["why_it_matters"] and problem["fix_steps"] and problem["verify_steps"]
+        for problem in function_group["problems"]
+    )
     markdown = render_assessment_report_markdown(report)
     assert markdown.count(HONEST_SCOPE_STATEMENT) == 1
     assert "sos-monitor returns internal error text to clients" in markdown
@@ -424,6 +429,152 @@ def test_assessment_report_deduplicates_same_rule_across_files_and_lints_prose()
     assert "static first-pass evidence only" not in markdown.casefold()
     assert "confidence" not in markdown.casefold()
     assert "verdict" not in markdown.casefold()
+
+
+def test_report_keeps_each_grouped_problem_and_renders_low_risk_locations() -> None:
+    findings = [
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "Submit handler has no visible caller check",
+            "description": "The function uses privileged access without a visible caller check.",
+            "remediation": (
+                "Verify the caller JWT and authorize the operation before privileged access."
+            ),
+            "verification_step": "Call the handler without a JWT and assert it returns 401.",
+            "severity": "medium",
+            "confidence": "possible",
+            "verdict": "lead",
+            "location": "supabase/functions/submit/index.ts:10",
+            "line_numbers": [10],
+        },
+        {
+            "rule_id": "VERBOSE-ERROR-EXPOSURE",
+            "title": "Submit handler returns internal error details",
+            "description": "An error object may expose implementation details to callers.",
+            "remediation": (
+                "Return a generic client error and log redacted diagnostics server-side."
+            ),
+            "verification_step": (
+                "Assert the response hides error details and logs remain redacted."
+            ),
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "supabase/functions/submit/index.ts:30",
+            "line_numbers": [30],
+        },
+        {
+            "rule_id": "SUPABASE-TABLE-SERVICE-ROLE-INFO",
+            "title": "Submit function uses service role for table access",
+            "description": "A service-role table access pattern was observed.",
+            "remediation": "Review the service-role use and keep privileged access server-side.",
+            "verification_step": (
+                "Confirm the function authenticates callers before privileged access."
+            ),
+            "severity": "info",
+            "confidence": "likely",
+            "verdict": "confirmed",
+            "location": "supabase/functions/submit/index.ts:40",
+            "line_numbers": [40],
+        },
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "Route has no visible caller check",
+            "description": "A protected route needs an authorization check.",
+            "remediation": "Require authentication and authorization before protected access.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/route.ts:20",
+            "line_numbers": [20],
+        },
+        {
+            "rule_id": "REQUEST-NO-SCHEMA",
+            "title": "Route reads unvalidated request data",
+            "description": "Request data reaches the route without a visible schema.",
+            "remediation": (
+                "Validate request fields with a strict server-side schema and size limits."
+            ),
+            "severity": "medium",
+            "confidence": "possible",
+            "verdict": "lead",
+            "location": "src/route.ts:20",
+            "line_numbers": [20],
+        },
+    ]
+    report = build_assessment_report(findings)
+    function_group = next(item for item in report["fix_list"] if item["edge_function"])
+    grouped_rules = {problem["rule_id"] for problem in function_group["problems"]}
+    assert grouped_rules == {
+        "API-AUTH-MISSING",
+        "VERBOSE-ERROR-EXPOSURE",
+        "SUPABASE-TABLE-SERVICE-ROLE-INFO",
+    }
+    assert len(report["no_action_needed"]) == 1
+    assert report["no_action_needed"][0]["locations"] == [
+        {"file": "supabase/functions/submit/index.ts", "line_numbers": [40]}
+    ]
+    overlap_group = next(item for item in report["fix_list"] if not item["edge_function"])
+    assert overlap_group["also_matched"] == ["REQUEST-NO-SCHEMA"]
+    assert overlap_group["rule_id"] not in overlap_group["also_matched"]
+    markdown = render_assessment_report_markdown(report)
+    assert "Submit handler has no visible caller check" in markdown
+    assert "Submit handler returns internal error details" in markdown
+    assert "Return a generic client error and log redacted diagnostics server-side." in markdown
+    assert "Assert the response hides error details and logs remain redacted." in markdown
+    assert "probably_low_risk" in markdown
+    assert "supabase/functions/submit/index.ts:40" in markdown
+    assert "src/route.ts:20:20" not in markdown
+    assert "(also matched: REQUEST-NO-SCHEMA)" in markdown
+    assert "(also matched: API-AUTH-MISSING, REQUEST-NO-SCHEMA)" not in markdown
+    assert "Apply the smallest change that addresses the observed behavior" not in markdown
+    assert "Use a verified application-specific value" not in markdown
+    assert "Apply a context-appropriate change" not in markdown
+
+
+def test_every_builtin_rule_has_rule_specific_fix_and_verification_text() -> None:
+    from chinescan.core.triage import RULE_TRIAGE_INVENTORY
+
+    scanner_rule_ids = {rule.rule_id for rule in RULES}
+    scanner_rule_ids.update(RULE_TRIAGE_INVENTORY)
+    scanner_rule_ids.update(
+        {
+            "ENV-FILE-PRESENT",
+            "UNPINNED-DEPENDENCY",
+            "UPLOAD-CONTROLS-OBSERVED",
+            "SUPABASE-POLICY-SERVICE-ROLE-INFO",
+            "SUPABASE-TABLE-SERVICE-ROLE-INFO",
+            "DENO-SERVICE-ROLE-NO-AUTH",
+            "OFFLINE-ADVISORY-TEST-ONLY",
+        }
+    )
+    banned_fallbacks = (
+        "Apply the smallest change that addresses the observed behavior.",
+        "Use a verified application-specific value and preserve the existing control flow.",
+        "Apply a context-appropriate change.",
+        "Inspect the matched",
+        "Add a regression test proving",
+    )
+    for rule_id in sorted(scanner_rule_ids):
+        assessment = triage_finding(
+            {
+                "rule_id": rule_id,
+                "severity": "medium",
+                "confidence": "likely",
+                "verdict": "likely",
+                "location": "src/handler.ts:12",
+            }
+        )
+        assert assessment["fix_steps"] and assessment["fix_steps"][0].strip(), rule_id
+        assert assessment["verify_steps"] and assessment["verify_steps"][0].strip(), rule_id
+        assert not any(
+            banned.casefold() in " ".join(assessment["fix_steps"]).casefold()
+            for banned in banned_fallbacks
+        ), rule_id
+        assert not any(
+            banned.casefold() in " ".join(assessment["verify_steps"]).casefold()
+            for banned in banned_fallbacks
+        ), rule_id
 
 
 def test_supabase_controls_inventory_uses_observed_or_verify_language() -> None:
