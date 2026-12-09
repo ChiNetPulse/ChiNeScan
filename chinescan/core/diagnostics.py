@@ -257,9 +257,7 @@ def build_report(
                 raise OSError("database is not present")
             if not os.access(db_path, os.W_OK) or not os.access(db_path.parent, os.W_OK):
                 raise PermissionError("database write access is unavailable")
-            with sqlite3.connect(
-                db_path.as_uri() + "?mode=ro&immutable=1", uri=True
-            ) as connection:
+            with sqlite3.connect(db_path.as_uri() + "?mode=ro&immutable=1", uri=True) as connection:
                 connection.execute("BEGIN")
                 connection.execute("SELECT 1").fetchone()
                 counts = {}

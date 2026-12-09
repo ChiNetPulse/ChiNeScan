@@ -2,9 +2,10 @@
 
 import importlib.util
 import os
+from pathlib import Path
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from chinescan.core.first_superuser import (
     FirstSuperuserBootstrapError,
@@ -32,13 +33,40 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
             pytest.fail("CI must install psycopg for PostgreSQL bootstrap acceptance.")
         pytest.skip("Install the optional postgres extra for PostgreSQL acceptance.")
 
-    repository = PostgresRepository(url, storage_root=tmp_path)
+    admin_url = os.environ.get("CHINESCAN_TEST_POSTGRES_ADMIN_URL")
+    if not admin_url:
+        if os.environ.get("CI"):
+            pytest.fail(
+                "CI must provide CHINESCAN_TEST_POSTGRES_ADMIN_URL for migration rehearsal."
+            )
+        pytest.skip("Set CHINESCAN_TEST_POSTGRES_ADMIN_URL for PostgreSQL migration rehearsal.")
+
+    # The CI database starts at the same legacy baseline as a production
+    # upgrade. Create the initial administrator through the existing bootstrap
+    # SQL, then apply the exact manual 1a migration before constructing any new
+    # application repository.
+    admin_engine = create_engine(admin_url, pool_pre_ping=True)
     try:
-        result = bootstrap_first_superuser(repository.engine)
+        result = bootstrap_first_superuser(admin_engine)
         assert result.created is True
         assert result.setup_token
         assert result.email == "cipherchi@proton.me"
 
+        migration = (
+            Path(__file__).resolve().parents[2]
+            / "supabase"
+            / "manual"
+            / "owner_user_id_migration.sql"
+        ).read_text(encoding="utf-8")
+        import psycopg
+
+        with psycopg.connect(admin_url.replace("postgresql+psycopg://", "postgresql://")) as db:
+            db.execute(migration)
+    finally:
+        admin_engine.dispose()
+
+    repository = PostgresRepository(url, storage_root=tmp_path)
+    try:
         with pytest.raises(FirstSuperuserBootstrapError):
             bootstrap_first_superuser(repository.engine)
         with pytest.raises(FirstSuperuserBootstrapError):
