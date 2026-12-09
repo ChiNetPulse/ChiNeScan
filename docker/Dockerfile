@@ -23,6 +23,8 @@ RUN apt-get update \
         openssl-provider-legacy=3.5.10-1~deb13u1 \
         libzstd1=1.5.7+dfsg-1+deb13u1 \
         zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
+        libc6=2.41-12+deb13u6 \
+        libc-bin=2.41-12+deb13u6 \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system chinescan && useradd --system --gid chinescan --create-home chinescan
 WORKDIR /app
