@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -109,26 +110,32 @@ class OrganizationService:
 
     def personal_organization_id(self, user_id: str) -> str | None:
         slug = f"personal-{user_id.replace('-', '')[:20]}"
-        with self.engine.connect() as connection:
-            candidate = connection.execute(
-                select(organizations.c.id).where(
-                    organizations.c.slug == slug,
-                    organizations.c.owner_user_id == user_id,
-                    organizations.c.status == "active",
-                )
-            ).scalar_one_or_none()
-            if candidate is None:
+        identity = (
+            self.repository.identity_context(user_id)
+            if hasattr(self.repository, "identity_context")
+            else nullcontext()
+        )
+        with identity:
+            with self.engine.connect() as connection:
                 candidate = connection.execute(
-                    select(organizations.c.id)
-                    .join(users, users.c.id == organizations.c.owner_user_id)
-                    .where(
-                        organizations.c.slug == "chinescan-administration",
+                    select(organizations.c.id).where(
+                        organizations.c.slug == slug,
                         organizations.c.owner_user_id == user_id,
                         organizations.c.status == "active",
-                        users.c.platform_role == "superuser",
-                        users.c.status == "active",
                     )
                 ).scalar_one_or_none()
+                if candidate is None:
+                    candidate = connection.execute(
+                        select(organizations.c.id)
+                        .join(users, users.c.id == organizations.c.owner_user_id)
+                        .where(
+                            organizations.c.slug == "chinescan-administration",
+                            organizations.c.owner_user_id == user_id,
+                            organizations.c.status == "active",
+                            users.c.platform_role == "superuser",
+                            users.c.status == "active",
+                        )
+                    ).scalar_one_or_none()
         if candidate is None:
             return None
         candidate_id = str(candidate)
