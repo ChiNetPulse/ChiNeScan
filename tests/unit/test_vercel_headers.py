@@ -38,5 +38,22 @@ def test_vercel_static_headers_match_backend_csp() -> None:
         {
             "source": "/api/:path*",
             "destination": "https://api.chinescan.net/api/:path*",
-        }
+        },
+        {
+            "source": r"/((?!api/|assets/|[^/]+\.[a-zA-Z0-9]+$).*)",
+            "destination": "/index.html",
+        },
     ]
+
+    spa_pattern = re.compile(r"^" + config["rewrites"][1]["source"] + r"$")
+    for deep_link in ("/", "/scans", "/findings", "/cases", "/website-auditor", "/signup"):
+        assert spa_pattern.match(deep_link), f"SPA fallback missed {deep_link}"
+    for non_spa in (
+        "/api/health",
+        "/api/overview",
+        "/assets/index-D940gp9R.js",
+        "/chinescan-emblem.svg",
+        "/favicon-32x32.png",
+        "/index.html",
+    ):
+        assert not spa_pattern.match(non_spa), f"SPA fallback matched static/API path {non_spa}"

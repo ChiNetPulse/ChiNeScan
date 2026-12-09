@@ -18,6 +18,7 @@
     }
   ],
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://api.chinescan.net/api/:path*" }
+    { "source": "/api/:path*", "destination": "https://api.chinescan.net/api/:path*" },
+    { "source": "/((?!api/|assets/|[^/]+\\.[a-zA-Z0-9]+$).*)", "destination": "/index.html" }
   ]
 }
