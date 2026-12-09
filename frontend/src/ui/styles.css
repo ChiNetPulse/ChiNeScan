@@ -136,3 +136,61 @@ tbody tr{min-height:48px}.module-card{overflow:hidden}
 .signout-button{display:inline-flex;align-items:center;gap:5px;border:1px solid #2b3d4d;border-radius:6px;background:#10212d;color:#a9bdcd;padding:6px 8px;font-size:10px;font-weight:600;white-space:nowrap}.signout-button span{font-size:14px;line-height:1}.signout-button:disabled{opacity:.5}
 .project-picker-label{display:grid;grid-template-columns:minmax(110px,auto) minmax(0,1fr);align-items:center;gap:12px;padding:12px 16px;color:#52627a;font-size:11px;font-weight:650}.project-picker-label select{min-width:0;min-height:40px;border:1px solid #dce3ed;border-radius:7px;padding:8px 10px;background:#fff;color:#263851}@media(max-width:600px){.project-picker-label{grid-template-columns:1fr;gap:6px}}
 .login-transition .terminal-scene{animation:transition-globe 900ms ease-out both}@keyframes transition-globe{0%{transform:scale(.94);opacity:.85}55%{transform:scale(1.12);opacity:1}100%{transform:scale(1.18);opacity:.5}}@media(prefers-reduced-motion:reduce){.login-transition .terminal-scene{animation:none}}
+
+.graph-stage{position:relative;min-height:460px;background:radial-gradient(circle at 50% 42%,#0a1a1f 0%,#050d12 72%);border:1px solid rgba(103,232,249,.16);border-radius:20px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;padding:16px;margin-bottom:20px;color:#e6f6f8}
+.graph-vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at center,transparent 48%,rgba(2,7,11,.72) 100%)}
+.graph-toolbar,.graph-command-bar,.graph-scrubber,.graph-legend,.graph-orb-stage,.graph-canvas-wrap{position:relative;z-index:2}
+.graph-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.graph-brand-chip{display:flex;align-items:center;gap:8px;font-size:.86rem;letter-spacing:.04em;text-transform:uppercase}
+.graph-hub-dot{width:10px;height:10px;border-radius:50%;background:#fff8e7;box-shadow:0 0 12px #f59e0b}
+.graph-hover-pill{padding:2px 8px;border-radius:999px;background:rgba(45,212,191,.16);border:1px solid rgba(45,212,191,.35);font-size:.76rem;text-transform:none}
+.graph-toolbar-actions,.graph-mode-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.graph-chip-btn{background:rgba(13,29,39,.72);color:#cbe7ec;border:1px solid rgba(148,163,184,.24);border-radius:999px;padding:5px 11px;font-size:.78rem;cursor:pointer;transition:border-color .2s,background .2s}
+.graph-chip-btn.is-active,.graph-chip-btn:hover{border-color:rgba(247,215,148,.65);background:rgba(22,49,64,.88)}
+.graph-run-btn{padding:6px 12px;font-size:.78rem}
+.graph-canvas-wrap{position:relative;min-height:250px;display:flex;flex-direction:column;justify-content:flex-end;gap:12px}
+.graph-webgl-host{position:absolute;inset:0;min-height:240px}
+.graph-node-list{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:8px 4px}
+.graph-node-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;background:rgba(8,21,29,.78);backdrop-filter:blur(10px);border:1px solid rgba(244,114,182,.35);color:#f1f5f9;font-size:.78rem;cursor:pointer}
+.graph-node-pill.is-critical{border-color:rgba(255,77,109,.75);box-shadow:0 0 14px rgba(255,77,109,.25)}
+.graph-node-pill small{color:#94a3b8;font-variant-numeric:tabular-nums}
+.graph-node-dot{width:8px;height:8px;border-radius:50%;background:#f472b6}
+.graph-scrubber{position:absolute;left:16px;top:76px;display:flex;flex-direction:column;gap:6px;background:rgba(7,19,26,.74);border:1px solid rgba(103,232,249,.18);border-radius:12px;padding:8px;font-size:.7rem;letter-spacing:.08em}
+.graph-scrubber button{background:transparent;border:1px solid transparent;color:#94a3b8;border-radius:8px;padding:3px 7px;cursor:pointer}
+.graph-scrubber button.is-active{color:#f8fafc;border-color:rgba(45,212,191,.55);background:rgba(45,212,191,.14)}
+.graph-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:.74rem;color:#94a3b8;margin:6px 0}
+.graph-legend span{display:inline-flex;align-items:center;gap:5px}
+.graph-legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.dot-hub{background:#fff8e7}.dot-module{background:#f472b6}.dot-scan{background:#a78bfa}.dot-finding{background:#2dd4bf}.dot-critical{background:#ff4d6d}
+.graph-command-bar{position:relative;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:16px;background:rgba(9,24,33,.76);backdrop-filter:blur(14px);border:1px solid rgba(148,163,184,.22)}
+.graph-command-stats{display:flex;flex-wrap:wrap;gap:16px;font-size:.78rem;color:#94a3b8;font-variant-numeric:tabular-nums}
+.graph-command-stats strong{color:#f8fafc;margin-right:4px}
+.graph-command-input-row input{width:100%;background:rgba(5,13,18,.75);border:1px solid rgba(103,232,249,.22);border-radius:10px;padding:8px 12px;color:#f8fafc}
+.graph-popover{position:absolute;left:14px;right:14px;bottom:100%;margin-bottom:8px;background:rgba(8,22,31,.94);backdrop-filter:blur(16px);border:1px solid rgba(103,232,249,.28);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:6px;z-index:10}
+.graph-popover-head{display:flex;justify-content:space-between;align-items:center;font-size:.82rem}
+.graph-popover-row{display:flex;justify-content:space-between;align-items:center;background:rgba(15,35,46,.75);border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:6px 10px;color:#e2e8f0;cursor:pointer;text-align:left}
+.graph-popover-row.is-critical{border-color:rgba(255,77,109,.5)}
+.graph-orb-stage{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;padding:16px 0 8px 64px}
+.graph-orb-left{display:flex;align-items:center;gap:14px;transition:transform .35s ease}
+.graph-orb-left.is-shrunk{transform:scale(.85)}
+.graph-orb-sphere{position:relative;width:82px;height:82px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ddd6fe,#7c3aed 65%,#1e1b4b);box-shadow:0 0 28px rgba(139,92,246,.55)}
+.graph-orb-ring{position:absolute;inset:-10px;border-radius:50%;border:1px solid rgba(167,139,250,.55)}
+.graph-orb-ring-dotted{position:absolute;inset:-18px;border-radius:50%;border:1px dashed rgba(45,212,191,.45)}
+.graph-orb-cards{display:grid;grid-template-columns:repeat(2,minmax(110px,1fr));gap:10px}
+.graph-category-card{position:relative;display:flex;flex-direction:column;align-items:flex-start;padding:10px 12px;border-radius:14px;background:linear-gradient(135deg,rgba(15,43,54,.84),rgba(10,24,33,.9));border:1px solid rgba(45,212,191,.28);color:#f8fafc;cursor:pointer}
+.graph-category-card.is-selected,.graph-category-card:hover{border-color:rgba(247,215,148,.85);box-shadow:0 0 14px rgba(247,215,148,.22)}
+.graph-category-card strong{font-size:1.35rem;font-variant-numeric:tabular-nums}
+.graph-connector{position:absolute;left:-26px;top:50%;width:24px;height:14px;transform:translateY(-50%);stroke:rgba(103,232,249,.45);fill:none;stroke-width:1.5}
+.graph-tree{background:rgba(7,20,28,.8);border:1px solid rgba(103,232,249,.2);border-radius:14px;padding:10px}
+.graph-tree-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:.84rem}
+.graph-tree-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;max-height:200px;overflow-y:auto}
+.graph-tree-row{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:rgba(12,30,40,.85);border:1px solid rgba(148,163,184,.16);color:#e2e8f0;cursor:pointer;font-size:.78rem}
+.graph-tree-row.is-selected{border-color:#f7d794}
+.graph-detail-flip{background:rgba(10,28,38,.92);backdrop-filter:blur(16px);border:1px solid rgba(247,215,148,.4);border-radius:16px;padding:14px;min-width:220px;display:flex;flex-direction:column;gap:10px;animation:graph-flip-in .4s ease-out both}
+.graph-detail-head{display:flex;justify-content:space-between;align-items:center}
+.graph-gauge{display:flex;justify-content:space-between;align-items:baseline;padding:8px 10px;border-radius:10px;background:rgba(45,212,191,.1);border:1px solid rgba(45,212,191,.3)}
+.graph-detail-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0;font-size:.76rem}
+.graph-detail-stats dt{color:#94a3b8}.graph-detail-stats dd{margin:2px 0 0;font-weight:600}
+@keyframes graph-flip-in{from{opacity:0;transform:perspective(900px) rotateY(16deg)}to{opacity:1;transform:perspective(900px) rotateY(0)}}
+@media(prefers-reduced-motion:reduce){.graph-detail-flip{animation:none}.graph-orb-left{transition:none}}
+@media(max-width:900px){.graph-orb-stage{grid-template-columns:1fr;padding-left:0}.graph-scrubber{position:static;flex-direction:row;align-items:center}}
