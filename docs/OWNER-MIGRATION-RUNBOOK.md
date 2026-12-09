@@ -60,6 +60,12 @@ any restart of the old backend. If deployment fails, restore the fresh backup
 to a new database and switch back; do not restart the old backend against the
 new revision.
 
+The SQL migration does not require a Supabase `service_role` object. It targets
+`chinescan_backend` in its owner policy when that role exists; when absent, it
+creates the same owner predicate for `PUBLIC`, and the read-only verifier checks
+the selected grantee. The Postgres integration test provisions the backend role
+in its isolated test database so it can exercise the production-role policy.
+
 Use Windows PowerShell and the PostgreSQL 17 client tools. Keep the database
 URL only in the process environment; do not paste it into chat, shell history,
 or a checked-in file. Run the preflight against the real database only when the

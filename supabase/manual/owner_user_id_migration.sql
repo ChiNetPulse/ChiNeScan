@@ -19,10 +19,13 @@ DECLARE
   policy_row record;
   fk_name text;
   singleton_table text;
+  policy_grantee text;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'chinescan_backend') THEN
-    RAISE EXCEPTION 'owner migration requires the existing chinescan_backend application role';
-  END IF;
+  policy_grantee := CASE
+    WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'chinescan_backend')
+      THEN 'TO chinescan_backend'
+    ELSE 'TO PUBLIC'
+  END;
 
   SELECT version_num INTO schema_revision FROM public.alembic_version;
   IF schema_revision IS NULL OR schema_revision NOT IN (
@@ -208,13 +211,16 @@ BEGIN
       SELECT policyname FROM pg_policies
        WHERE schemaname = 'public'
          AND tablename = target.table_name
-         AND roles @> ARRAY['chinescan_backend']::name[]
+         AND (
+           policyname = format('%s_owner_backend', target.table_name)
+           OR roles @> ARRAY['chinescan_backend']::name[]
+         )
     LOOP
       EXECUTE format('DROP POLICY %I ON public.%I', policy_row.policyname, target.table_name);
     END LOOP;
     EXECUTE format(
-      'CREATE POLICY %I ON public.%I FOR ALL TO chinescan_backend USING (owner_user_id = NULLIF(current_setting(''chinescan.user_id'', true), '''')) WITH CHECK (owner_user_id = NULLIF(current_setting(''chinescan.user_id'', true), ''''))',
-      format('%s_owner_backend', target.table_name), target.table_name
+      'CREATE POLICY %I ON public.%I FOR ALL %s USING (owner_user_id = NULLIF(current_setting(''chinescan.user_id'', true), '''')) WITH CHECK (owner_user_id = NULLIF(current_setting(''chinescan.user_id'', true), ''''))',
+      format('%s_owner_backend', target.table_name), target.table_name, policy_grantee
     );
     EXECUTE format(
       'CREATE INDEX IF NOT EXISTS %I ON public.%I (owner_user_id)',

@@ -10,7 +10,10 @@ DECLARE
   policy_count bigint;
   row_count bigint;
   bad_rows bigint;
+  backend_role_exists boolean;
 BEGIN
+  SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'chinescan_backend')
+    INTO backend_role_exists;
   SELECT version_num INTO revision FROM public.alembic_version;
   IF revision <> '0017_owner_user_id' THEN
     RAISE EXCEPTION 'expected schema revision 0017_owner_user_id; found %',
@@ -63,7 +66,10 @@ BEGIN
        WHERE policy.schemaname = 'public'
          AND policy.tablename = target.table_name
          AND policy.policyname = format('%s_owner_backend', target.table_name)
-         AND policy.roles @> ARRAY['chinescan_backend']::name[]
+         AND (
+           (backend_role_exists AND policy.roles @> ARRAY['chinescan_backend']::name[])
+           OR (NOT backend_role_exists AND policy.roles @> ARRAY['public']::name[])
+         )
     ) THEN
       RAISE EXCEPTION 'owner backend policy is missing on %.%', 'public', target.table_name;
     END IF;
@@ -78,7 +84,10 @@ BEGIN
     FROM pg_policies
    WHERE schemaname = 'public'
      AND policyname LIKE '%\_owner\_backend' ESCAPE '\'
-     AND roles @> ARRAY['chinescan_backend']::name[];
+     AND (
+       (backend_role_exists AND roles @> ARRAY['chinescan_backend']::name[])
+       OR (NOT backend_role_exists AND roles @> ARRAY['public']::name[])
+     );
   IF owner_column_count <> policy_count THEN
     RAISE EXCEPTION 'owner columns=% but owner backend policies=%',
       owner_column_count, policy_count;
