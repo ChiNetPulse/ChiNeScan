@@ -759,8 +759,8 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             assert orgs_b.json()["items"] == []
             assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
             scans_b = client_b.get("/api/scans")
-            assert scans_b.status_code == 200
-            assert scans_b.json()["items"] == []
+            assert scans_b.status_code in {403, 404}
+            assert "items" not in scans_b.json()
             assert client_b.get(f"/api/findings/{fx.finding_a_id}").status_code == 404
 
             # A cannot read or write B (forged header + direct object IDs).
@@ -908,7 +908,9 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                 ).status_code
                 == 403
             )
-            assert client_b.get("/api/scans").json()["items"] == []
+            scans_b = client_b.get("/api/scans")
+            assert scans_b.status_code in {403, 404}
+            assert "items" not in scans_b.json()
             assert client_anon.get("/api/scans").status_code == 401
             assert client_a.get("/api/overview").status_code == 200
 
@@ -941,8 +943,8 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                 assert orgs.status_code == 200
                 assert orgs.json()["items"] == []
                 scans = client_b.get("/api/scans")
-                assert scans.status_code == 200
-                assert scans.json()["items"] == []
+                assert scans.status_code in {403, 404}
+                assert "items" not in scans.json()
 
             with ThreadPoolExecutor(max_workers=6) as pool:
                 futures = [
@@ -1106,7 +1108,9 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             assert fx.scan_a_id in {item["scan_id"] for item in owned_scans.json()["items"]}
 
             assert second_user.get("/api/organizations").json()["items"] == []
-            assert second_user.get("/api/scans").json()["items"] == []
+            scans = second_user.get("/api/scans")
+            assert scans.status_code in {403, 404}
+            assert "items" not in scans.json()
             assert second_user.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
             assert (
                 second_user.post(
