@@ -4343,18 +4343,30 @@ def create_app(
             ) from exc
 
     if serve_frontend and FRONTEND_DIST.is_dir():
+        for spa_path in (
+            "/signup",
+            "/forgot-password",
+            "/reset-password",
+            "/overview",
+            "/scans",
+            "/findings",
+            "/cases",
+            "/code",
+            "/projects",
+            "/logs",
+            "/malware",
+            "/chain",
+            "/account",
+            "/status",
+            "/modules",
+            "/website-auditor",
+            "/ssl-analyzer",
+            "/nmap",
+        ):
 
-        @application.get("/signup", include_in_schema=False)
-        def signup_page() -> FileResponse:
-            return FileResponse(FRONTEND_DIST / "index.html")
-
-        @application.get("/forgot-password", include_in_schema=False)
-        def forgot_password_page() -> FileResponse:
-            return FileResponse(FRONTEND_DIST / "index.html")
-
-        @application.get("/reset-password", include_in_schema=False)
-        def reset_password_page() -> FileResponse:
-            return FileResponse(FRONTEND_DIST / "index.html")
+            @application.get(spa_path, include_in_schema=False)
+            def frontend_spa_page() -> FileResponse:
+                return FileResponse(FRONTEND_DIST / "index.html")
 
     @application.post("/api/chain/jobs", status_code=202)
     async def start_chain_job(

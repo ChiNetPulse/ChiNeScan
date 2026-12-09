@@ -134,8 +134,7 @@ test('production dashboard workflows, redaction, downloads, keyboard, and logout
   expect(timelineAfterNote).toBe(firstActivityCount + 1);
 
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Cases', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Cases' }).first()).toBeVisible();
   await page.getByRole('button', { name: /Synthetic browser investigation/ }).click();
   const reloadedCase = page.getByRole('region', { name: 'Case detail' });
   await expect(reloadedCase.locator('article.case-note')).toContainText('<img src=x');
@@ -206,7 +205,7 @@ test('approved project assessment persists findings and creates a case across re
   await page.getByRole('button', { name: 'Create case' }).click();
   await expect(page.getByText('Case created and saved.')).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cases' }).first()).toBeVisible();
   await page.getByRole('button', { name: /Code assessments/ }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Browser fixture' })).toContainText('succeeded');
   await page.getByRole('button', { name: 'Cases', exact: true }).click();
@@ -244,7 +243,7 @@ test('approved local log source produces persisted alerts, events, timeline, cas
   expect(body).toContain('login failure');
   expect(body).not.toContain('browser-synthetic-secret');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cases' }).first()).toBeVisible();
   await page.getByRole('button', { name: /Log analysis/ }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Browser auth fixture' })).toContainText('partial');
   await page.getByRole('button', { name: 'Sign out' }).click();

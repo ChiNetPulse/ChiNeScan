@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, apiRequest, apiUrl, setCsrfToken, ApiError, UnauthorizedError } from '../api';
 import type {
   AssessmentItem,
@@ -9,20 +9,22 @@ import type {
   Scan,
   TriageBucket,
 } from '../types';
-import { AccountSecurityWorkspace } from './AccountSecurityWorkspace';
-import { CasesWorkspace } from './CasesWorkspace';
-import { CodeJobsWorkspace } from './CodeJobsWorkspace';
-import { ChainTraceWorkspace } from './ChainTraceWorkspace';
-import { LogJobsWorkspace } from './LogJobsWorkspace';
-import { MalwareWorkspace } from './MalwareWorkspace';
-import { ProjectsWorkspace } from './ProjectsWorkspace';
-import { ScanityReportImport } from './ScanityReportImport';
-import { SystemStatus } from './SystemStatus';
-import { DashboardScoresAlerts } from './DashboardScoresAlerts';
 import { TerminalBackdrop } from './TerminalBackdrop';
-import { ScannerWorkspace } from './ScannerWorkspace';
-import { SSLAnalyzerWorkspace, WebsiteAuditorWorkspace } from './WebAssessmentWorkspaces';
 import { useGlassTracking } from './glass';
+
+const AccountSecurityWorkspace = lazy(() => import('./AccountSecurityWorkspace').then((m) => ({ default: m.AccountSecurityWorkspace })));
+const CasesWorkspace = lazy(() => import('./CasesWorkspace').then((m) => ({ default: m.CasesWorkspace })));
+const CodeJobsWorkspace = lazy(() => import('./CodeJobsWorkspace').then((m) => ({ default: m.CodeJobsWorkspace })));
+const ChainTraceWorkspace = lazy(() => import('./ChainTraceWorkspace').then((m) => ({ default: m.ChainTraceWorkspace })));
+const LogJobsWorkspace = lazy(() => import('./LogJobsWorkspace').then((m) => ({ default: m.LogJobsWorkspace })));
+const MalwareWorkspace = lazy(() => import('./MalwareWorkspace').then((m) => ({ default: m.MalwareWorkspace })));
+const ProjectsWorkspace = lazy(() => import('./ProjectsWorkspace').then((m) => ({ default: m.ProjectsWorkspace })));
+const ScanityReportImport = lazy(() => import('./ScanityReportImport').then((m) => ({ default: m.ScanityReportImport })));
+const SystemStatus = lazy(() => import('./SystemStatus').then((m) => ({ default: m.SystemStatus })));
+const DashboardScoresAlerts = lazy(() => import('./DashboardScoresAlerts').then((m) => ({ default: m.DashboardScoresAlerts })));
+const ScannerWorkspace = lazy(() => import('./ScannerWorkspace').then((m) => ({ default: m.ScannerWorkspace })));
+const WebsiteAuditorWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.WebsiteAuditorWorkspace })));
+const SSLAnalyzerWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.SSLAnalyzerWorkspace })));
 
 type Section =
   | 'overview'
@@ -43,6 +45,30 @@ type Section =
 type Detail = { kind: 'scan'; id: string } | { kind: 'finding'; id: string } | null;
 type AuthPage = 'login' | 'signup' | 'forgot' | 'forgot-confirmed' | 'reset';
 
+const SECTION_PATHS: Record<Section, string> = {
+  overview: '/',
+  scans: '/scans',
+  findings: '/findings',
+  cases: '/cases',
+  jobs: '/code',
+  projects: '/projects',
+  logs: '/logs',
+  malware: '/malware',
+  chain: '/chain',
+  account: '/account',
+  status: '/status',
+  modules: '/modules',
+  'website-auditor': '/website-auditor',
+  'ssl-analyzer': '/ssl-analyzer',
+  nmap: '/nmap',
+};
+
+function sectionFromPath(pathname = window.location.pathname): Section {
+  if (pathname === '/overview') return 'overview';
+  const entry = (Object.entries(SECTION_PATHS) as Array<[Section, string]>).find(([, path]) => path === pathname);
+  return entry ? entry[0] : 'overview';
+}
+
 function messageOf(error: unknown) {
   if (error instanceof ApiError) {
     if (error.status === 403) return 'Your account is not authorized for this workspace action.';
@@ -62,7 +88,7 @@ export function App() {
   const [email, setEmail] = useState('');
   const [signupAvailable, setSignupAvailable] = useState(true);
   const [error, setError] = useState('');
-  const [section, setSection] = useState<Section>('overview');
+  const [section, setSection] = useState<Section>(() => sectionFromPath());
   const [overview, setOverview] = useState<Overview | null>(null);
   const [scanPage, setScanPage] = useState<Page<Scan> | null>(null);
   const [findingPage, setFindingPage] = useState<Page<Finding> | null>(null);
@@ -122,6 +148,26 @@ export function App() {
       else setError(messageOf(reason));
     } finally { setBusy(false); }
   }, [email, signOut]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setSection(sectionFromPath());
+      setAuthPage(routeFromPath());
+      setDetail(null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateSection = useCallback((next: Section, options?: { keepDetail?: boolean }) => {
+    const nextPath = SECTION_PATHS[next];
+    if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
+    setSection(next);
+    setPage(0);
+    setFilter('');
+    if (!options?.keepDetail) setDetail(null);
+    setMobileNavOpen(false);
+  }, []);
 
   useEffect(() => { if (email) void loadSection(section, page * 20, filter); }, [email, section, page, filter, loadSection]);
 
@@ -186,7 +232,7 @@ export function App() {
   if (loginTransition) return <LoginTransition />;
 
   const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
-  const nav = (id: Section, label: string, glyph: string) => <button data-glass className={`nav-link ${section === id ? 'active' : ''}`} key={id} onClick={() => { setSection(id); setPage(0); setFilter(''); setDetail(null); setMobileNavOpen(false); }}><span className="nav-glyph" aria-hidden="true">{glyph}</span>{label}{id === 'scans' && overview ? <span className="nav-count">{overview.scan_count}</span> : null}</button>;
+  const nav = (id: Section, label: string, glyph: string) => <button data-glass className={`nav-link ${section === id ? 'active' : ''}`} key={id} onClick={() => navigateSection(id)}><span className="nav-glyph" aria-hidden="true">{glyph}</span>{label}{id === 'scans' && overview ? <span className="nav-count">{overview.scan_count}</span> : null}</button>;
 
   return <div className="app-shell">
     <svg className="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="glass-refraction"><feTurbulence type="fractalNoise" baseFrequency=".012 .025" numOctaves="2" seed="8"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></svg>
@@ -203,29 +249,31 @@ export function App() {
         <div className="page-heading"><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
         {error && <div className="alert-error" role="alert"><span>!</span><div><strong>We couldn’t load this view</strong><p>{error}</p></div><button onClick={() => void loadSection(section, page * 20, filter)}>Retry</button></div>}
         {busy && <div className="loading-line" aria-label="Loading"><span /></div>}
-        {section === 'overview' && overview && <DashboardScoresAlerts onUnauthorized={signOut} onNavigate={(target) => { setSection(target); setPage(0); setFilter(''); setDetail(null); }} />}
-        {section === 'overview' && <OverviewPanel data={overview} onScans={() => setSection('scans')} onFindings={() => setSection('findings')} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
-        {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} />}
-        {section === 'account' && (
-          <AccountSecurityWorkspace
-            onUnauthorized={signOut}
-          />
-        )}
-        {section === 'scans' && <ScanTable data={scanPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
-        {section === 'findings' && <FindingTable data={findingPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'finding', id })} />}
-        {section === 'jobs' && <CodeJobsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { setSection('scans'); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); setSection('cases'); }} />}
-        {section === 'chain' && <ChainTraceWorkspace onUnauthorized={signOut} onOpenScan={(id) => { setSection('scans'); setDetail({ kind: 'scan', id }); }} />}
-        {section === 'projects' && <ProjectsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { setSection('scans'); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); setSection('cases'); }} />}
-        {section === 'logs' && <LogJobsWorkspace onUnauthorized={signOut} />}
-        {section === 'malware' && <MalwareWorkspace onUnauthorized={signOut} onOpenScan={(id) => { setSection('scans'); setDetail({ kind: 'scan', id }); }} />}
-        {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId}/>}
-        {section === 'status' && <SystemStatus onUnauthorized={signOut} />}
-        {section === 'modules' && <ModulesWorkspace modules={modules} onLoad={loadModules} onUnauthorized={signOut} />}
-        {section === 'website-auditor' && <WebsiteAuditorWorkspace onUnauthorized={signOut} />}
-        {section === 'ssl-analyzer' && <SSLAnalyzerWorkspace onUnauthorized={signOut} />}
+        <Suspense fallback={<div className="skeleton-card"/>}>
+          {section === 'overview' && overview && <DashboardScoresAlerts onUnauthorized={signOut} onNavigate={(target) => navigateSection(target)} />}
+          {section === 'overview' && <OverviewPanel data={overview} onScans={() => navigateSection('scans')} onFindings={() => navigateSection('findings')} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
+          {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} />}
+          {section === 'account' && (
+            <AccountSecurityWorkspace
+              onUnauthorized={signOut}
+            />
+          )}
+          {section === 'scans' && <ScanTable data={scanPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
+          {section === 'findings' && <FindingTable data={findingPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'finding', id })} />}
+          {section === 'jobs' && <CodeJobsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
+          {section === 'chain' && <ChainTraceWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
+          {section === 'projects' && <ProjectsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
+          {section === 'logs' && <LogJobsWorkspace onUnauthorized={signOut} />}
+          {section === 'malware' && <MalwareWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
+          {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId}/>}
+          {section === 'status' && <SystemStatus onUnauthorized={signOut} />}
+          {section === 'modules' && <ModulesWorkspace modules={modules} onLoad={loadModules} onUnauthorized={signOut} />}
+          {section === 'website-auditor' && <WebsiteAuditorWorkspace onUnauthorized={signOut} />}
+          {section === 'ssl-analyzer' && <SSLAnalyzerWorkspace onUnauthorized={signOut} />}
+        </Suspense>
       </section>
     </main>
-    {detail && <DetailPanel detail={detailData} kind={detail.kind} onClose={() => setDetail(null)} onOpenFinding={(id) => setDetail({ kind: 'finding', id })} onRefreshScan={async (id) => { setDetailData(await api.scan(id)); }} onUnauthorized={signOut} onCreateCase={(id) => { setCaseScanId(id); setDetail(null); setSection('cases'); }} />}
+    {detail && <DetailPanel detail={detailData} kind={detail.kind} onClose={() => setDetail(null)} onOpenFinding={(id) => setDetail({ kind: 'finding', id })} onRefreshScan={async (id) => { setDetailData(await api.scan(id)); }} onUnauthorized={signOut} onCreateCase={(id) => { setCaseScanId(id); setDetail(null); navigateSection('cases'); }} />}
   </div>;
 }
 
@@ -549,7 +597,7 @@ function ScanDetail({ scan, onCreateCase, onOpenFinding, onRefreshScan, onUnauth
       {exportError && <p className="login-error" role="alert">{exportError}</p>}
       {previewInfo && <p role="status">{previewInfo}</p>}
     </section>
-    {scan.code_assessment && <ScanityReportImport scanId={scan.scan_id} onUnauthorized={onUnauthorized} onImported={() => void onRefreshScan(scan.scan_id)}/>}
+    {scan.code_assessment && <Suspense fallback={null}><ScanityReportImport scanId={scan.scan_id} onUnauthorized={onUnauthorized} onImported={() => void onRefreshScan(scan.scan_id)}/></Suspense>}
     {scan.failures && Object.keys(scan.failures).length ? <section className="evidence-section">
       <h3>Errors / failures</h3><ul>{Object.entries(scan.failures).map(([name, error]) => <li key={name}>{name}: {error}</li>)}</ul>
     </section> : <section className="evidence-section"><h3>Errors / failures</h3><p>No scanner failures were recorded.</p></section>}
