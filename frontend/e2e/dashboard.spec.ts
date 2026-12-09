@@ -58,13 +58,12 @@ test('production dashboard workflows, redaction, downloads, keyboard, and logout
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
 
   await expect(page.getByText('Synthetic fixture data')).toHaveCount(0);
-  await expect(page.getByText('STORED SCANS')).toBeVisible();
-  await expect(page.getByText('STORED SCANS').locator('..')).toContainText('1');
-  await expect(page.getByText('STORED FINDINGS').locator('..')).toContainText('2');
-  await expect(page.getByRole('cell', { name: 'synthetic-python' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Interactive workspace graph' })).toBeVisible();
+  await expect(page.locator('.graph-command-stats')).toContainText('1 Scans');
+  await expect(page.locator('.graph-command-stats')).toContainText('2 Findings');
   await expect(page.getByText('synthetic-target-that-must-not-leak')).toHaveCount(0);
 
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Scans/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Scans' }).click();
   await expect(page.getByText(scanId)).toBeVisible();
   await page.getByText(scanId).click();
   await expect(page.getByRole('complementary', { name: 'scan details' })).toBeVisible();
@@ -191,7 +190,7 @@ test('production dashboard workflows, redaction, downloads, keyboard, and logout
 
 test('approved project assessment persists findings and creates a case across refresh', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: /Code assessments/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Code Assessment' }).click();
   await page.getByLabel('Approved project').selectOption('browser-fixture');
   await page.getByRole('button', { name: 'Start assessment' }).click();
   const jobRow = page.getByRole('row').filter({ hasText: 'Browser fixture' });
@@ -206,7 +205,7 @@ test('approved project assessment persists findings and creates a case across re
   await expect(page.getByText('Case created and saved.')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Cases' }).first()).toBeVisible();
-  await page.getByRole('button', { name: /Code assessments/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Code Assessment' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Browser fixture' })).toContainText('succeeded');
   await page.getByRole('button', { name: 'Cases', exact: true }).click();
   await expect(page.getByRole('button', { name: /Browser accepted local assessment/ })).toBeVisible();
@@ -214,7 +213,7 @@ test('approved project assessment persists findings and creates a case across re
 
 test('approved local log source produces persisted alerts, events, timeline, case report, and links', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: /Log analysis/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Log Analysis' }).click();
   await page.getByLabel('Approved log source').selectOption('browser-auth');
   await page.getByRole('button', { name: 'Analyze logs' }).click();
   const jobRow = page.getByRole('row').filter({ hasText: 'Browser auth fixture' });
@@ -244,7 +243,7 @@ test('approved local log source produces persisted alerts, events, timeline, cas
   expect(body).not.toContain('browser-synthetic-secret');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Cases' }).first()).toBeVisible();
-  await page.getByRole('button', { name: /Log analysis/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Log Analysis' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Browser auth fixture' })).toContainText('partial');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
@@ -256,7 +255,7 @@ test('approved local log source produces persisted alerts, events, timeline, cas
 
 test('standalone malware sample intake is deprecated and prior results remain a history view', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Malware triage/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Malware Triage' }).click();
   await expect(page.getByText('Static triage only. No sample execution. Process containment is not an OS sandbox.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Standalone sample intake is deprecated' })).toBeVisible();
   await expect(page.getByText(/Existing analyses and case links remain available below/)).toBeVisible();
@@ -279,7 +278,7 @@ test('finding detail shows fixture data as text and preserves keyboard navigatio
   await signIn(page);
   await page.keyboard.press('Tab');
   await expect(page.locator(':focus')).toBeVisible();
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Findings', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Findings', exact: true }).click();
   await expect(page.getByText('Synthetic high severity fixture')).toBeVisible();
   await page.getByText('Synthetic high severity fixture').click();
   const detail = page.getByRole('complementary', { name: 'finding details' });

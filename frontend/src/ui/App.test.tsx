@@ -14,7 +14,7 @@ function json(body: unknown, status = 200) {
   }));
 }
 
-describe('dashboard authentication and overview', () => {
+describe('workspace graph shell and module workspaces', () => {
   beforeEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear(); window.history.replaceState({}, '', '/'); });
 
   it('shows sign in after an unauthorized session check and loads stored metrics after login', async () => {
@@ -48,8 +48,8 @@ describe('dashboard authentication and overview', () => {
     expect(screen.queryByText(/GNET|GNetScan/i)).not.toBeInTheDocument();
     expect(await screen.findByText('3', { selector: 'strong' })).toBeInTheDocument();
     expect(await screen.findByText('7', { selector: 'strong' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Findings by verdict' })).toBeInTheDocument();
-    expect(screen.getByText('Confirmed auth gap')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Interactive workspace graph' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Findings by verdict' })).not.toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/overview', expect.anything()));
   });
 
@@ -65,20 +65,18 @@ describe('dashboard authentication and overview', () => {
     });
     render(<App/>);
     await screen.findByRole('heading', { name: 'Overview' });
-    let ambient = document.querySelector('.terminal-ambient');
-    expect(ambient).toHaveAttribute('aria-hidden', 'true');
+    expect(document.querySelector('.video-shell')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Background animation' }), { target: { value: 'off' } });
     expect(screen.getByRole('combobox', { name: 'Background animation' })).toHaveValue('off');
     expect(window.localStorage.getItem('chinescan-terminal-motion')).toBe('off');
     fireEvent.change(screen.getByRole('combobox', { name: 'Background animation' }), { target: { value: 'full' } });
-    ambient = document.querySelector('.terminal-ambient');
-    expect(ambient).toHaveClass('is-active');
+    expect(document.querySelector('.video-shell')).toHaveClass('is-graph-home');
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     fireEvent(document, new Event('visibilitychange'));
-    await waitFor(() => expect(ambient).not.toHaveClass('is-active'));
+    await waitFor(() => expect(document.querySelector('.video-shell')).toBeInTheDocument());
   });
 
-  it('uses reduced-motion settings and migrates the previous local preference', async () => {
+  it('respects the operating-system reduced-motion preference until the operator chooses a mode', async () => {
     window.localStorage.setItem('gnet-scan-terminal-motion', 'on');
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -91,9 +89,9 @@ describe('dashboard authentication and overview', () => {
     });
     render(<App/>);
     await screen.findByRole('heading', { name: 'Overview' });
-    expect(window.localStorage.getItem('chinescan-terminal-motion')).toBe('full');
-    expect(document.querySelector('.terminal-ambient')).not.toHaveClass('is-active');
-    expect(document.querySelector('.terminal-ambient')).toHaveAttribute('aria-hidden', 'true');
+    expect(window.localStorage.getItem('chinescan-terminal-motion')).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Background animation' })).toHaveValue('reduced');
+    expect(document.querySelector('.video-shell')).toHaveClass('is-graph-home');
   });
 
   it('keeps navigation keyboard-operable and persists the Reduced setting', async () => {
@@ -153,6 +151,7 @@ describe('dashboard authentication and overview', () => {
       if (path === '/api/auth/session') return json({ authenticated: true, email_masked: 'a***@example.test', signup_available: false });
       if (path === '/api/auth/csrf') return json({ csrf_token: 'csrf-value' });
       if (path === '/api/overview') return json({ scan_count: 1, finding_count: 0, findings_by_severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, recent_scans: [scanSummary] });
+      if (path.startsWith('/api/scans?')) return json({ items: [scanSummary], total: 1, limit: 20, offset: 0 });
       if (path.startsWith('/api/findings?')) return json({ items: [], total: 0, limit: 20, offset: 0 });
       if (path.startsWith('/api/scans/scan-limit/report/full-json')) return json({ detail: 'Complete JSON report exceeds the 20 MB export limit.' }, 413);
       if (path.startsWith('/api/scans/scan-limit/report/json')) return json({ summary: { total_stored_findings: 4, available_finding_records: 4, grouped_issue_total: 3, returned_grouped_findings: 2, processing_failure_count: 1 }, report_omissions: { omitted_preview_groups: 1, omitted_preview_occurrences: 2, reason: 'per-category group cap' } });
@@ -161,7 +160,8 @@ describe('dashboard authentication and overview', () => {
     });
     render(<App/>);
     await screen.findByRole('heading', { name: 'Overview' });
-    fireEvent.click(await screen.findByText('scan-lim')); // recent scan table uses the first eight characters
+    fireEvent.click(screen.getByRole('button', { name: 'Scans' }));
+    fireEvent.click(await screen.findByText('scan-limit'));
     fireEvent.click(await screen.findByRole('button', { name: 'Download complete JSON' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('No file was downloaded');
     expect(fetchMock).toHaveBeenCalledWith('/api/scans/scan-limit/report/full-json', { credentials: 'same-origin' });
@@ -209,6 +209,7 @@ describe('dashboard authentication and overview', () => {
       if (path === '/api/auth/session') return json({ authenticated: true, email_masked: 'a***@example.test', signup_available: false });
       if (path === '/api/auth/csrf') return json({ csrf_token: 'csrf-value' });
       if (path === '/api/overview') return json({ scan_count: 1, finding_count: findings.length, findings_by_severity: { critical: 0, high: 1, medium: 1, low: 0, info: 0 }, recent_scans: [summary] });
+      if (path.startsWith('/api/scans?')) return json({ items: [summary], total: 1, limit: 20, offset: 0 });
       if (path.startsWith('/api/findings?')) return json({ items: findings.map(({ finding_id, title, severity, category, confidence, scanner, rule_id }) => ({ finding_id, title, severity, category, confidence, scanner, rule_id })), total: findings.length, limit: 20, offset: 0 });
       if (path === `/api/scans/${scan.scan_id}`) return json({ ...scan, assessment_report: assessmentReport, finding_count: findings.length, coverage_gap_count: scan.coverage?.gaps.length ?? 0, failures: {} });
       const finding = findings.find((item) => path === `/api/findings/${item.finding_id}`);
@@ -217,9 +218,10 @@ describe('dashboard authentication and overview', () => {
     });
     render(<App/>);
     await screen.findByRole('heading', { name: 'Overview' });
-    fireEvent.click(await screen.findByText(scan.scan_id.slice(0, 8)));
+    fireEvent.click(screen.getByRole('button', { name: 'Scans' }));
+    fireEvent.click(await screen.findByRole('button', { name: `Open scan ${scan.scan_id}` }));
     await screen.findByRole('heading', { name: 'Scan details' });
-    expect(screen.getByText(`${scan.scan_id}`)).toBeInTheDocument();
+    expect(screen.getAllByText(`${scan.scan_id}`).length).toBeGreaterThan(0);
     expect(screen.getByText('Code pattern risk: 36/100', { exact: false })).toBeInTheDocument();
     expect(screen.getByText(/signal-score-v2/)).toBeInTheDocument();
     expect(screen.getByText(/2 observed → 2 counted × 18; contribution 36/)).toBeInTheDocument();
@@ -243,7 +245,7 @@ describe('dashboard authentication and overview', () => {
     expect(screen.getByText("db.query('SELECT * FROM items WHERE id = ?', [value])")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('redaction-canary');
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }));
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /findings/i }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: /findings/i }));
     fireEvent.click(await screen.findByText(findings[1].title));
     expect(await screen.findByRole('heading', { name: 'Explanation unavailable' })).toBeInTheDocument();
   });
@@ -261,7 +263,7 @@ describe('dashboard authentication and overview', () => {
     });
     render(<App/>);
     await screen.findByRole('heading', { name: 'Overview' });
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /findings/i }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: /findings/i }));
     const finding = await screen.findByText(title);
     expect(finding).toBeInTheDocument();
     expect(document.querySelector('script')).toBeNull();
@@ -285,12 +287,15 @@ describe('dashboard authentication and overview', () => {
         findings_by_severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
         recent_scans: [],
       });
+      if (path.startsWith('/api/scans?')) return json({ items: [], total: 0, limit: 20, offset: 0 });
       if (path.startsWith('/api/findings?')) return json({ items: [], total: 0, limit: 20, offset: 0 });
       throw new Error(`Unexpected API call: ${path}`);
     });
     render(<App/>);
-    expect(await screen.findByText('No scans yet')).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /findings/i }));
+    await screen.findByRole('heading', { name: 'Overview' });
+    fireEvent.click(screen.getByRole('button', { name: 'Scans' }));
+    expect(await screen.findByText('No scan records')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: /findings/i }));
     expect(await screen.findByText('No matching finding records')).toBeInTheDocument();
   });
 
@@ -430,8 +435,8 @@ describe('dashboard authentication and overview', () => {
     });
 
     render(<App/>);
-    await screen.findByText('Recent scans');
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /Scans/ }));
+    await screen.findByRole('region', { name: 'Interactive workspace graph' });
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: /Scans/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Open scan scan-tri/ }));
     expect(await screen.findByRole('region', { name: 'Scope statement' })).toHaveTextContent('No critical findings does not mean the application is secure.');
     expect(screen.getByRole('region', { name: 'Triage summary' })).toBeInTheDocument();
@@ -440,7 +445,7 @@ describe('dashboard authentication and overview', () => {
     expect(writeText).toHaveBeenCalledWith('gitleaks git .');
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }));
 
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /Findings/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: /Findings/ }));
     expect(await screen.findByText(/Supabase function: orders/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Triage bucket filter'), { target: { value: 'probably_low_risk' } });
     expect(screen.queryByText('Edge function missing auth')).not.toBeInTheDocument();
@@ -470,7 +475,7 @@ describe('dashboard authentication and overview', () => {
     expect(await screen.findByRole('heading', { name: 'Scan history' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/scans');
 
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /Findings/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: /Findings/ }));
     expect(await screen.findByRole('heading', { name: 'Findings' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/findings');
 

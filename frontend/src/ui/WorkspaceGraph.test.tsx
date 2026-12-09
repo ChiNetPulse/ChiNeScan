@@ -40,6 +40,9 @@ describe('workspace 3D graph data and interactive panel', () => {
     expect(full.nodes.some((n) => n.kind === 'hub' && n.label === 'ChiNeScan')).toBe(true);
     expect(full.nodes.some((n) => n.scanId === 'scan-code-1')).toBe(true);
     expect(full.nodes.some((n) => n.scanId === 'scan-log-old')).toBe(true);
+    expect(full.nodes.find((n) => n.kind === 'hub')).toMatchObject({ x: 0, y: 0, z: 0 });
+    expect(full.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y) && Number.isFinite(node.z))).toBe(true);
+    expect(full.nodes.filter((node) => node.kind === 'finding')).toHaveLength(1);
 
     const recentOnly = buildWorkspaceGraph(sampleOverview, [], [], { layout: 'radial', maxDays: 7 });
     expect(recentOnly.nodes.some((n) => n.scanId === 'scan-code-1')).toBe(true);
@@ -52,10 +55,15 @@ describe('workspace 3D graph data and interactive panel', () => {
     render(
       <WorkspaceGraphPanel
         overview={sampleOverview}
+        scans={sampleOverview.recent_scans}
+        findings={[]}
+        cases={[]}
         scores={[]}
         alerts={[]}
         motionMode="off"
         onOpenScan={onOpenScan}
+        onOpenFinding={vi.fn()}
+        onOpenCase={vi.fn()}
         onNavigateModule={onNavigateModule}
       />,
     );
