@@ -177,7 +177,7 @@ from chinescan.web.log_evidence_api import create_log_evidence_router
 from chinescan.web.log_jobs import LogJobManager, LogSourceError, LogSourceRegistry
 from chinescan.web.malware_evidence_api import create_malware_evidence_router
 from chinescan.web.malware_jobs import MalwareDashboardManager
-from chinescan.web.nmap_api import create_nmap_router
+from chinescan.web.nmap_api import create_direct_nmap_router, create_nmap_router
 from chinescan.web.nuclei_api import create_nuclei_router
 from chinescan.web.organization_api import create_organization_router
 from chinescan.web.phase6_api import create_phase6_router
@@ -1486,6 +1486,7 @@ def create_app(
             "/api/code",
             "/api/log",
             "/api/malware",
+            "/api/nmap",
             "/api/chain",
             "/api/alerts",
             "/api/dashboard",
@@ -1900,6 +1901,15 @@ def create_app(
         require_csrf,
     )
     application.router.routes.extend(nmap_router.routes)
+
+    direct_nmap_router = create_direct_nmap_router(
+        nmap_adapter,
+        repository,
+        active_settings.integrations.nmap,
+        current_session,
+        require_csrf,
+    )
+    application.router.routes.extend(direct_nmap_router.routes)
 
     nuclei_router = create_nuclei_router(
         execution_governance,

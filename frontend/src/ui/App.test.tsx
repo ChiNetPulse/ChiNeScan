@@ -416,8 +416,6 @@ describe('dashboard authentication and overview', () => {
       const path = String(input);
       if (path === '/api/auth/session') return json({ authenticated: true, email: 'analyst@example.test', role: 'admin', csrf_token: 'csrf-1', auth_mode: 'hosted' });
       if (path === '/api/auth/me') return json({ id: 'u1', email: 'analyst@example.test', role: 'admin' });
-      if (path === '/api/organizations') return json({ items: [{ id: 'org-1', name: 'Personal', slug: 'personal', status: 'active', owner_user_id: 'u1', role: 'owner', created_at: '2026-12-08T00:00:00Z', updated_at: '2026-12-08T00:00:00Z' }], total: 1, limit: 20, offset: 0 });
-      if (path.includes('/engagements')) return json({ items: [], total: 0, limit: 20, offset: 0 });
       if (path === '/api/capabilities') return json([]);
       if (path === '/api/overview') return json({ scan_count: 1, finding_count: 3, findings_by_severity: { critical: 0, high: 1, medium: 1, low: 1, info: 0 }, findings_by_verdict: { leads_found: 1 }, top_fix_first: [], recent_scans: [scanDetail] });
       if (path.startsWith('/api/dashboard/scores')) return json({ modules: [] });
