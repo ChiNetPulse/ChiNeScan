@@ -1623,10 +1623,13 @@ class SQLiteRepository(Repository):
             if principal_id is None:
                 raise StorageError("Repository access requires an authenticated owner identity.")
             conditions.append(
-                text(
-                    "owned_record.owner_user_id = :owner_user_id AND "
-                    "records.owner_user_id = :owner_user_id"
-                ).bindparams(owner_user_id=principal_id)
+                cast(
+                    Any,
+                    text(
+                        "owned_record.owner_user_id = :owner_user_id AND "
+                        "records.owner_user_id = :owner_user_id"
+                    ).bindparams(owner_user_id=principal_id),
+                )
             )
         else:
             principal_id = self._organization_principal_id.get()

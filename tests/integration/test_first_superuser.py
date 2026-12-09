@@ -88,16 +88,17 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
         assert account["platform_role"] == "superuser"
         assert organizations.operator_user_id == result.user_id
 
-        with repository.engine.connect() as connection:
-            organization_id = connection.execute(
-                text(
-                    """
-                    SELECT id FROM public.organizations
-                     WHERE owner_user_id = :user_id
-                    """
-                ),
-                {"user_id": result.user_id},
-            ).scalar_one()
+        with repository.identity_context(result.user_id):
+            with repository.engine.connect() as connection:
+                organization_id = connection.execute(
+                    text(
+                        """
+                        SELECT id FROM public.organizations
+                         WHERE owner_user_id = :user_id
+                        """
+                    ),
+                    {"user_id": result.user_id},
+                ).scalar_one()
         with repository.member_context(str(organization_id), result.user_id):
             with repository.engine.connect() as connection:
                 membership = connection.execute(

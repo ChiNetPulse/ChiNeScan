@@ -11,6 +11,7 @@ import json
 import secrets
 import threading
 import time
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from threading import Event
 from typing import Any
@@ -1675,7 +1676,13 @@ class ExecutionGovernanceService:
     def register_worker(self, worker_id: str, *, now: float | None = None) -> None:
         ts = time.time() if now is None else float(now)
         stamp = now_iso()
-        with self.engine.connect() as connection:
+        repository = self.security.repository
+        owner_context = (
+            repository.local_operator_context()
+            if getattr(repository, "_owner_migration_applied", False)
+            else nullcontext()
+        )
+        with owner_context, self.engine.connect() as connection:
             begin_immediate(connection)
             try:
                 existing = connection.execute(
@@ -1704,7 +1711,13 @@ class ExecutionGovernanceService:
 
     def mark_worker_stopping(self, worker_id: str, *, now: float | None = None) -> None:
         ts = time.time() if now is None else float(now)
-        with self.engine.begin() as connection:
+        repository = self.security.repository
+        owner_context = (
+            repository.local_operator_context()
+            if getattr(repository, "_owner_migration_applied", False)
+            else nullcontext()
+        )
+        with owner_context, self.engine.begin() as connection:
             connection.execute(
                 update(worker_leases)
                 .where(worker_leases.c.worker_id == worker_id)
@@ -1713,7 +1726,13 @@ class ExecutionGovernanceService:
 
     def unregister_worker(self, worker_id: str, *, now: float | None = None) -> None:
         ts = time.time() if now is None else float(now)
-        with self.engine.begin() as connection:
+        repository = self.security.repository
+        owner_context = (
+            repository.local_operator_context()
+            if getattr(repository, "_owner_migration_applied", False)
+            else nullcontext()
+        )
+        with owner_context, self.engine.begin() as connection:
             connection.execute(
                 update(worker_leases)
                 .where(worker_leases.c.worker_id == worker_id)

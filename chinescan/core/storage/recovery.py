@@ -431,11 +431,11 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
             {"records", "organizations", "organization_bootstrap_reports", "worker_leases"}
         )
         for table_name in sorted(owner_tables):
-            columns = {
+            owner_columns = {
                 column[1]: column
                 for column in connection.execute(f'PRAGMA table_info("{table_name}")')
             }
-            owner_column = columns.get("owner_user_id")
+            owner_column = owner_columns.get("owner_user_id")
             if owner_column is None:
                 return revision, f"owner_user_id is missing on {table_name}"
             if not bool(owner_column[3]):
