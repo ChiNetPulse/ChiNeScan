@@ -42,20 +42,28 @@ The last command should report `inactive`.
 ### 2. Take and check a fresh database backup
 
 From PowerShell on the operator workstation, set `SUPABASE_DB_URL` in the process
-environment using the approved secret mechanism. Never paste or print its value.
-Choose a new timestamped filename outside the repository:
+environment using the approved secret mechanism. It must be a `postgresql://`
+URL (not a SQLAlchemy `postgresql+psycopg://` URL). Never paste or print its value.
+Call the PostgreSQL 17 tools by full path; update these paths only if PostgreSQL is
+installed elsewhere. Choose a new timestamped filename outside the repository:
 
 ```powershell
 $backupDir = 'C:\Backups\chinescan'
+$pgDump = 'C:\Program Files\PostgreSQL\17\bin\pg_dump.exe'
+$pgRestore = 'C:\Program Files\PostgreSQL\17\bin\pg_restore.exe'
+$psql = 'C:\Program Files\PostgreSQL\17\bin\psql.exe'
+if ($env:SUPABASE_DB_URL -notmatch '^postgresql://') { throw 'SUPABASE_DB_URL must use the postgresql:// scheme.' }
 New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dumpPath = Join-Path $backupDir "chinescan-pr1-$stamp.dump"
 
-pg_dump.exe --format=custom --no-owner --no-acl --file $dumpPath --dbname $env:SUPABASE_DB_URL
+& $pgDump --format=custom --no-owner --file $dumpPath --dbname $env:SUPABASE_DB_URL
 if ($LASTEXITCODE -ne 0) { throw 'pg_dump failed; do not continue.' }
 if (!(Test-Path -LiteralPath $dumpPath)) { throw 'Backup file was not created.' }
 $dump = Get-Item -LiteralPath $dumpPath
 if ($dump.Length -le 0) { throw 'Backup file is empty; do not continue.' }
+$toc = & $pgRestore --list $dumpPath
+if ($LASTEXITCODE -ne 0 -or !$toc) { throw 'pg_restore could not read the dump; do not continue.' }
 Get-Item -LiteralPath $dumpPath | Select-Object FullName, Length, LastWriteTime
 ```
 
@@ -70,11 +78,14 @@ the organization, administration organization, account, orphan, and per-table ro
 counts. It must report exactly one organization, exactly one
 `ChiNeScan Administration` organization, one active superuser owner, one user
 account, and zero orphan rows. Stop if it reports a blocker or any unexpected
-count.
+count. The SQL can print a `BLOCKED` notice and still exit with code 0, so read the
+full output and stop whenever it says `BLOCKED`; do not rely on the process exit
+code alone.
 
 ```powershell
-psql.exe --set ON_ERROR_STOP=1 --dbname $env:SUPABASE_DB_URL --file supabase/manual/owner_migration_preflight.sql
-if ($LASTEXITCODE -ne 0) { throw 'Owner preflight failed; do not apply the migration.' }
+& $psql --set ON_ERROR_STOP=1 --dbname $env:SUPABASE_DB_URL --file supabase/manual/owner_migration_preflight.sql
+if ($LASTEXITCODE -ne 0) { throw 'Owner preflight command failed; do not apply the migration.' }
+# Read the output above. Stop if it contains "BLOCKED" or any unexpected count.
 ```
 
 ### 4. Apply the owner migration
@@ -85,7 +96,7 @@ assignment, constraint, or policy errors. Do not run the separate drop-tables
 migration.
 
 ```powershell
-psql.exe --set ON_ERROR_STOP=1 --dbname $env:SUPABASE_DB_URL --file supabase/manual/owner_user_id_migration.sql
+& $psql --set ON_ERROR_STOP=1 --dbname $env:SUPABASE_DB_URL --file supabase/manual/owner_user_id_migration.sql
 if ($LASTEXITCODE -ne 0) { throw 'Owner migration failed; stop and investigate before deploying code.' }
 ```
 
@@ -96,7 +107,7 @@ Run the read-only verification SQL and confirm it reports revision
 matching owner policies. Stop if verification fails.
 
 ```powershell
-psql.exe --set ON_ERROR_STOP=1 --dbname $env:SUPABASE_DB_URL --file supabase/manual/owner_migration_verify.sql
+& $psql --set ON_ERROR_STOP=1 --dbname $env:SUPABASE_DB_URL --file supabase/manual/owner_migration_verify.sql
 if ($LASTEXITCODE -ne 0) { throw 'Owner migration verification failed; do not deploy the tag.' }
 ```
 
@@ -167,12 +178,18 @@ commit recorded before the update.
    sudo systemctl stop chinescan.service
    ```
 
-2. From PowerShell, restore the backup to a separately provisioned rollback
-   database. Keep the original migrated database untouched. Set
-   `ROLLBACK_DATABASE_URL` through the approved secret mechanism; do not echo it.
+2. Provision a **new Supabase project** for rollback; a database within the current
+   project is not the rollback target. Keep the original migrated project untouched.
+   Before restoring, ensure the `chinescan_backend` role and the other roles named
+   by the dump ACLs exist in the new project's database, with the required grants.
+   The dump includes ACLs because it was created without `--no-acl`; `--no-owner`
+   avoids depending on the original object-owner role. Set `ROLLBACK_DATABASE_URL`
+   through the approved secret mechanism. It must use `postgresql://`; do not echo it.
 
    ```powershell
-   pg_restore.exe --exit-on-error --no-owner --no-acl --dbname $env:ROLLBACK_DATABASE_URL $dumpPath
+   $rollbackUrl = $env:ROLLBACK_DATABASE_URL
+   if ($rollbackUrl -notmatch '^postgresql://') { throw 'ROLLBACK_DATABASE_URL must use the postgresql:// scheme.' }
+   & $pgRestore --exit-on-error --no-owner --dbname $rollbackUrl $dumpPath
    if ($LASTEXITCODE -ne 0) { throw 'Restore failed; keep the service stopped.' }
    ```
 
