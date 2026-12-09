@@ -1,4 +1,4 @@
-import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogEvidence, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, Organization, OrganizationInvitation, OrganizationMember, TotpStatus, Client, Engagement, EngagementAssignment, EngagementAsset, ScopeRevisionRecord, AuthorizationRecord, ApprovalRecord, ExecutionJob, ExecutionProvenance, RepositoryAsset, RegisteredLocalProject, RepositoryQuota, RepositoryRetention, ExecutionQuota, GlobalExecutionDiagnostics, MalwareEvidence, Phase6Status, Phase6Policy, Phase6Hold, Phase6AuditEvent, WebsiteAuditResult, SSLAnalysisResult, NmapScanResult } from './types';
+import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, TotpStatus, WebsiteAuditResult, SSLAnalysisResult, NmapScanResult } from './types';
 
 export function safeLocalUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.trim() !== value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
@@ -13,9 +13,7 @@ export function safeLocalUrl(value: unknown): string | null {
 }
 
 let csrfToken = '';
-let organizationContext = '';
 export function setCsrfToken(token: string) { csrfToken = token; }
-export function setOrganizationContext(organizationId: string) { organizationContext = organizationId; }
 
 const configuredApiBase = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/$/, '');
 
@@ -36,7 +34,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body) headers.set('Content-Type', 'application/json');
   if (init?.method && init.method !== 'GET' && csrfToken) headers.set('X-CSRF-Token', csrfToken);
-  if (organizationContext) headers.set('X-ChiNeScan-Organization-Id', organizationContext);
   const response = await apiRequest(path, {
     ...init,
     headers,
@@ -77,62 +74,10 @@ export class ApiError extends Error {
 export const api = {
   websiteAudit: (body: { target: string; operator: string; assert_ownership: true }) => request<WebsiteAuditResult>('/api/website-auditor/scans', { method: 'POST', body: JSON.stringify(body) }),
   sslAnalysis: (body: { hostname: string; port: number; operator: string; assert_ownership: true }) => request<SSLAnalysisResult>('/api/ssl-analyzer/scans', { method: 'POST', body: JSON.stringify(body) }),
-  phase6Status: (org: string) => request<Phase6Status>(`/api/organizations/${encodeURIComponent(org)}/phase6/status`),
-  phase6Policies: (org: string) => request<{ items: Phase6Policy[] }>(`/api/organizations/${encodeURIComponent(org)}/phase6/retention/policies`),
-  createPhase6Policy: (org: string, body: { retention_days: number; engagement_id?: string; evidence_category?: string }) => request<{ id: string }>(`/api/organizations/${encodeURIComponent(org)}/phase6/retention/policies`, { method: 'POST', body: JSON.stringify(body) }),
-  phase6Holds: (org: string) => request<{ items: Phase6Hold[] }>(`/api/organizations/${encodeURIComponent(org)}/phase6/legal-holds`),
-  createPhase6Hold: (org: string, body: { reason: string; records: Array<[string, string]>; engagement_id?: string }) => request<{ id: string }>(`/api/organizations/${encodeURIComponent(org)}/phase6/legal-holds`, { method: 'POST', body: JSON.stringify(body) }),
-  releasePhase6Hold: (org: string, id: string) => request<{ id: string; status: string }>(`/api/organizations/${encodeURIComponent(org)}/phase6/legal-holds/${encodeURIComponent(id)}/release`, { method: 'POST', body: '{}' }),
-  phase6RetentionJobs: (org: string) => request<{ items: Array<Record<string, unknown>> }>(`/api/organizations/${encodeURIComponent(org)}/phase6/retention/jobs`),
-  phase6Audit: (org: string) => request<{ items: Phase6AuditEvent[] }>(`/api/organizations/${encodeURIComponent(org)}/phase6/retention/audit`),
-  repositoryProjects: (org: string, engagement: string) => request<{ items: RegisteredLocalProject[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories/projects`),
-  repositoryAssets: (org: string, engagement: string) => request<{ items: RepositoryAsset[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories`),
-  repositoryQuota: (org: string, engagement: string) => request<RepositoryQuota>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories/quota`),
-  repositoryRetention: (org: string, engagement: string) => request<{ items: RepositoryRetention[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories/retention`),
-  createRepositoryAsset: (org: string, engagement: string, body: { description?: string }) => request<RepositoryAsset>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories`, { method: 'POST', body: JSON.stringify(body) }),
-  repositoryAttestationText: (org: string, engagement: string) => request<{ version: string; text: string }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories/attestation`),
-  bindRepositoryAsset: (org: string, engagement: string, asset: string, body: { project_registry_id: string; authorization_id: string; scope_revision_id: string; attestation_text: string }) => request<RepositoryAsset>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories/${encodeURIComponent(asset)}/bind`, { method: 'POST', body: JSON.stringify(body) }),
-  startRepositoryAssessment: (org: string, engagement: string, body: { asset_id: string; idempotency_key: string }) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/repositories/executions`, { method: 'POST', body: JSON.stringify(body) }),
-  logEvidence: (org: string, engagement: string) => request<{ items: LogEvidence[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/log-evidence`),
-  logEvidenceSources: (org: string, engagement: string) => request<{ items: LogSource[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/log-evidence/sources`).then((result) => result.items),
-  registerLogEvidence: (org: string, engagement: string, body: { source_id: string; label: string }) => request<LogEvidence>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/log-evidence`, { method: 'POST', body: JSON.stringify(body) }),
-  startGovernedLogAnalysis: (org: string, engagement: string, asset_id: string, idempotency_key: string) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/log-evidence/${encodeURIComponent(asset_id)}/executions`, { method: 'POST', body: JSON.stringify({ idempotency_key }) }),
-  holdLogEvidence: (org: string, engagement: string, asset_id: string, reason: string) => request<void>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/log-evidence/${encodeURIComponent(asset_id)}/hold`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  deleteLogEvidence: (org: string, engagement: string, asset_id: string) => request<void>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/log-evidence/${encodeURIComponent(asset_id)}`, { method: 'DELETE' }),
-  engagementAssets: (org: string, engagement: string) => request<{ items: EngagementAsset[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/assets`),
-  createEngagementAsset: (org: string, engagement: string, body: { asset_type: string; target: string; description?: string }) => request<EngagementAsset>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/assets`, { method: 'POST', body: JSON.stringify(body) }),
-  updateEngagementAsset: (org: string, engagement: string, id: string, body: { status?: string; description?: string }) => request<EngagementAsset>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/assets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  scopeRevisions: (org: string, engagement: string) => request<{ items: ScopeRevisionRecord[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/scope/revisions`),
-  createScopeRevision: (org: string, engagement: string, body: { change_summary: string; rules: Array<{ asset_id: string; effect: string; match_mode: string; techniques: string[] }> }) => request<ScopeRevisionRecord>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/scope/revisions`, { method: 'POST', body: JSON.stringify(body) }),
-  publishScopeRevision: (org: string, engagement: string, id: string) => request<ScopeRevisionRecord>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/scope/revisions/${encodeURIComponent(id)}/publish`, { method: 'POST', body: '{}' }),
-  authorizationRecords: (org: string, engagement: string) => request<{ items: AuthorizationRecord[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/authorizations`),
-  createAuthorizationRecord: (org: string, engagement: string, body: { scope_revision_id: string; authorization_reference: string; authorizing_party: string; permitted_techniques: string[]; effective_at: string; expires_at: string }) => request<AuthorizationRecord>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/authorizations`, { method: 'POST', body: JSON.stringify(body) }),
-  revokeAuthorizationRecord: (org: string, engagement: string, id: string) => request<AuthorizationRecord>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/authorizations/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' }),
-  approvalRequests: (org: string, engagement: string) => request<{ items: ApprovalRecord[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/approvals`),
-  createApprovalRequest: (org: string, engagement: string, body: { asset_type: string; target: string; technique: string }) => request<ApprovalRecord>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/approvals`, { method: 'POST', body: JSON.stringify(body) }),
-  decideApprovalRequest: (org: string, engagement: string, id: string, decision: 'approved' | 'denied', reason = '') => request<ApprovalRecord>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/approvals/${encodeURIComponent(id)}/decision`, { method: 'POST', body: JSON.stringify({ decision, reason }) }),
-  evaluateEngagementPolicy: (org: string, engagement: string, body: { asset_type: string; target: string; technique: string; approval_id?: string }) => request<Record<string, unknown>>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/policy/evaluate`, { method: 'POST', body: JSON.stringify(body) }),
-  startGovernedDomainAssessment: (org: string, engagement: string, body: { asset_id: string; approval_id?: string; idempotency_key: string }) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/executions/domain`, { method: 'POST', body: JSON.stringify(body) }),
-  governedExecutions: (org: string, engagement: string) => request<{ items: ExecutionJob[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/executions`),
   nmapStatus: () => request<{ integration: string; enabled: boolean; configuration_ready: boolean; readiness_code: string | null; readiness_reasons: string[]; profiles: string[]; target_types: string[]; hostname_targets_supported: boolean }>('/api/integrations/nmap/status'),
+  nmapProfiles: () => request<{ profiles: Array<{ name: string; description: string; max_ports: number; external_operations: boolean }> }>('/api/nmap/profiles'),
+  nmapScan: (body: { target: string; profile: string; ports: number[]; authorization_confirmed: boolean }) => request<{ id: string; result: NmapScanResult }>('/api/nmap/scans', { method: 'POST', body: JSON.stringify(body) }),
   nucleiStatus: () => request<{ integration: string; enabled: boolean; configuration_ready: boolean; readiness_code: string | null; profiles: Array<{ id: string; name: string; description: string }>; approved_templates: string[]; target_types: string[] }>('/api/integrations/nuclei/status'),
-  nmapProfiles: (org: string, engagement: string) => request<{ enabled: boolean; profiles: Array<{ name: string; description: string; max_ports: number; external_operations: boolean }> }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/nmap/profiles`),
-  startNmapExecution: (org: string, engagement: string, body: { asset_id: string; profile: string; ports: number[]; approval_id?: string; idempotency_key: string }) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/nmap/executions`, { method: 'POST', body: JSON.stringify(body) }),
-  nmapResult: (org: string, engagement: string, jobId: string) => request<{ result: NmapScanResult }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/nmap/executions/${encodeURIComponent(jobId)}/result`),
-  nucleiProfiles: (org: string, engagement: string) => request<{ enabled: boolean; profiles: Array<{ id: string; name: string; description: string }>; approved_templates: string[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/nuclei/profiles`),
-  governedExecution: (org: string, engagement: string, id: string) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/executions/${encodeURIComponent(id)}`),
-  governedExecutionProvenance: (org: string, engagement: string, id: string) => request<ExecutionProvenance>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/executions/${encodeURIComponent(id)}/provenance`),
-  cancelGovernedExecution: (org: string, engagement: string, id: string) => request<ExecutionJob & { cancellation_outcome: 'requested' | 'completed'; idempotent: boolean }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/executions/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' }),
-  executionQuota: (org: string, engagement: string) => request<ExecutionQuota>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/executions/quota`),
-  executionResourceDiagnostics: () => request<GlobalExecutionDiagnostics>('/api/diagnostics/execution-resources'),
-  malwareEvidence: (org: string, engagement: string) => request<{ items: MalwareEvidence[] }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/malware-evidence`),
-  registerMalwareEvidence: (org: string, engagement: string, body: { source_registry_id: string; classification?: string }) => request<MalwareEvidence>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/malware-evidence`, { method: 'POST', body: JSON.stringify(body) }),
-  startGovernedMalwareTriage: (org: string, engagement: string, asset_id: string, idempotency_key: string) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/malware-evidence/${encodeURIComponent(asset_id)}/executions`, { method: 'POST', body: JSON.stringify({ idempotency_key }) }),
-  holdMalwareEvidence: (org: string, engagement: string, asset_id: string, reason: string) => request<void>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/malware-evidence/${encodeURIComponent(asset_id)}/hold`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  deleteMalwareEvidence: (org: string, engagement: string, asset_id: string) => request<void>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/malware-evidence/${encodeURIComponent(asset_id)}`, { method: 'DELETE' }),
-  startGovernedChainImport: (org: string, engagement: string, body: { asset_id: string; chain: string; seed: string; depth: number; idempotency_key: string }) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/chain-traces/imports`, { method: 'POST', body: JSON.stringify(body) }),
-  startGovernedChainProviderLookup: (org: string, engagement: string, body: { asset_id: string; approval_id: string; idempotency_key: string }) => request<ExecutionJob>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/chain-traces/provider-lookups`, { method: 'POST', body: JSON.stringify(body) }),
-  engagementAudit: (org: string, engagement: string) => request<{ items: Array<{ action: string; decision: string | null; reason_code: string | null; occurred_at: string }> }>(`/api/organizations/${encodeURIComponent(org)}/engagements/${encodeURIComponent(engagement)}/audit`),
   dashboardScores: () => request<ModuleScore[]>('/api/dashboard/scores'),
   alerts: (includeResolved = false) => request<DashboardAlert[]>(`/api/alerts?limit=100&include_resolved=${includeResolved}`),
   acknowledgeAlert: (id: string) => request<DashboardAlert>(`/api/alerts/${encodeURIComponent(id)}/acknowledge`, { method: 'POST', body: '{}' }),
@@ -147,30 +92,12 @@ export const api = {
   chainExportUrl: (id: string, fmt: string) => `/api/chain/traces/${encodeURIComponent(id)}/export/${encodeURIComponent(fmt)}`,
   session: () => request<{ authenticated: boolean; email_masked: string | null; signup_available: boolean }>('/api/auth/session'),
   currentUser: () => request<{ id: string; email_normalized: string; display_name: string; status: string; created_at: string }>('/api/auth/me'),
-  organizations: () => request<{ items: Organization[] }>('/api/organizations'),
-  createOrganization: (name: string, slug: string) => request<Organization>('/api/organizations', { method: 'POST', body: JSON.stringify({ name, slug }) }),
-  organizationClients: (id: string) => request<{ items: Client[] }>(`/api/organizations/${encodeURIComponent(id)}/clients`),
-  createOrganizationClient: (id: string, name: string, description: string) => request<Client>(`/api/organizations/${encodeURIComponent(id)}/clients`, { method: 'POST', body: JSON.stringify({ name, description }) }),
-  organizationMembers: (id: string) => request<{ items: OrganizationMember[] }>(`/api/organizations/${encodeURIComponent(id)}/members`),
-  addOrganizationMember: (id: string, user_id: string, role: string) => request<OrganizationMember>(`/api/organizations/${encodeURIComponent(id)}/members`, { method: 'POST', body: JSON.stringify({ user_id, role }) }),
-  updateOrganizationMember: (id: string, user_id: string, changes: { role?: string; status?: string }) => request<OrganizationMember>(`/api/organizations/${encodeURIComponent(id)}/members/${encodeURIComponent(user_id)}`, { method: 'PATCH', body: JSON.stringify(changes) }),
-  organizationInvitations: (id: string) => request<{ items: OrganizationInvitation[] }>(`/api/organizations/${encodeURIComponent(id)}/invitations`),
-  createOrganizationInvitation: (id: string, email: string, role: string) => request<OrganizationInvitation>(`/api/organizations/${encodeURIComponent(id)}/invitations`, { method: 'POST', body: JSON.stringify({ email, role }) }),
-  revokeOrganizationInvitation: (id: string, invitationId: string) => request<{ status: string }>(`/api/organizations/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}/revoke`, { method: 'POST', body: '{}' }),
-  organizationEngagements: (id: string) => request<{ items: Engagement[] }>(`/api/organizations/${encodeURIComponent(id)}/engagements`),
-  createOrganizationEngagement: (id: string, name: string, description: string, client_id: string | null) => request<Engagement>(`/api/organizations/${encodeURIComponent(id)}/engagements`, { method: 'POST', body: JSON.stringify({ name, description, client_id }) }),
-  engagementAssignments: (organization_id: string, engagement_id: string) => request<{ items: EngagementAssignment[] }>(`/api/organizations/${encodeURIComponent(organization_id)}/engagements/${encodeURIComponent(engagement_id)}/assignments`),
-  createEngagementAssignment: (organization_id: string, engagement_id: string, user_id: string, role: string) => request<EngagementAssignment>(`/api/organizations/${encodeURIComponent(organization_id)}/engagements/${encodeURIComponent(engagement_id)}/assignments`, { method: 'POST', body: JSON.stringify({ user_id, role }) }),
-  updateEngagementAssignment: (organization_id: string, engagement_id: string, user_id: string, status: string) => request<EngagementAssignment>(`/api/organizations/${encodeURIComponent(organization_id)}/engagements/${encodeURIComponent(engagement_id)}/assignments/${encodeURIComponent(user_id)}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   csrf: () => request<{ csrf_token: string }>('/api/auth/csrf'),
   login: (email: string, password: string, totp_code?: string) => request<{ email: string; csrf_token: string }>('/api/auth/login', {
     method: 'POST', body: JSON.stringify(totp_code ? { email, password, totp_code } : { email, password }),
   }),
   signup: (email: string, password: string) => request<{ email: string; csrf_token: string }>('/api/auth/signup', {
     method: 'POST', body: JSON.stringify({ email, password }),
-  }),
-  acceptInvitation: (token: string, password?: string, display_name?: string) => request<{ email: string; csrf_token: string; organization_id: string; role: string }>('/api/auth/invitations/accept', {
-    method: 'POST', body: JSON.stringify({ token, ...(password ? { password } : {}), ...(display_name ? { display_name } : {}) }),
   }),
   changePassword: (current_password: string, new_password: string) => request<{ status: string; csrf_token: string }>('/api/auth/password/change', {
     method: 'POST', body: JSON.stringify({ current_password, new_password }),

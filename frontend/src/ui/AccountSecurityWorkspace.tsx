@@ -4,10 +4,9 @@ import type { TotpStatus } from '../types';
 
 type Props = {
   onUnauthorized: () => void;
-  onAccountChanged?: () => void;
 };
 
-export function AccountSecurityWorkspace({ onUnauthorized, onAccountChanged }: Props) {
+export function AccountSecurityWorkspace({ onUnauthorized }: Props) {
   const [me, setMe] = useState<{
     id: string;
     email_normalized: string;
@@ -214,38 +213,6 @@ export function AccountSecurityWorkspace({ onUnauthorized, onAccountChanged }: P
         )}
       </section>
 
-      <section className="panel-card" aria-label="Invitation acceptance">
-        <h2>Accept Organization Invitation</h2>
-        <p className="muted-copy">
-          Accounts are invitation-only. Enter a one-use invitation token to join an organization.
-        </p>
-        <form
-          className="form-row"
-          onSubmit={(event) =>
-            void runAction(event, async (form) => {
-              const accepted = await api.acceptInvitation(
-                String(form.get('token')),
-                String(form.get('password') ?? '') || undefined,
-                String(form.get('display_name') ?? '') || undefined
-              );
-              setCsrfToken(accepted.csrf_token);
-              setStatusMessage(`Joined organization ${accepted.organization_id} as ${accepted.role}.`);
-              onAccountChanged?.();
-            })
-          }
-        >
-          <label>
-            Invitation token <input name="token" required />
-          </label>
-          <label>
-            Display name (new account) <input name="display_name" />
-          </label>
-          <label>
-            Password (new account, min 16 chars) <input name="password" type="password" />
-          </label>
-          <button disabled={busy}>Accept invitation</button>
-        </form>
-      </section>
     </div>
   );
 }
