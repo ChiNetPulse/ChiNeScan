@@ -257,12 +257,11 @@ def build_report(
                 raise OSError("database is not present")
             if not os.access(db_path, os.W_OK) or not os.access(db_path.parent, os.W_OK):
                 raise PermissionError("database write access is unavailable")
-            with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as connection:
+            with sqlite3.connect(
+                db_path.as_uri() + "?mode=ro&immutable=1", uri=True
+            ) as connection:
                 connection.execute("BEGIN")
                 connection.execute("SELECT 1").fetchone()
-                connection.execute("CREATE TEMP TABLE chinescan_diagnostics_probe (value INTEGER)")
-                connection.execute("INSERT INTO chinescan_diagnostics_probe VALUES (1)")
-                connection.execute("DELETE FROM chinescan_diagnostics_probe")
                 counts = {}
                 for kind in (
                     "project",
