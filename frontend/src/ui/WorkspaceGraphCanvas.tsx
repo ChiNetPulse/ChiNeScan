@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { GraphEdge, GraphNode } from './graph-data';
-import { isSceneFrameDue, shouldReduceSceneQuality } from './scene-performance';
+import { isSceneFrameDue } from './scene-performance';
 
 type Props = {
   nodes: GraphNode[];
@@ -10,9 +10,20 @@ type Props = {
   zoomLevel: number;
   onZoomChange: (zoom: number) => void;
   motionMode: 'full' | 'reduced' | 'off';
+  performanceMode?: 'auto' | 'high' | 'low';
   onSelectNode: (node: GraphNode) => void;
   onHoverNode: (node: GraphNode | null) => void;
+  onWeakDeviceFallback?: () => void;
 };
+
+export function limitGraphScene(nodes: GraphNode[], edges: GraphEdge[], limit = 500): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  if (nodes.length <= limit) return { nodes, edges };
+  const anchors = nodes.filter((node) => node.kind === 'hub' || node.kind === 'module');
+  const leaves = nodes.filter((node) => node.kind !== 'hub' && node.kind !== 'module');
+  const visible = [...anchors, ...leaves.slice(0, Math.max(0, limit - anchors.length))];
+  const ids = new Set(visible.map((node) => node.id));
+  return { nodes: visible, edges: edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)) };
+}
 
 function createGlowTexture(inner: string, mid: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -45,8 +56,10 @@ export function WorkspaceGraphCanvas({
   zoomLevel,
   onZoomChange,
   motionMode,
+  performanceMode = 'auto',
   onSelectNode,
   onHoverNode,
+  onWeakDeviceFallback,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const zoomRef = useRef(zoomLevel);
@@ -57,13 +70,15 @@ export function WorkspaceGraphCanvas({
   hoverRef.current = onHoverNode;
   const zoomChangeRef = useRef(onZoomChange);
   zoomChangeRef.current = onZoomChange;
+  const fallbackRef = useRef(onWeakDeviceFallback);
+  fallbackRef.current = onWeakDeviceFallback;
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host || motionMode === 'off') return;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
     } catch {
       host.classList.add('webgl-unavailable');
       return;
@@ -71,7 +86,8 @@ export function WorkspaceGraphCanvas({
 
     const width = Math.max(320, host.clientWidth || 640);
     const height = Math.max(280, host.clientHeight || 420);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    const qualityDpr = performanceMode === 'high' ? 1.5 : performanceMode === 'low' ? 0.85 : Math.min(window.devicePixelRatio || 1, 1.25);
+    renderer.setPixelRatio(qualityDpr);
     renderer.setSize(width, height);
     renderer.setClearColor(0x050d12, 0);
     host.append(renderer.domElement);
@@ -83,6 +99,11 @@ export function WorkspaceGraphCanvas({
 
     const graphGroup = new THREE.Group();
     scene.add(graphGroup);
+    const sceneData = limitGraphScene(nodes, edges);
+    const renderNodes = sceneData.nodes;
+    const renderEdges = sceneData.edges;
+    host.dataset.nodeCount = String(renderNodes.length);
+    host.dataset.aggregated = String(nodes.length > renderNodes.length);
 
     // Subtle ambient particle dust in the teal void
     const dustPoints: THREE.Vector3[] = [];
@@ -99,16 +120,16 @@ export function WorkspaceGraphCanvas({
     graphGroup.add(dust);
 
     const nodeMap = new Map<string, GraphNode>();
-    for (const n of nodes) nodeMap.set(n.id, n);
+    for (const n of renderNodes) nodeMap.set(n.id, n);
 
     // Edges: luminous gold/cream spokes from hub, cool violet/teal branches
     const spokePositions: number[] = [];
     const spokeColors: number[] = [];
     const branchPositions: number[] = [];
     const branchColors: number[] = [];
-    const spokeEdgeRefs: Array<{ edge: (typeof edges)[number]; vertex: number }> = [];
-    const branchEdgeRefs: Array<{ edge: (typeof edges)[number]; vertex: number }> = [];
-    for (const edge of edges) {
+    const spokeEdgeRefs: Array<{ edge: (typeof edges)[number]; vertex: number; base: THREE.Color; geometry: THREE.BufferGeometry | null }> = [];
+    const branchEdgeRefs: Array<{ edge: (typeof edges)[number]; vertex: number; base: THREE.Color; geometry: THREE.BufferGeometry | null }> = [];
+    for (const edge of renderEdges) {
       const src = nodeMap.get(edge.source);
       const dst = nodeMap.get(edge.target);
       if (!src || !dst) continue;
@@ -118,7 +139,7 @@ export function WorkspaceGraphCanvas({
       const color = new THREE.Color(edge.severity === 'critical' ? 0xff4d6d : edge.kind === 'spoke' ? 0xf7d794 : 0x67e8f9);
       targetColors.push(color.r, color.g, color.b, color.r, color.g, color.b);
       const refs = edge.kind === 'spoke' ? spokeEdgeRefs : branchEdgeRefs;
-      refs.push({ edge, vertex: refs.length * 2 });
+      refs.push({ edge, vertex: refs.length * 2, base: color.clone(), geometry: null });
     }
     let spokeGeometry: THREE.BufferGeometry | null = null;
     let branchGeometry: THREE.BufferGeometry | null = null;
@@ -134,20 +155,35 @@ export function WorkspaceGraphCanvas({
       branchGeometry.setAttribute('color', new THREE.Float32BufferAttribute(branchColors, 3));
       graphGroup.add(new THREE.LineSegments(branchGeometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42 })));
     }
+    spokeEdgeRefs.forEach((ref) => { ref.geometry = spokeGeometry; });
+    branchEdgeRefs.forEach((ref) => { ref.geometry = branchGeometry; });
+    const edgesByNode = new Map<string, typeof spokeEdgeRefs>();
+    for (const ref of [...spokeEdgeRefs, ...branchEdgeRefs]) {
+      for (const id of [ref.edge.source, ref.edge.target]) edgesByNode.set(id, [...(edgesByNode.get(id) ?? []), ref]);
+    }
+    let activeEdgeRefs: typeof spokeEdgeRefs = [];
     const updateEdgeHighlight = (hoveredId: string | null) => {
-      const apply = (geometry: THREE.BufferGeometry | null, refs: typeof spokeEdgeRefs, base: number) => {
-        const attribute = geometry?.getAttribute('color') as THREE.BufferAttribute | undefined;
-        if (!attribute) return;
-        refs.forEach(({ edge, vertex }) => {
-          const active = hoveredId !== null && (edge.source === hoveredId || edge.target === hoveredId);
-          const color = new THREE.Color(active ? 0xffefbd : edge.severity === 'critical' ? 0xff4d6d : base);
-          attribute.setXYZ(vertex, color.r, color.g, color.b);
-          attribute.setXYZ(vertex + 1, color.r, color.g, color.b);
-        });
+      const touched = new Set<THREE.BufferGeometry>();
+      for (const ref of activeEdgeRefs) {
+        const attribute = ref.geometry?.getAttribute('color') as THREE.BufferAttribute | undefined;
+        if (!attribute || !ref.geometry) continue;
+        attribute.setXYZ(ref.vertex, ref.base.r, ref.base.g, ref.base.b);
+        attribute.setXYZ(ref.vertex + 1, ref.base.r, ref.base.g, ref.base.b);
+        touched.add(ref.geometry);
+      }
+      activeEdgeRefs = hoveredId ? edgesByNode.get(hoveredId) ?? [] : [];
+      const highlight = new THREE.Color(0xffefbd);
+      for (const ref of activeEdgeRefs) {
+        const attribute = ref.geometry?.getAttribute('color') as THREE.BufferAttribute | undefined;
+        if (!attribute || !ref.geometry) continue;
+        attribute.setXYZ(ref.vertex, highlight.r, highlight.g, highlight.b);
+        attribute.setXYZ(ref.vertex + 1, highlight.r, highlight.g, highlight.b);
+        touched.add(ref.geometry);
+      }
+      for (const geometry of touched) {
+        const attribute = geometry.getAttribute('color') as THREE.BufferAttribute;
         attribute.needsUpdate = true;
-      };
-      apply(spokeGeometry, spokeEdgeRefs, 0xf7d794);
-      apply(branchGeometry, branchEdgeRefs, 0x67e8f9);
+      }
     };
 
     // Hub nebula halo
@@ -159,24 +195,22 @@ export function WorkspaceGraphCanvas({
     graphGroup.add(haloSprite);
 
     // Interactive node meshes
-    const sphereGeom = new THREE.SphereGeometry(1, 24, 18);
+    const sphereGeom = new THREE.SphereGeometry(1, 12, 8);
     const nodeCloud = new THREE.InstancedMesh(
       sphereGeom,
       // instanceColor supplies the per-node colors. vertexColors would also
       // require a geometry color attribute and multiplies these colors by black.
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
-      nodes.length,
+      renderNodes.length,
     );
     const meshToNode = new Map<number, GraphNode>();
     const dummy = new THREE.Object3D();
-    const nodeRadii: number[] = [];
     const glowPositions: number[] = [];
     const glowColors: number[] = [];
-    nodes.forEach((node, index) => {
+    renderNodes.forEach((node, index) => {
       const isSelected = node.id === selectedNodeId;
       const radius = node.kind === 'hub' ? 0.28 : node.kind === 'module' ? 0.16 : 0.095;
-      nodeRadii.push(radius);
-      dummy.position.set(0, 0, 0);
+      dummy.position.set(node.x, node.y, node.z);
       dummy.scale.setScalar(isSelected ? radius * 1.3 : radius);
       dummy.updateMatrix();
       nodeCloud.setMatrixAt(index, dummy.matrix);
@@ -189,9 +223,11 @@ export function WorkspaceGraphCanvas({
     nodeCloud.instanceMatrix.needsUpdate = true;
     if (nodeCloud.instanceColor) nodeCloud.instanceColor.needsUpdate = true;
     graphGroup.add(nodeCloud);
+    if (performanceMode === 'low') nodeCloud.count = Math.max(1, Math.ceil(renderNodes.length * 0.45));
     const nodeGlowGeometry = new THREE.BufferGeometry();
     nodeGlowGeometry.setAttribute('position', new THREE.Float32BufferAttribute(glowPositions, 3));
     nodeGlowGeometry.setAttribute('color', new THREE.Float32BufferAttribute(glowColors, 3));
+    if (performanceMode === 'low') nodeGlowGeometry.setDrawRange(0, Math.max(1, Math.ceil(renderNodes.length * 0.45)));
     const nodeGlow = new THREE.Points(nodeGlowGeometry, new THREE.PointsMaterial({
       map: createGlowTexture('rgba(255,255,255,.9)', 'rgba(125,211,252,.3)'),
       size: 0.72,
@@ -220,6 +256,7 @@ export function WorkspaceGraphCanvas({
     const activePointers = new Map<number, { x: number; y: number }>();
     let pinchDistance = 0;
     let highlightedNodeId: string | null = null;
+    let hoveredNodeId: string | null = null;
     let cameraTarget = new THREE.Vector3(0, 0, 0);
     const onPointerDown = (event: PointerEvent) => {
       activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -264,7 +301,10 @@ export function WorkspaceGraphCanvas({
         updateEdgeHighlight(highlightedNodeId);
       }
       renderer.domElement.style.cursor = dragging ? 'grabbing' : hitNode ? 'pointer' : 'grab';
-      hoverRef.current(hitNode);
+      if ((hitNode?.id ?? null) !== hoveredNodeId) {
+        hoveredNodeId = hitNode?.id ?? null;
+        hoverRef.current(hitNode);
+      }
     };
     const onPointerUp = (event: PointerEvent) => {
       activePointers.delete(event.pointerId);
@@ -273,6 +313,7 @@ export function WorkspaceGraphCanvas({
     };
     const onPointerLeave = () => {
       highlightedNodeId = null;
+      hoveredNodeId = null;
       updateEdgeHighlight(null);
       hoverRef.current(null);
     };
@@ -317,7 +358,9 @@ export function WorkspaceGraphCanvas({
     let sampleStart = introStart;
     let sampleFrames = 0;
     let lowFpsSince = 0;
-    let qualityReduced = false;
+    let highFpsSince = 0;
+    let lowQualitySince = 0;
+    let qualityReduced = performanceMode === 'low';
     let disposed = false;
     const render = (now: number) => {
       if (disposed) return;
@@ -329,35 +372,38 @@ export function WorkspaceGraphCanvas({
       if (now - sampleStart >= 1000) {
         const fps = (sampleFrames * 1000) / (now - sampleStart);
         host.dataset.fps = String(Math.round(fps));
-        if (fps < 40) lowFpsSince ||= now;
+        if (performanceMode === 'auto' && fps < 45) lowFpsSince ||= now;
         else lowFpsSince = 0;
-        if (!qualityReduced && lowFpsSince && shouldReduceSceneQuality(fps, lowFpsSince, now)) {
-          qualityReduced = true;
-          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.85));
+        if (performanceMode === 'auto' && fps > 58) highFpsSince ||= now;
+        else highFpsSince = 0;
+        const lowerQuality = performanceMode === 'auto' && !qualityReduced && lowFpsSince && now - lowFpsSince > 1800;
+        const restoreQuality = performanceMode === 'auto' && qualityReduced && highFpsSince && now - highFpsSince > 8000;
+        if (lowerQuality || restoreQuality) {
+          qualityReduced = Boolean(lowerQuality);
+          renderer.setPixelRatio(qualityReduced ? Math.min(qualityDpr, 0.65) : qualityDpr);
           renderer.setSize(host.clientWidth, host.clientHeight);
-          nodeCloud.count = Math.max(1, Math.ceil(nodes.length * 0.65));
-          if (dust.material instanceof THREE.PointsMaterial) dust.material.opacity = 0.12;
+          nodeCloud.count = qualityReduced ? Math.max(1, Math.ceil(renderNodes.length * 0.45)) : renderNodes.length;
+          nodeGlowGeometry.setDrawRange(0, qualityReduced ? Math.max(1, Math.ceil(renderNodes.length * 0.45)) : renderNodes.length);
+          if (dust.material instanceof THREE.PointsMaterial) dust.material.opacity = qualityReduced ? 0.12 : 0.35;
+          lowFpsSince = 0;
+          highFpsSince = 0;
         }
-        host.dataset.quality = qualityReduced ? 'reduced' : 'full';
+        host.dataset.quality = performanceMode === 'low' || qualityReduced ? 'reduced' : performanceMode === 'high' ? 'high' : 'auto';
+        if (performanceMode === 'auto' && qualityReduced && fps < 45) lowQualitySince ||= now;
+        else lowQualitySince = 0;
+        if (lowQualitySince && now - lowQualitySince > 4000) {
+          host.dataset.fallback = 'list';
+          fallbackRef.current?.();
+          return;
+        }
         sampleStart = now;
         sampleFrames = 0;
       }
-      const t = now * 0.00018;
+      const t = now * 0.00008;
       graphGroup.rotation.y = t;
       const introProgress = playIntro ? Math.min(1, Math.max(0, (now - introStart) / 1900)) : 1;
       const easeOut = 1 - (1 - introProgress) ** 3;
       graphGroup.scale.setScalar(Math.max(0.001, easeOut));
-      nodes.forEach((node, index) => {
-        dummy.position.set(node.x * easeOut, node.y * easeOut, node.z * easeOut);
-        const pulse = node.severity === 'critical' && motionMode === 'full' ? 1 + Math.sin(now * 0.004 + index) * 0.12 : 1;
-        dummy.scale.setScalar(nodeRadii[index]! * pulse);
-        dummy.updateMatrix();
-        nodeCloud.setMatrixAt(index, dummy.matrix);
-      });
-      nodeCloud.instanceMatrix.needsUpdate = true;
-      const glowAttribute = nodeGlowGeometry.getAttribute('position') as THREE.BufferAttribute;
-      nodes.forEach((node, index) => glowAttribute.setXYZ(index, node.x * easeOut, node.y * easeOut, node.z * easeOut));
-      glowAttribute.needsUpdate = true;
       if (introProgress >= 1) host.dataset.introComplete = 'true';
       const targetZ = 7.6 / Math.max(0.5, zoomRef.current);
       camera.position.z += (targetZ - camera.position.z) * 0.12;
@@ -407,7 +453,7 @@ export function WorkspaceGraphCanvas({
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [nodes, edges, selectedNodeId, motionMode, onZoomChange]);
+  }, [nodes, edges, selectedNodeId, motionMode, performanceMode, onZoomChange]);
 
   return <div ref={hostRef} className="graph-webgl-host" aria-hidden="true" />;
 }

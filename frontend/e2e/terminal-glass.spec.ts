@@ -13,6 +13,8 @@ test('full-screen graph shell stays keyboard operable and exposes its data as a 
   await page.getByLabel('Password').fill(fixture.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByRole('combobox', { name: 'Background animation' }).selectOption('full');
+  await page.getByRole('combobox', { name: 'Performance mode' }).selectOption('high');
+  await expect(page.locator('[data-module-label]').first()).toBeVisible();
   await expect(page.locator('.video-shell')).toHaveClass(/is-graph-home/);
   await expect(page.getByRole('region', { name: 'Interactive workspace graph' })).toBeVisible();
   await expect(page.locator('nav.video-dock')).toHaveCount(1);
@@ -72,11 +74,23 @@ test('full-screen graph shell stays keyboard operable and exposes its data as a 
   await page.screenshot({ path: 'test-results/workspace-graph-home.png', fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.graph-command-bar')).toBeVisible();
-  await expect(page.locator('nav.video-dock')).toBeVisible();
+  await expect(page.locator('.mobile-overview-lite')).toBeVisible();
+  await expect(page.locator('.graph-toolbar')).toHaveCount(0);
+  await expect(page.locator('.graph-webgl-host')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByRole('button', { name: 'List view' }).click();
-  await expect(page.getByRole('table', { name: 'All stored scans, findings, and cases' })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: '../docs/reference/qa/stage6-mobile-list.png', fullPage: false });
+  await page.screenshot({ path: '../docs/reference/qa/stage7-phone-overview-lite-390x844.png', fullPage: false });
+  await page.getByRole('button', { name: 'Open navigation menu' }).click();
+  const drawer = page.getByRole('navigation', { name: 'Workspace navigation' });
+  await expect(drawer).toBeVisible();
+  const drawerBox = await drawer.boundingBox();
+  const headerBox = await page.locator('.mobile-lite-header').boundingBox();
+  expect(drawerBox && headerBox && drawerBox.y >= headerBox.y + headerBox.height).toBe(true);
+  await drawer.getByRole('button', { name: 'Network Scanner' }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Desktop workspace' })).toBeVisible();
+  await page.screenshot({ path: '../docs/reference/qa/stage7-phone-desktop-notice-390x844.png', fullPage: false });
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await page.getByRole('button', { name: 'Open navigation menu' }).click();
+  await page.getByRole('button', { name: 'Account security', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: /account profile & status/i })).toBeVisible();
 });

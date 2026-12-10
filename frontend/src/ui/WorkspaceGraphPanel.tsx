@@ -1,14 +1,16 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { apiRequest } from '../api';
 import type { CaseSummary, DashboardAlert, Finding, ModuleScore, Overview, Scan } from '../types';
 import { buildWorkspaceGraph, type GraphLayoutMode, type GraphNode } from './graph-data';
 import { LiquidGlass } from './LiquidGlass';
+import { layoutModuleLabelBoxes, type LabelBox } from './graph-label-layout';
 
 const WorkspaceGraphCanvas = lazy(() =>
   import('./WorkspaceGraphCanvas').then((m) => ({ default: m.WorkspaceGraphCanvas })),
 );
 
 type Props = {
+  decorative?: boolean;
   initialModuleName?: string;
   overview: Overview;
   scans: Scan[];
@@ -17,6 +19,7 @@ type Props = {
   scores: ModuleScore[];
   alerts: DashboardAlert[];
   motionMode: 'full' | 'reduced' | 'off';
+  performanceMode?: 'auto' | 'high' | 'low';
   onOpenScan: (scanId: string) => void;
   onOpenFinding: (findingId: string) => void;
   onOpenCase: (caseId: string) => void;
@@ -35,18 +38,23 @@ type SelectedRecord =
   | { kind: 'report'; item: Scan };
 type ReportFormat = 'markdown' | 'html' | 'json' | 'csv' | 'sarif';
 
-function detectWebGL(): boolean {
+function detectWebGL(): { available: boolean; software: boolean } {
   try {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    if (!ctx) return { available: false, software: false };
+    const debugInfo = ctx.getExtension('WEBGL_debug_renderer_info');
+    const renderer = debugInfo ? String(ctx.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : '';
+    const software = /swiftshader|llvmpipe|software rasterizer|software renderer/i.test(renderer);
     ctx?.getExtension('WEBGL_lose_context')?.loseContext();
-    return ctx !== null;
+    return { available: true, software };
   } catch {
-    return false;
+    return { available: false, software: false };
   }
 }
 
 export function WorkspaceGraphPanel({
+  decorative = false,
   initialModuleName,
   overview,
   scans,
@@ -55,6 +63,7 @@ export function WorkspaceGraphPanel({
   scores,
   alerts,
   motionMode,
+  performanceMode = 'auto',
   onOpenScan,
   onOpenFinding,
   onOpenCase,
@@ -74,8 +83,12 @@ export function WorkspaceGraphPanel({
   const [selectedRecord, setSelectedRecord] = useState<SelectedRecord | null>(null);
   const [exportingReport, setExportingReport] = useState<ReportFormat | null>(null);
   const [exportError, setExportError] = useState('');
-  const [webglReady] = useState(() => detectWebGL());
-  const [listView, setListView] = useState(false);
+  const [webglSupport] = useState(detectWebGL);
+  const webglReady = webglSupport.available;
+  const [listView, setListView] = useState(() => !decorative && performanceMode === 'auto' && webglSupport.software);
+  const nodeListRef = useRef<HTMLDivElement | null>(null);
+  const [moduleLabelBoxes, setModuleLabelBoxes] = useState<Record<string, LabelBox>>({});
+  const [forcePositions, setForcePositions] = useState<Record<string, { x: number; y: number; z: number }>>({});
 
   const graph = useMemo(
     () =>
@@ -87,6 +100,65 @@ export function WorkspaceGraphPanel({
       }, { scans, findings, cases }),
     [overview, scans, findings, cases, scores, alerts, layout, moduleFilter, severityFilter, maxDays],
   );
+
+  useEffect(() => {
+    setForcePositions({});
+    if (layout !== 'force' || typeof Worker === 'undefined' || graph.nodes.length < 32) return;
+    const worker = new Worker(new URL('./graph-layout.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<Array<{ id: string; x: number; y: number; z: number }>>) => {
+      setForcePositions(Object.fromEntries(event.data.map(({ id, x, y, z }) => [id, { x, y, z }])));
+    };
+    worker.postMessage({ nodes: graph.nodes, edges: graph.edges });
+    return () => worker.terminate();
+  }, [graph.nodes, graph.edges, layout]);
+
+  const displayNodes = useMemo(
+    () => Object.keys(forcePositions).length ? graph.nodes.map((node) => ({ ...node, ...forcePositions[node.id] })) : graph.nodes,
+    [graph.nodes, forcePositions],
+  );
+
+  useLayoutEffect(() => {
+    const host = nodeListRef.current;
+    if (!host || selectedModuleName || listView) return;
+    const calculate = () => {
+      const bounds = host.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const labelInputs = graph.modules.flatMap((mod) => {
+        const element = [...host.querySelectorAll<HTMLElement>('[data-module-label]')].find((candidate) => candidate.dataset.moduleLabel === mod.name);
+        const node = displayNodes.find((candidate) => candidate.kind === 'module' && candidate.moduleName === mod.name);
+        if (!element || !node) return [];
+        return [{
+          id: mod.name,
+          x: bounds.width * (0.5 + node.x * 0.1),
+          y: bounds.height * (0.46 + node.z * 0.09),
+          width: element.offsetWidth,
+          height: element.offsetHeight,
+        }];
+      });
+      const hubElement = host.querySelector<HTMLElement>('.graph-hub-label');
+      const hubRect = hubElement?.getBoundingClientRect();
+      if (!hubRect) return;
+      const hub = { x: hubRect.left - bounds.left, y: hubRect.top - bounds.top, width: hubRect.width, height: hubRect.height };
+      const obstacles = ['.graph-toolbar', '.graph-scrubber', '.graph-legend', '.graph-command-bar'].flatMap((selector) => {
+        const element = host.closest('.graph-stage')?.querySelector<HTMLElement>(selector);
+        const rect = element?.getBoundingClientRect();
+        return rect ? [{ x: rect.left - bounds.left, y: rect.top - bounds.top, width: rect.width, height: rect.height }] : [];
+      });
+      const boxes = layoutModuleLabelBoxes({ width: bounds.width, height: bounds.height, labels: labelInputs, hub, obstacles });
+      setModuleLabelBoxes(Object.fromEntries(boxes.map((box) => [box.id, box])));
+    };
+    calculate();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(calculate);
+    observer?.observe(host);
+    window.addEventListener('resize', calculate);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', calculate); };
+  }, [graph.modules, displayNodes, selectedModuleName, listView]);
+
+  useEffect(() => {
+    if (decorative) setListView(false);
+    else if (performanceMode === 'high' && webglSupport.available) setListView(false);
+    else if (performanceMode === 'auto' && webglSupport.software) setListView(true);
+  }, [decorative, performanceMode, webglSupport]);
 
   const selectedModule = useMemo(
     () => graph.modules.find((m) => m.name === selectedModuleName) ?? null,
@@ -304,14 +376,16 @@ export function WorkspaceGraphPanel({
           {webglReady && motionMode !== 'off' ? (
             <Suspense fallback={<div className="skeleton-card" />}>
               <WorkspaceGraphCanvas
-                nodes={graph.nodes}
+                nodes={displayNodes}
                 edges={graph.edges}
                 selectedNodeId={null}
                 zoomLevel={zoom}
                 onZoomChange={setZoom}
                 motionMode={motionMode}
+                performanceMode={performanceMode}
                 onSelectNode={handleSelectNode}
                 onHoverNode={setHoveredNode}
+                onWeakDeviceFallback={decorative ? undefined : () => setListView(true)}
               />
             </Suspense>
           ) : (
@@ -320,19 +394,28 @@ export function WorkspaceGraphPanel({
             </div>
           )}
 
-            <div className="graph-node-list" aria-label="Graph module nodes">
+            <div ref={nodeListRef} className="graph-node-list" aria-label="Graph module nodes">
+              <svg className="graph-label-leaders" aria-hidden="true">
+                {Object.values(moduleLabelBoxes).filter((box) => box.moved).map((box) => (
+                  <line key={box.id} x1={box.anchorX} y1={box.anchorY} x2={box.x + box.width / 2} y2={box.y + box.height / 2}/>
+                ))}
+              </svg>
               <button type="button" className="graph-hub-label" onClick={() => { setSelectedModuleName(null); setSelectedCategory(null); setSelectedRecord(null); }}>
                 <strong>ChiNeScan</strong><small>{overview.scan_count} scans · {overview.finding_count} findings</small>
               </button>
               {graph.modules.map((mod) => {
-                const graphNode = graph.nodes.find((node) => node.kind === 'module' && node.moduleName === mod.name);
+                const graphNode = displayNodes.find((node) => node.kind === 'module' && node.moduleName === mod.name);
                 return (
               <button
                 key={mod.name}
                 type="button"
                 data-glass
+                  data-module-label={mod.name}
                   className={`graph-node-pill graph-node-label ${mod.criticalCount > 0 ? 'is-critical' : ''}`}
-                  style={graphNode ? { left: `calc(50% + ${graphNode.x * 10}%)`, top: `calc(46% + ${graphNode.z * 9}%)` } : undefined}
+                  style={graphNode ? moduleLabelBoxes[mod.name]
+                    ? { left: moduleLabelBoxes[mod.name]!.x, top: moduleLabelBoxes[mod.name]!.y, transform: 'none' }
+                    : { left: `calc(50% + ${graphNode.x * 10}%)`, top: `calc(46% + ${graphNode.z * 9}%)` }
+                    : undefined}
                 onClick={() => {
                   setSelectedModuleName(mod.name);
                   setSelectedCategory(null);
@@ -352,12 +435,13 @@ export function WorkspaceGraphPanel({
           {webglReady && motionMode !== 'off' && <div className="graph-transition-underlay" aria-hidden="true">
             <Suspense fallback={null}>
               <WorkspaceGraphCanvas
-                nodes={graph.nodes}
+                nodes={displayNodes}
                 edges={graph.edges}
                 selectedNodeId={`module:${selectedModule.section}`}
                 zoomLevel={zoom}
                 onZoomChange={() => {}}
                 motionMode={motionMode}
+                performanceMode={performanceMode}
                 onSelectNode={() => {}}
                 onHoverNode={() => {}}
               />
@@ -487,7 +571,7 @@ export function WorkspaceGraphPanel({
         <section className="scene-list-view" aria-label="Workspace graph data list">
           <h2>Workspace nodes</h2>
           <p>Showing real nodes returned by the authenticated workspace APIs.</p>
-          <div className="table-scroll"><table><caption className="scene-sr-only">Workspace graph nodes and their record counts</caption><thead><tr><th scope="col">Node</th><th scope="col">Type</th><th scope="col">Count</th></tr></thead><tbody>{graph.nodes.map((node) => <tr key={node.id}><td><button type="button" className="scene-list-entry" onClick={() => handleSelectNode(node)}><span className={`scene-list-dot ${node.kind} ${node.severity ?? ''}`} aria-hidden="true"/><span>{node.label}</span></button></td><td>{node.kind}</td><td>{node.count ?? '—'}</td></tr>)}</tbody></table></div>
+          <div className="table-scroll"><table><caption className="scene-sr-only">Workspace graph nodes and their record counts</caption><thead><tr><th scope="col">Node</th><th scope="col">Type</th><th scope="col">Count</th></tr></thead><tbody>{displayNodes.map((node) => <tr key={node.id}><td><button type="button" className="scene-list-entry" onClick={() => handleSelectNode(node)}><span className={`scene-list-dot ${node.kind} ${node.severity ?? ''}`} aria-hidden="true"/><span>{node.label}</span></button></td><td>{node.kind}</td><td>{node.count ?? '—'}</td></tr>)}</tbody></table></div>
           <h3 className="graph-list-heading">All stored workspace records</h3>
           <p className="graph-list-note">Complete authenticated API results are listed here, including records omitted from the 3D view when its visible-node budget is reached.</p>
           <div className="table-scroll"><table><caption className="scene-sr-only">All stored scans, findings, and cases</caption><thead><tr><th scope="col">Record</th><th scope="col">Type</th><th scope="col">State</th></tr></thead><tbody>

@@ -151,9 +151,26 @@ export function App() {
     }
     catch { return 'full'; }
   });
+  const [performanceMode, setPerformanceMode] = useState<'auto' | 'high' | 'low'>(() => {
+    try {
+      const saved = window.localStorage.getItem('chinescan-performance-mode');
+      return saved === 'high' || saved === 'low' ? saved : 'auto';
+    } catch { return 'auto'; }
+  });
   const [sidebarExpanded, setSidebarExpanded] = useState(() => window.innerWidth > 700);
   const [sidebarQuery, setSidebarQuery] = useState('');
-  useGlassTracking();
+  const [isPhone, setIsPhone] = useState(isPhoneViewport);
+  const [mobileGateOpen, setMobileGateOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  useGlassTracking(!isPhone);
+
+  useEffect(() => {
+    const updateViewport = () => setIsPhone(isPhoneViewport());
+    window.addEventListener('resize', updateViewport);
+    const pointer = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+    pointer?.addEventListener('change', updateViewport);
+    return () => { window.removeEventListener('resize', updateViewport); pointer?.removeEventListener('change', updateViewport); };
+  }, []);
 
   const signOut = useCallback(() => {
     setCsrfToken(''); setEmail(''); setOverview(null); setScanPage(null); setFindingPage(null);
@@ -221,6 +238,11 @@ export function App() {
   }, [detail]);
 
   const navigateSection = useCallback((next: Section, options?: { keepDetail?: boolean }) => {
+    if (isPhone && next !== 'account' && next !== 'overview') {
+      setMobileGateOpen(true);
+      setMobileMenuOpen(false);
+      return;
+    }
     const nextPath = SECTION_PATHS[next];
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
     setSection(next);
@@ -228,9 +250,18 @@ export function App() {
     setFilter('');
     if (!options?.keepDetail) setDetail(null);
     if (next !== 'cases') setInitialCaseId('');
-  }, []);
+  }, [isPhone]);
+
+  useEffect(() => {
+    if (isPhone && section !== 'overview' && section !== 'account') navigateSection('overview');
+  }, [isPhone, section, navigateSection]);
 
   useEffect(() => { if (email) void loadSection(section, page * 20, filter); }, [email, section, page, filter, loadSection]);
+
+  useEffect(() => {
+    if (!email || !isPhone) return;
+    void api.modules().then(setModules).catch((reason: unknown) => { if (reason instanceof UnauthorizedError) signOut(); });
+  }, [email, isPhone, signOut]);
 
   useEffect(() => {
     if (!email || !['overview', 'reports'].includes(section) || !overview) return;
@@ -321,7 +352,31 @@ export function App() {
         : authPage === 'forgot-confirmed'
           ? <RecoveryInstructions onBack={() => navigateAuth('login', setAuthPage)} onReset={() => navigateAuth('reset', setAuthPage)}/>
           : <Login error={error} busy={busy} mfaRequired={mfaRequired} signupAvailable={signupAvailable} onSubmit={submitLogin} onRetry={() => window.location.reload()} onSignup={() => { navigateAuth('signup', setAuthPage); setError(''); }} onForgot={() => { navigateAuth('forgot', setAuthPage); setError(''); }} />;
-  if (loginTransition) return <LoginTransition />;
+  if (loginTransition) return <LoginTransition motionMode={isPhone ? 'off' : 'full'} />;
+
+  if (isPhone) return section === 'account'
+    ? <MobileAccountShell email={email} busy={busy} menuOpen={mobileMenuOpen} setMenuOpen={setMobileMenuOpen} onBack={() => navigateSection('overview')} onLogout={logout} onNavigate={() => { setMobileMenuOpen(false); setMobileGateOpen(true); }}>
+      <Suspense fallback={<div className="skeleton-card"/>}><AccountSecurityWorkspace onUnauthorized={signOut}/></Suspense>
+      {mobileGateOpen && <MobileDesktopNotice onClose={() => setMobileGateOpen(false)}/>}
+    </MobileAccountShell>
+    : <MobileOverviewLite
+      email={email}
+      overview={overview}
+      scans={graphScans.length ? graphScans : overview?.recent_scans ?? []}
+      scores={graphScores}
+      modules={modules}
+      findings={graphFindings}
+      menuOpen={mobileMenuOpen}
+      gateOpen={mobileGateOpen}
+      busy={busy}
+      onHome={() => navigateSection('overview')}
+      onToggleMenu={() => setMobileMenuOpen((open) => !open)}
+      onCloseMenu={() => setMobileMenuOpen(false)}
+      onAccount={() => { setMobileMenuOpen(false); navigateSection('account'); }}
+      onLogout={logout}
+      onBlockedAction={() => setMobileGateOpen(true)}
+      onCloseGate={() => setMobileGateOpen(false)}
+    />;
 
   const isGraphExperience = section === 'overview' || section === 'reports';
   const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
@@ -341,7 +396,7 @@ export function App() {
     <header className="video-topbar">
       <button type="button" className="video-brand" aria-label="ChiNeScan home" onClick={() => navigateSection('overview')}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
       <div className="video-topbar-center" aria-label="Scene controls"><span className="video-scene-state"><i/> {isGraphExperience ? 'WORKSPACE GRAPH' : title.toUpperCase()}</span><button type="button" className="video-icon-button" aria-label="Reset workspace view" onClick={() => navigateSection('overview')}>⌂</button></div>
-      <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
+      <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><label className="video-performance-toggle" title="Graph rendering quality"><span>◌</span><select aria-label="Performance mode" value={performanceMode} onChange={(event) => { const next = event.target.value as 'auto' | 'high' | 'low'; setPerformanceMode(next); try { window.localStorage.setItem('chinescan-performance-mode', next); } catch { /* Browser storage may be unavailable. */ } }}><option value="auto">Auto</option><option value="high">High</option><option value="low">Low</option></select></label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
     </header>
     <LiquidGlass tilt={false}><nav className={`video-dock liquid-sidebar ${sidebarExpanded ? 'is-expanded' : 'is-collapsed'}`} aria-label="Workspace navigation">
       <div className="liquid-sidebar-header">
@@ -370,6 +425,7 @@ export function App() {
     </nav></LiquidGlass>
     {!isGraphExperience && overview && <div className="graph-underlay" aria-hidden="true" inert>
       <WorkspaceGraphPanel
+        decorative
         overview={overview}
         scans={graphScans.length ? graphScans : overview.recent_scans}
         findings={graphFindings}
@@ -377,6 +433,7 @@ export function App() {
         scores={graphScores}
         alerts={graphAlerts}
         motionMode={backgroundMode}
+        performanceMode={performanceMode}
         onOpenScan={() => {}}
         onOpenFinding={() => {}}
         onOpenCase={() => {}}
@@ -400,6 +457,7 @@ export function App() {
               scores={graphScores}
               alerts={graphAlerts}
               motionMode={backgroundMode}
+              performanceMode={performanceMode}
               initialModuleName={section === 'reports' ? 'Vulnerability Reporter' : undefined}
               onOpenScan={(id) => setDetail({ kind: 'scan', id })}
               onOpenFinding={(id) => setDetail({ kind: 'finding', id })}
@@ -479,10 +537,11 @@ function navigateAuth(page: AuthPage, setPage: (page: AuthPage) => void) {
   window.history.pushState({}, '', path); setPage(page);
 }
 function AuthShell({ children, mode = 'login' }: { children: React.ReactNode; mode?: 'login' | 'register' }) {
-  return <div className={`login-page glass-auth-scene is-${mode}`} data-auth-mode={mode}><TerminalBackdrop mode="full"/><div className="auth-neon-slab" aria-hidden="true"><span>{mode === 'login' ? 'WELCOME BACK' : 'WELCOME'}</span></div><div className="login-orb orb-one"/><div className="login-orb orb-two"/><LiquidGlass tilt={false}><section className="login-card glass-auth-card"><div className="login-brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem brand-emblem-lg" /><span>ChiNeScan</span></div>{children}</section></LiquidGlass><footer className="login-footer">ChiNeScan <span>•</span> Local analyst console</footer></div>;
+  const phone = usePhoneViewport();
+  return <div className={`login-page glass-auth-scene is-${mode}`} data-auth-mode={mode}><TerminalBackdrop mode={phone ? 'off' : 'full'}/><div className="auth-neon-slab" aria-hidden="true"><span>{mode === 'login' ? 'WELCOME BACK' : 'WELCOME'}</span></div><div className="login-orb orb-one"/><div className="login-orb orb-two"/><LiquidGlass tilt={false}><section className="login-card glass-auth-card"><div className="login-brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem brand-emblem-lg" /><span>ChiNeScan</span></div>{children}</section></LiquidGlass><footer className="login-footer">ChiNeScan <span>•</span> Local analyst console</footer></div>;
 }
-function LoginTransition() {
-  return <div className="login-transition" aria-label="Opening ChiNeScan workstation"><TerminalBackdrop mode="full"/><div className="transition-emblem"><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong><span>LOCAL SECURITY WORKSTATION</span></div></div>;
+function LoginTransition({ motionMode = 'full' }: { motionMode?: 'full' | 'reduced' | 'off' }) {
+  return <div className="login-transition" aria-label="Opening ChiNeScan workstation"><TerminalBackdrop mode={motionMode}/><div className="transition-emblem"><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong><span>LOCAL SECURITY WORKSTATION</span></div></div>;
 }
 function AuthFooter() { return <div className="login-foot"><span>◉</span> Hosted workspace · encrypted session</div>; }
 function ForgotPassword({ busy, error, onBack, onSubmit }: { busy: boolean; error: string; onBack: () => void; onSubmit: (email: string) => void }) {
@@ -494,6 +553,102 @@ function RecoveryInstructions({ onBack, onReset }: { onBack: () => void; onReset
 function ResetPassword({ busy, error, onBack, onSuccess }: { busy: boolean; error: string; onBack: () => void; onSuccess: () => void }) {
   const [fieldError, setFieldError] = useState(''); const [complete, setComplete] = useState(false);
   return <AuthShell><div className="login-label">LOCAL ACCOUNT RECOVERY</div><h1>Reset password</h1>{complete ? <><p>Password reset. You can now sign in with the new password.</p><button className="primary-button" onClick={onSuccess}>Back to sign in</button></> : <><p>Use the one-time token from the local ChiNeScan terminal.</p><form onSubmit={async (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const email = String(form.get('email')); const token = String(form.get('token')); const password = String(form.get('password')); if (password !== String(form.get('confirm-password'))) { setFieldError('Passwords do not match.'); return; } if (password.length < 12) { setFieldError('Use at least 12 characters.'); return; } setFieldError(''); try { await api.resetPassword(email, token, password); setComplete(true); } catch { setFieldError('Reset could not be completed. Request a new local token.'); } }}><label htmlFor="reset-email">Email</label><input id="reset-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="reset-token">Reset token</label><input id="reset-token" name="token" autoComplete="off" required minLength={32} maxLength={256}/><label htmlFor="reset-password">New password</label><input id="reset-password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={1024} aria-describedby="reset-requirement"/><small id="reset-requirement">Use at least 12 characters.</small><label htmlFor="reset-confirm">Confirm password</label><input id="reset-confirm" name="confirm-password" type="password" autoComplete="new-password" required maxLength={1024} aria-invalid={fieldError === 'Passwords do not match.'} aria-describedby={fieldError === 'Passwords do not match.' ? 'reset-confirm-error' : undefined}/>{fieldError === 'Passwords do not match.' && <small id="reset-confirm-error" role="alert">{fieldError}</small>}{fieldError && fieldError !== 'Passwords do not match.' && <div className="login-error" role="alert">{fieldError}</div>}{error && <div className="login-error" role="alert">{error}</div>}<button className="primary-button" disabled={busy}>{busy ? 'Resetting…' : 'Reset password'}<span aria-hidden="true">→</span></button></form><button className="signup-link" onClick={onBack}>Back to sign in</button><AuthFooter/></>}</AuthShell>;
+}
+
+function isPhoneViewport(): boolean {
+  const width = window.innerWidth;
+  const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return width < 768 || (coarsePointer && width < 900 && window.innerHeight < 900);
+}
+
+function usePhoneViewport(): boolean {
+  const [phone, setPhone] = useState(isPhoneViewport);
+  useEffect(() => {
+    const update = () => setPhone(isPhoneViewport());
+    window.addEventListener('resize', update);
+    const pointer = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+    pointer?.addEventListener('change', update);
+    return () => { window.removeEventListener('resize', update); pointer?.removeEventListener('change', update); };
+  }, []);
+  return phone;
+}
+
+function MobileOverviewLite({
+  email, overview, scans, scores, modules, findings, menuOpen, gateOpen, busy, onHome, onToggleMenu, onCloseMenu, onAccount, onLogout, onBlockedAction, onCloseGate,
+}: {
+  email: string; overview: Overview | null; scans: Scan[]; scores: ModuleScore[]; modules: ModuleCapability[]; findings: Finding[];
+  menuOpen: boolean; gateOpen: boolean; busy: boolean; onToggleMenu: () => void; onCloseMenu: () => void; onAccount: () => void;
+  onHome: () => void; onLogout: () => void; onBlockedAction: () => void; onCloseGate: () => void;
+}) {
+  const allModules = modules.filter((item) => item.name !== 'Security Dashboard');
+  const scoreFor = (name: string) => scores.find((score) => score.module === name);
+  const recentFindings = findings.slice(0, 4);
+  const critical = overview?.findings_by_severity.critical ?? 0;
+  return <div className="mobile-overview-lite">
+    <header className="mobile-lite-header">
+      <button className="mobile-menu-trigger" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} onClick={onToggleMenu}>☰</button>
+      <button className="mobile-lite-brand" type="button" onClick={onHome}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
+      <button type="button" className="mobile-user-avatar" aria-label="Account security" onClick={onAccount}>{email.slice(0, 1).toUpperCase()}</button>
+    </header>
+    {menuOpen && <>
+      <button className="mobile-nav-scrim" aria-label="Close navigation menu" onClick={onCloseMenu}/>
+      <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">
+        <div className="mobile-nav-heading"><strong>Workspace</strong><button type="button" aria-label="Close navigation menu" onClick={onCloseMenu}>×</button></div>
+        {NAV_GROUPS.map((group) => <section key={group.label} aria-label={group.label}><h2>{group.label}</h2>{group.items.map(({ section: target, glyph, label }) => <button key={target} type="button" onClick={target === 'account' ? onAccount : target === 'overview' ? onCloseMenu : () => { onCloseMenu(); onBlockedAction(); }}><span aria-hidden="true">{glyph}</span>{label}</button>)}</section>)}
+        <div className="mobile-nav-footer"><button type="button" onClick={onAccount}>Account security</button><button type="button" onClick={onLogout} disabled={busy}>Sign out</button></div>
+      </nav>
+    </>}
+    <main className="mobile-lite-content">
+      <div className="mobile-lite-kicker">OPERATOR OVERVIEW</div><h1>Your workspace</h1>
+      <p className="mobile-lite-intro">A read-only snapshot of stored assessment activity.</p>
+      <button type="button" className="mobile-new-assessment" onClick={onBlockedAction}>＋ New Assessment</button>
+      <section className="mobile-stats-grid" aria-label="Workspace statistics">
+        {[
+          ['Stored scans', overview?.scan_count ?? '—'], ['Findings', overview?.finding_count ?? '—'], ['Critical', critical],
+          ['Active modules', allModules.filter((module) => module.status === 'available' || module.status === 'partial').length || '—'],
+        ].map(([label, value]) => <div className="mobile-glass-card mobile-stat-card" key={label}><span>{label}</span><strong>{value}</strong></div>)}
+      </section>
+      <section className="mobile-lite-section"><div className="mobile-lite-section-heading"><div><span>CAPABILITIES</span><h2>Modules</h2></div><small>{allModules.length || '—'} modules</small></div>
+        <div className="mobile-module-list">{allModules.map((module) => {
+          const score = scoreFor(module.name);
+          const hasAssessedScore = score && score.checks_completed > 0 && score.score !== null;
+          return <button type="button" className="mobile-glass-card mobile-module-card" key={module.name} onClick={onBlockedAction}>
+            <span className="mobile-module-orb" aria-hidden="true"/><span className="mobile-module-copy"><strong>{module.name}</strong><small>{module.status === 'planned' ? 'Planned' : hasAssessedScore ? `${score.score}/100 · ${score.checks_completed}/${score.checks_total} checks assessed` : 'Not assessed'}</small></span><span aria-hidden="true">›</span>
+          </button>;
+        })}</div>
+      </section>
+      <section className="mobile-lite-section"><div className="mobile-lite-section-heading"><div><span>ACTIVITY</span><h2>Recent scans</h2></div><small>{overview?.scan_count ?? 0} stored</small></div>
+        {scans.slice(0, 5).map((scan) => <button className="mobile-glass-card mobile-record-row" type="button" key={scan.scan_id} onClick={onBlockedAction}><span><strong>{scan.scanner}</strong><small>{scan.status} · {scan.finding_count} findings</small></span><small>{scan.started_at ? new Date(scan.started_at).toLocaleDateString() : 'In progress'}</small></button>)}
+        {scans.length === 0 && <p className="mobile-empty-note">No recent scan records.</p>}
+      </section>
+      <section className="mobile-lite-section"><div className="mobile-lite-section-heading"><div><span>TRIAGE</span><h2>Fix first</h2></div><small>Highest priority</small></div>
+        {recentFindings.map((finding) => <button className={`mobile-glass-card mobile-finding-row severity-${finding.severity}`} type="button" key={finding.finding_id} onClick={onBlockedAction}><span className="mobile-severity-dot"/><span><strong>{finding.title}</strong><small>{finding.severity} · {finding.scanner}</small></span><span aria-hidden="true">›</span></button>)}
+        {recentFindings.length === 0 && (overview?.top_fix_first ?? []).slice(0, 4).map((finding, index) => <button className={`mobile-glass-card mobile-finding-row severity-${finding.severity}`} type="button" key={`${finding.location}-${index}`} onClick={onBlockedAction}><span className="mobile-severity-dot"/><span><strong>{finding.title}</strong><small>{finding.severity} · {finding.location}</small></span><span aria-hidden="true">›</span></button>)}
+        {recentFindings.length === 0 && !overview?.top_fix_first.length && <p className="mobile-empty-note">No fix-first items are available.</p>}
+      </section>
+      <button className="mobile-account-link" type="button" onClick={onAccount}>Account security</button>
+    </main>
+    {gateOpen && <MobileDesktopNotice onClose={onCloseGate}/>}
+  </div>;
+}
+
+function MobileAccountShell({ email, busy, menuOpen, setMenuOpen, onBack, onLogout, onNavigate, children }: { email: string; busy: boolean; menuOpen: boolean; setMenuOpen: (open: boolean) => void; onBack: () => void; onLogout: () => void; onNavigate: () => void; children: React.ReactNode }) {
+  return <div className="mobile-overview-lite mobile-account-shell"><header className="mobile-lite-header"><button type="button" className="mobile-menu-trigger" aria-label="Open navigation menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button><button className="mobile-lite-brand" type="button" onClick={onBack}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button><button type="button" className="mobile-user-avatar" aria-label="Account security for current user">{email.slice(0, 1).toUpperCase()}</button></header>{menuOpen && <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">{NAV_GROUPS.flatMap((group) => group.items).map(({ section: target, glyph, label }) => <button type="button" key={target} onClick={target === 'account' ? () => setMenuOpen(false) : target === 'overview' ? onBack : onNavigate}><span aria-hidden="true">{glyph}</span>{label}</button>)}<button type="button" onClick={onLogout} disabled={busy}>Sign out</button></nav>}<main className="mobile-lite-content mobile-account-content">{children}<button type="button" className="mobile-account-link" onClick={onBack}>Back to overview</button></main></div>;
+}
+
+function MobileDesktopNotice({ onClose }: { onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKeyDown);
+    document.querySelector<HTMLButtonElement>('.mobile-notice-close')?.focus();
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+  async function copyLink() {
+    try { await navigator.clipboard.writeText(window.location.href); setCopied(true); }
+    catch { const input = document.createElement('textarea'); input.value = window.location.href; input.setAttribute('readonly', ''); input.style.position = 'fixed'; input.style.opacity = '0'; document.body.append(input); input.select(); setCopied(document.execCommand('copy')); input.remove(); }
+  }
+  return <div className="mobile-notice-backdrop" role="presentation" onClick={onClose}><section className="mobile-notice liquid-glass" role="dialog" aria-modal="true" aria-labelledby="mobile-notice-title" onClick={(event) => event.stopPropagation()}><div className="mobile-notice-glow" aria-hidden="true"/><span className="mobile-notice-mark" aria-hidden="true">⌘</span><h2 id="mobile-notice-title">Desktop workspace</h2><p>ChiNeScan is designed for desktop. Open this workspace on a desktop or laptop for the full experience.</p><button type="button" className="primary-button" onClick={() => void copyLink()}>{copied ? 'Link copied' : 'Copy link'}</button><button type="button" className="mobile-notice-close" onClick={onClose}>Got it</button></section></div>;
 }
 
 function CenteredState({ title, detail }: { title: string; detail: string }) { return <div className="center-state"><div className="spinner"/><h1>{title}</h1><p>{detail}</p></div>; }

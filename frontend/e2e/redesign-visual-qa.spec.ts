@@ -13,6 +13,8 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel('Password').fill(fixtures.standard.password);
   await page.getByRole('button', { name: /^Sign in/ }).click();
   await expect(page.getByRole('region', { name: 'Interactive workspace graph' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Performance mode' }).selectOption('high');
+  await expect(page.locator('[data-module-label]').first()).toBeVisible();
 }
 
 async function capture(page: Page, name: string): Promise<void> {
@@ -104,5 +106,15 @@ test('captures glass login and operator registration screens', async ({ browser 
   await loginPage.waitForTimeout(1400);
   await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-register.png'), fullPage: false });
   await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage6-register.png'), fullPage: false });
+  await loginPage.setViewportSize({ width: 390, height: 844 });
+  await expect(loginPage.getByRole('heading', { name: /create operator account/i })).toBeVisible();
+  const registerBounds = await loginPage.locator('.glass-auth-card').boundingBox();
+  expect(registerBounds && registerBounds.x >= 0 && registerBounds.x + registerBounds.width <= 390).toBe(true);
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage7-phone-register-390x844.png'), fullPage: false });
+  await loginPage.getByRole('button', { name: 'Back to sign in' }).click();
+  await expect(loginPage.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+  const loginBounds = await loginPage.locator('.glass-auth-card').boundingBox();
+  expect(loginBounds && loginBounds.x >= 0 && loginBounds.x + loginBounds.width <= 390).toBe(true);
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage7-phone-login-390x844.png'), fullPage: false });
   await loginPage.close();
 });

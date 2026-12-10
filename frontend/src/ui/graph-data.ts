@@ -137,8 +137,10 @@ export function buildWorkspaceGraph(
 
   visibleDefs.forEach((def, index) => {
     const angle = (index / Math.max(1, visibleDefs.length)) * Math.PI * 2;
-    const radius = options.layout === 'radial' ? 2.6 : 2.25 + (index % 2) * 0.45;
-    const elev = options.layout === 'radial' ? 0 : Math.sin(index * 1.7) * 0.55;
+    // Module anchors stay on an evenly spaced ring in both layout modes. The
+    // force layout only settles scan/finding leaves around these fixed spokes.
+    const radius = 3.45;
+    const elev = 0;
     const modX = Math.cos(angle) * radius;
     const modY = elev;
     const modZ = Math.sin(angle) * radius;
@@ -272,11 +274,10 @@ export function buildWorkspaceGraph(
     });
   }
 
-  if (options.layout === 'force') settleForceLayout(nodes, edges);
   return { nodes, edges, modules, cases: records.cases ?? [] };
 }
 
-function settleForceLayout(nodes: GraphNode[], edges: GraphEdge[]): void {
+export function settleForceLayout(nodes: GraphNode[], edges: GraphEdge[]): void {
   const movable = nodes.filter((node) => node.kind !== 'hub');
   const indices = new Map(movable.map((node, index) => [node.id, index]));
   const forces = movable.map(() => [0, 0, 0]);
@@ -314,6 +315,7 @@ function settleForceLayout(nodes: GraphNode[], edges: GraphEdge[]): void {
     }
     const cooling = 0.82 - (iteration / iterations) * 0.52;
     movable.forEach((node, index) => {
+      if (node.kind === 'module') return;
       const force = forces[index]!;
       node.x = Math.max(-9, Math.min(9, node.x + Math.max(-0.16, Math.min(0.16, force[0]!)) * cooling - node.x * 0.001));
       node.y = Math.max(-5, Math.min(5, node.y + Math.max(-0.16, Math.min(0.16, force[1]!)) * cooling - node.y * 0.001));
