@@ -35,7 +35,7 @@ async function signIn(page: Page, fixture: NonNullable<BrowserUrls['standard']>)
   await page.getByLabel('Password').fill(fixture.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'System status' }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'System status' }).click();
   await expect(page.getByRole('heading', { name: 'System status' })).toBeVisible();
 }
 

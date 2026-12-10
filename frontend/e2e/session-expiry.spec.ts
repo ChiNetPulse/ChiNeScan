@@ -12,7 +12,7 @@ test('expired session during a protected action returns to sign-in and revokes A
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
 
   const scanRequest = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/scans');
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: /^Scans/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: /^Scans/ }).click();
   await scanRequest;
   await expect.poll(async () => {
     const response = await page.request.get(`${urls.expiry?.url}/api/auth/session`);

@@ -1,4 +1,4 @@
-import type { DashboardAlert, ModuleScore, Overview, Scan } from '../types';
+import type { CaseSummary, DashboardAlert, Finding, ModuleScore, Overview, Scan } from '../types';
 
 export type GraphNodeKind = 'hub' | 'module' | 'scan' | 'finding';
 export type GraphLayoutMode = 'force' | 'radial';
@@ -12,7 +12,8 @@ export interface GraphNode {
   count?: number;
   createdAt?: string | null;
   scanId?: string;
-  targetSection?: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings';
+  findingId?: string;
+  targetSection?: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings' | 'reports';
   x: number;
   y: number;
   z: number;
@@ -37,15 +38,19 @@ export interface WorkspaceGraphModel {
     criticalCount: number;
     score: number | null;
     scans: Scan[];
+    findings: Finding[];
   }>;
+  cases: CaseSummary[];
 }
 
 const MODULE_DEFINITIONS: Array<{
   name: string;
   section: NonNullable<GraphNode['targetSection']>;
   matchers: string[];
+  reportingLayer?: boolean;
 }> = [
   { name: 'Code Assessment', section: 'jobs', matchers: ['code', 'semgrep', 'bandit', 'gitleaks', 'trufflehog', 'python', 'js', 'ts'] },
+  { name: 'Vulnerability Reporter', section: 'reports', matchers: [], reportingLayer: true },
   { name: 'Log Analysis', section: 'logs', matchers: ['log'] },
   { name: 'Malware Triage', section: 'malware', matchers: ['malware'] },
   { name: 'Network Scanner', section: 'nmap', matchers: ['nmap', 'network'] },
@@ -73,11 +78,12 @@ export function buildWorkspaceGraph(
     maxDays?: number | null;
     nowMs?: number;
   },
+  records: { scans?: Scan[]; findings?: Finding[]; cases?: CaseSummary[] } = {},
 ): WorkspaceGraphModel {
   const nowMs = options.nowMs ?? Date.now();
   const cutoffMs = options.maxDays ? nowMs - options.maxDays * 86_400_000 : null;
 
-  const filteredScans = overview.recent_scans.filter((scan) => {
+  const filteredScans = (records.scans ?? overview.recent_scans).filter((scan) => {
     if (cutoffMs && scan.started_at) {
       const ts = Date.parse(scan.started_at);
       if (!Number.isNaN(ts) && ts < cutoffMs) return false;
@@ -101,6 +107,13 @@ export function buildWorkspaceGraph(
       criticalAlertsByModule.set(alert.module, (criticalAlertsByModule.get(alert.module) ?? 0) + 1);
     }
   }
+  const findingsByModule = new Map<string, Finding[]>();
+  for (const finding of records.findings ?? []) {
+    const moduleName = classifyScannerModule(finding.scanner).name;
+    const list = findingsByModule.get(moduleName) ?? [];
+    list.push(finding);
+    findingsByModule.set(moduleName, list);
+  }
 
   const nodes: GraphNode[] = [
     {
@@ -119,20 +132,26 @@ export function buildWorkspaceGraph(
   const visibleDefs = options.moduleFilter
     ? MODULE_DEFINITIONS.filter((def) => def.name.toLowerCase().includes(options.moduleFilter!.toLowerCase()))
     : MODULE_DEFINITIONS;
+  let remainingScanNodes = 350;
+  let remainingFindingNodes = 130;
 
   visibleDefs.forEach((def, index) => {
     const angle = (index / Math.max(1, visibleDefs.length)) * Math.PI * 2;
-    const radius = options.layout === 'radial' ? 2.6 : 2.25 + (index % 2) * 0.45;
-    const elev = options.layout === 'radial' ? 0 : Math.sin(index * 1.7) * 0.55;
+    // Module anchors stay on an evenly spaced ring in both layout modes. The
+    // force layout only settles scan/finding leaves around these fixed spokes.
+    const radius = 3.45;
+    const elev = 0;
     const modX = Math.cos(angle) * radius;
     const modY = elev;
     const modZ = Math.sin(angle) * radius;
 
-    const modScans = scansByModule.get(def.name) ?? [];
-    const modScore = scoreByModule.get(def.name);
-    const modFindings = modScans.reduce((sum, item) => sum + item.finding_count, 0);
+    const modScans = scansByModule.get(def.reportingLayer ? 'Code Assessment' : def.name) ?? [];
+    const moduleFindings = findingsByModule.get(def.reportingLayer ? 'Code Assessment' : def.name) ?? [];
+    const modScore = def.reportingLayer ? undefined : scoreByModule.get(def.name);
+    const modFindings = records.findings ? moduleFindings.length : modScans.reduce((sum, item) => sum + item.finding_count, 0);
     const modCritical = (modScore?.findings.filter((f) => f.severity === 'critical').length ?? 0)
-      + (criticalAlertsByModule.get(def.name) ?? 0);
+      + (criticalAlertsByModule.get(def.name) ?? 0)
+      + moduleFindings.filter((finding) => finding.severity === 'critical').length;
 
     modules.push({
       name: def.name,
@@ -142,6 +161,7 @@ export function buildWorkspaceGraph(
       criticalCount: modCritical,
       score: modScore?.score ?? null,
       scans: modScans,
+      findings: moduleFindings,
     });
 
     const moduleNodeId = `module:${def.section}`;
@@ -167,9 +187,12 @@ export function buildWorkspaceGraph(
         severity: moduleSeverity,
       });
 
-      modScans.slice(0, 6).forEach((scan, scanIdx) => {
-        const leafAngle = angle + (scanIdx - (Math.min(modScans.length, 6) - 1) / 2) * 0.34;
-        const leafRadius = radius + 1.25 + (scanIdx % 2) * 0.3;
+      const scanNodeLimit = Math.ceil(remainingScanNodes / Math.max(1, visibleDefs.length - index));
+      const visibleScans = modScans.slice(0, scanNodeLimit);
+      remainingScanNodes -= visibleScans.length;
+      visibleScans.forEach((scan, scanIdx) => {
+        const leafAngle = angle + scanIdx * 2.39996;
+        const leafRadius = radius + 1.1 + Math.sqrt(scanIdx) * 0.12;
         const leafSeverity: GraphNode['severity'] =
           scan.verdict === 'scan_failed' || scan.finding_count > 3 ? 'high' : scan.finding_count > 0 ? 'medium' : 'low';
         if (options.severityFilter === 'critical' && modCritical === 0) return;
@@ -196,10 +219,32 @@ export function buildWorkspaceGraph(
           severity: leafSeverity,
         });
       });
+      const findingNodeLimit = Math.ceil(remainingFindingNodes / Math.max(1, visibleDefs.length - index));
+      const visibleFindings = moduleFindings.slice(0, findingNodeLimit);
+      remainingFindingNodes -= visibleFindings.length;
+      visibleFindings.forEach((finding, findingIdx) => {
+        const theta = findingIdx * 2.39996 + angle;
+        const distance = radius + 2.2 + Math.sqrt(findingIdx) * 0.07;
+        const severity = finding.severity.toLowerCase() as GraphNode['severity'];
+        const nodeId = `finding:${finding.finding_id}`;
+        nodes.push({
+          id: nodeId,
+          label: finding.title,
+          kind: 'finding',
+          findingId: finding.finding_id,
+          moduleName: def.name,
+          targetSection: 'findings',
+          severity,
+          x: Math.cos(theta) * distance,
+          y: modY + Math.sin(findingIdx * 1.7) * 0.6,
+          z: Math.sin(theta) * distance,
+        });
+        edges.push({ id: `finding-edge:${finding.finding_id}`, source: moduleNodeId, target: nodeId, kind: 'branch', severity });
+      });
     }
   });
 
-  if (options.severityFilter !== 'critical') {
+  if (options.severityFilter !== 'critical' && !records.findings?.length) {
     (overview.top_fix_first ?? []).slice(0, 6).forEach((item, idx) => {
       const targetMod = classifyScannerModule(item.location);
       const parentId = `module:${targetMod.section}`;
@@ -229,5 +274,52 @@ export function buildWorkspaceGraph(
     });
   }
 
-  return { nodes, edges, modules };
+  return { nodes, edges, modules, cases: records.cases ?? [] };
+}
+
+export function settleForceLayout(nodes: GraphNode[], edges: GraphEdge[]): void {
+  const movable = nodes.filter((node) => node.kind !== 'hub');
+  const indices = new Map(movable.map((node, index) => [node.id, index]));
+  const forces = movable.map(() => [0, 0, 0]);
+  const links = edges.flatMap((edge) => {
+    const source = indices.get(edge.source);
+    const target = indices.get(edge.target);
+    return source === undefined || target === undefined ? [] : [{ source, target, rest: edge.kind === 'spoke' ? 2.8 : 1.35 }];
+  });
+  const iterations = movable.length > 450 ? 16 : 28;
+  for (let iteration = 0; iteration < iterations; iteration += 1) {
+    forces.forEach((force) => force.fill(0));
+    for (let left = 0; left < movable.length; left += 1) {
+      const a = movable[left]!;
+      for (let right = left + 1; right < movable.length; right += 1) {
+        const b = movable[right]!;
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        const dz = a.z - b.z;
+        const distanceSquared = Math.max(0.04, dx * dx + dy * dy + dz * dz);
+        const scale = 0.035 / distanceSquared;
+        forces[left]![0] += dx * scale; forces[left]![1] += dy * scale; forces[left]![2] += dz * scale;
+        forces[right]![0] -= dx * scale; forces[right]![1] -= dy * scale; forces[right]![2] -= dz * scale;
+      }
+    }
+    for (const link of links) {
+      const source = movable[link.source]!;
+      const target = movable[link.target]!;
+      const dx = target.x - source.x;
+      const dy = target.y - source.y;
+      const dz = target.z - source.z;
+      const distance = Math.max(0.001, Math.hypot(dx, dy, dz));
+      const scale = ((distance - link.rest) / distance) * 0.035;
+      forces[link.source]![0] += dx * scale; forces[link.source]![1] += dy * scale; forces[link.source]![2] += dz * scale;
+      forces[link.target]![0] -= dx * scale; forces[link.target]![1] -= dy * scale; forces[link.target]![2] -= dz * scale;
+    }
+    const cooling = 0.82 - (iteration / iterations) * 0.52;
+    movable.forEach((node, index) => {
+      if (node.kind === 'module') return;
+      const force = forces[index]!;
+      node.x = Math.max(-9, Math.min(9, node.x + Math.max(-0.16, Math.min(0.16, force[0]!)) * cooling - node.x * 0.001));
+      node.y = Math.max(-5, Math.min(5, node.y + Math.max(-0.16, Math.min(0.16, force[1]!)) * cooling - node.y * 0.001));
+      node.z = Math.max(-9, Math.min(9, node.z + Math.max(-0.16, Math.min(0.16, force[2]!)) * cooling - node.z * 0.001));
+    });
+  }
 }

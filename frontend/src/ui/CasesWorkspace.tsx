@@ -5,7 +5,7 @@ import type { CaseData, CaseSummary, Page, Severity } from '../types';
 const severities: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 const statuses = ['open', 'in_progress', 'resolved', 'closed'];
 
-export function CasesWorkspace({ onUnauthorized, initialScanId = '' }: { onUnauthorized: () => void; initialScanId?: string }) {
+export function CasesWorkspace({ onUnauthorized, initialScanId = '', initialCaseId = '' }: { onUnauthorized: () => void; initialScanId?: string; initialCaseId?: string }) {
   const [page, setPage] = useState<Page<CaseSummary> | null>(null);
   const [selected, setSelected] = useState<CaseData | null>(null);
   const [error, setError] = useState('');
@@ -22,6 +22,13 @@ export function CasesWorkspace({ onUnauthorized, initialScanId = '' }: { onUnaut
     finally { setBusy(false); }
   }, [casePage, onUnauthorized]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!initialCaseId) return;
+    api.case(initialCaseId).then((result) => { setSelected(result); setStatusChoice(result.case.status); }).catch((reason: unknown) => {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else setError(message(reason));
+    });
+  }, [initialCaseId, onUnauthorized]);
 
   async function perform(action: () => Promise<CaseData>, success: string, afterSuccess?: () => void) {
     if (actionInFlight.current) return;

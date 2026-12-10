@@ -2,8 +2,11 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, apiRequest, apiUrl, setCsrfToken, ApiError, UnauthorizedError } from '../api';
 import type {
   AssessmentItem,
+  CaseSummary,
+  DashboardAlert,
   Finding,
   ModuleCapability,
+  ModuleScore,
   Overview,
   Page,
   Scan,
@@ -11,6 +14,7 @@ import type {
 } from '../types';
 import { TerminalBackdrop } from './TerminalBackdrop';
 import { useGlassTracking } from './glass';
+import { LiquidGlass } from './LiquidGlass';
 
 const AccountSecurityWorkspace = lazy(() => import('./AccountSecurityWorkspace').then((m) => ({ default: m.AccountSecurityWorkspace })));
 const CasesWorkspace = lazy(() => import('./CasesWorkspace').then((m) => ({ default: m.CasesWorkspace })));
@@ -21,7 +25,6 @@ const MalwareWorkspace = lazy(() => import('./MalwareWorkspace').then((m) => ({ 
 const ProjectsWorkspace = lazy(() => import('./ProjectsWorkspace').then((m) => ({ default: m.ProjectsWorkspace })));
 const ScanityReportImport = lazy(() => import('./ScanityReportImport').then((m) => ({ default: m.ScanityReportImport })));
 const SystemStatus = lazy(() => import('./SystemStatus').then((m) => ({ default: m.SystemStatus })));
-const DashboardScoresAlerts = lazy(() => import('./DashboardScoresAlerts').then((m) => ({ default: m.DashboardScoresAlerts })));
 const ScannerWorkspace = lazy(() => import('./ScannerWorkspace').then((m) => ({ default: m.ScannerWorkspace })));
 const WebsiteAuditorWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.WebsiteAuditorWorkspace })));
 const SSLAnalyzerWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.SSLAnalyzerWorkspace })));
@@ -42,6 +45,7 @@ type Section =
   | 'modules'
   | 'website-auditor'
   | 'ssl-analyzer'
+  | 'reports'
   | 'nmap';
 type Detail = { kind: 'scan'; id: string } | { kind: 'finding'; id: string } | null;
 type AuthPage = 'login' | 'signup' | 'forgot' | 'forgot-confirmed' | 'reset';
@@ -59,10 +63,36 @@ const SECTION_PATHS: Record<Section, string> = {
   account: '/account',
   status: '/status',
   modules: '/modules',
+  reports: '/reports',
   'website-auditor': '/website-auditor',
   'ssl-analyzer': '/ssl-analyzer',
   nmap: '/nmap',
 };
+
+const NAV_GROUPS: Array<{ label: string; items: Array<{ section: Section; glyph: string; label: string }> }> = [
+  { label: 'MAIN', items: [{ section: 'overview', glyph: '◉', label: 'Overview' }] },
+  { label: 'WORKSPACE', items: [
+    { section: 'jobs', glyph: '⌘', label: 'Code Assessment' },
+    { section: 'reports', glyph: '▣', label: 'Vulnerability Reporter' },
+    { section: 'logs', glyph: '≋', label: 'Log Analysis' },
+    { section: 'malware', glyph: '◇', label: 'Malware Triage' },
+    { section: 'nmap', glyph: '⌖', label: 'Network Scanner' },
+    { section: 'website-auditor', glyph: '⌁', label: 'Website Auditor' },
+    { section: 'ssl-analyzer', glyph: '◍', label: 'SSL Analyzer' },
+    { section: 'chain', glyph: '◎', label: 'On-chain Tracing' },
+  ] },
+  { label: 'RECORDS', items: [
+    { section: 'scans', glyph: '⌕', label: 'Scans' },
+    { section: 'findings', glyph: '◈', label: 'Findings' },
+    { section: 'cases', glyph: '▤', label: 'Cases' },
+    { section: 'projects', glyph: '▧', label: 'Projects' },
+  ] },
+  { label: 'SYSTEM', items: [
+    { section: 'modules', glyph: '▦', label: 'Modules' },
+    { section: 'status', glyph: '◉', label: 'System status' },
+    { section: 'account', glyph: '◌', label: 'Account security' },
+  ] },
+];
 
 function sectionFromPath(pathname = window.location.pathname): Section {
   if (pathname === '/overview') return 'overview';
@@ -91,6 +121,11 @@ export function App() {
   const [error, setError] = useState('');
   const [section, setSection] = useState<Section>(() => sectionFromPath());
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [graphScans, setGraphScans] = useState<Scan[]>([]);
+  const [graphFindings, setGraphFindings] = useState<Finding[]>([]);
+  const [graphCases, setGraphCases] = useState<CaseSummary[]>([]);
+  const [graphScores, setGraphScores] = useState<ModuleScore[]>([]);
+  const [graphAlerts, setGraphAlerts] = useState<DashboardAlert[]>([]);
   const [scanPage, setScanPage] = useState<Page<Scan> | null>(null);
   const [findingPage, setFindingPage] = useState<Page<Finding> | null>(null);
   const [page, setPage] = useState(0);
@@ -102,25 +137,49 @@ export function App() {
   const [loginTransition, setLoginTransition] = useState(false);
   const [authPage, setAuthPage] = useState<AuthPage>(routeFromPath());
   const [caseScanId, setCaseScanId] = useState('');
+  const [initialCaseId, setInitialCaseId] = useState('');
   const [modules, setModules] = useState<ModuleCapability[]>([]);
   const loadModules = useCallback(async () => setModules(await api.modules()), []);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [backgroundMode, setBackgroundMode] = useState<'full' | 'reduced' | 'off'>(() => {
     try {
-      const legacy = window.localStorage.getItem('gnet-scan-terminal-motion');
-      const saved = window.localStorage.getItem('chinescan-terminal-motion') ?? legacy;
+      const saved = window.localStorage.getItem('chinescan-terminal-motion');
       if (saved === 'off') return 'off';
       if (saved === 'reduced') return 'reduced';
-      if (legacy !== null && window.localStorage.getItem('chinescan-terminal-motion') === null) window.localStorage.setItem('chinescan-terminal-motion', 'full');
-      return 'full';
+      if (saved === 'full') return 'full';
+      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      return prefersReducedMotion ? 'reduced' : 'full';
     }
     catch { return 'full'; }
   });
-  useGlassTracking();
+  const [performanceMode, setPerformanceMode] = useState<'auto' | 'high' | 'low'>(() => {
+    try {
+      const saved = window.localStorage.getItem('chinescan-performance-mode');
+      return saved === 'high' || saved === 'low' ? saved : 'auto';
+    } catch { return 'auto'; }
+  });
+  const [reducedEffects, setReducedEffects] = useState(() => performanceMode === 'low');
+  const [sidebarExpanded, setSidebarExpanded] = useState(() => window.innerWidth > 700);
+  const [sidebarQuery, setSidebarQuery] = useState('');
+  const [isPhone, setIsPhone] = useState(isPhoneViewport);
+  const [mobileGateOpen, setMobileGateOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  useGlassTracking(!isPhone);
+
+  useEffect(() => {
+    document.documentElement.dataset.graphEffects = reducedEffects ? 'reduced' : 'normal';
+  }, [reducedEffects]);
+
+  useEffect(() => {
+    const updateViewport = () => setIsPhone(isPhoneViewport());
+    window.addEventListener('resize', updateViewport);
+    const pointer = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+    pointer?.addEventListener('change', updateViewport);
+    return () => { window.removeEventListener('resize', updateViewport); pointer?.removeEventListener('change', updateViewport); };
+  }, []);
 
   const signOut = useCallback(() => {
     setCsrfToken(''); setEmail(''); setOverview(null); setScanPage(null); setFindingPage(null);
-    setDetail(null); setDetailData(null);
+    setDetail(null); setDetailData(null); setGraphScans([]); setGraphFindings([]); setGraphCases([]); setGraphScores([]); setGraphAlerts([]);
     setAuthPage('login'); window.history.replaceState({}, '', '/');
   }, []);
 
@@ -141,7 +200,7 @@ export function App() {
     if (!email) return;
     setBusy(true); setError('');
     try {
-      if (selected === 'overview') setOverview(await api.overview());
+      if (selected === 'overview' || selected === 'reports') setOverview(await api.overview());
       if (selected === 'scans') setScanPage(await api.scans(offset, filterValue));
       if (selected === 'findings') setFindingPage(await api.findings(offset, filterValue));
     } catch (reason) {
@@ -160,17 +219,85 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useEffect(() => {
+    const onSlash = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+      const search = document.querySelector<HTMLInputElement>('[aria-label="Search workspace navigation"]');
+      if (!search) return;
+      event.preventDefault();
+      setSidebarExpanded(true);
+      search.focus();
+    };
+    window.addEventListener('keydown', onSlash);
+    return () => window.removeEventListener('keydown', onSlash);
+  }, []);
+
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && detail) setDetail(null);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [detail]);
+
   const navigateSection = useCallback((next: Section, options?: { keepDetail?: boolean }) => {
+    if (isPhone && next !== 'account' && next !== 'overview') {
+      setMobileGateOpen(true);
+      setMobileMenuOpen(false);
+      return;
+    }
     const nextPath = SECTION_PATHS[next];
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
     setSection(next);
     setPage(0);
     setFilter('');
     if (!options?.keepDetail) setDetail(null);
-    setMobileNavOpen(false);
-  }, []);
+    if (next !== 'cases') setInitialCaseId('');
+  }, [isPhone]);
+
+  useEffect(() => {
+    if (isPhone && section !== 'overview' && section !== 'account') navigateSection('overview');
+  }, [isPhone, section, navigateSection]);
 
   useEffect(() => { if (email) void loadSection(section, page * 20, filter); }, [email, section, page, filter, loadSection]);
+
+  useEffect(() => {
+    if (!email || !isPhone) return;
+    void api.modules().then(setModules).catch((reason: unknown) => { if (reason instanceof UnauthorizedError) signOut(); });
+  }, [email, isPhone, signOut]);
+
+  useEffect(() => {
+    if (!email || !['overview', 'reports'].includes(section) || !overview) return;
+    let stale = false;
+    const loadGraphRecords = async () => {
+      void api.dashboardScores().then((value) => setGraphScores(Array.isArray(value) ? value : [])).catch(() => setGraphScores([]));
+      void api.alerts().then((value) => setGraphAlerts(Array.isArray(value) ? value : [])).catch(() => setGraphAlerts([]));
+      void api.cases(0, '', '', 100).then((result) => setGraphCases(result.items)).catch((reason: unknown) => {
+        if (reason instanceof UnauthorizedError) signOut();
+        else setGraphCases([]);
+      });
+      try {
+        const [scanResult, findingResult] = await Promise.allSettled([api.scans(0, '', '', 100), api.findings(0, '', 100)]);
+        const scanFirst = scanResult.status === 'fulfilled' ? scanResult.value : { items: overview.recent_scans, total: overview.scan_count };
+        const findingFirst = findingResult.status === 'fulfilled' ? findingResult.value : { items: [] as Finding[], total: 0 };
+        const scanOffsets = Array.from({ length: Math.ceil((Math.min(scanFirst.total, 500) - scanFirst.items.length) / 100) }, (_, index) => (index + 1) * 100);
+        const findingOffsets = Array.from({ length: Math.ceil((Math.min(findingFirst.total, 500) - findingFirst.items.length) / 100) }, (_, index) => (index + 1) * 100);
+        const [moreScans, moreFindings] = await Promise.all([
+          Promise.allSettled(scanOffsets.map((offset) => api.scans(offset, '', '', 100))),
+          Promise.allSettled(findingOffsets.map((offset) => api.findings(offset, '', 100))),
+        ]);
+        const scans = [...scanFirst.items, ...moreScans.flatMap((pageResult) => pageResult.status === 'fulfilled' ? pageResult.value.items : [])];
+        const found = [...findingFirst.items, ...moreFindings.flatMap((pageResult) => pageResult.status === 'fulfilled' ? pageResult.value.items : [])];
+        if (!stale) { setGraphScans(scans.slice(0, 500)); setGraphFindings(found.slice(0, 500)); }
+      } catch (reason) {
+        if (reason instanceof UnauthorizedError) signOut();
+      }
+    };
+    void loadGraphRecords();
+    return () => { stale = true; };
+  }, [email, section, signOut, overview]);
 
   useEffect(() => {
     if (!detail) { setDetailData(null); return; }
@@ -230,39 +357,121 @@ export function App() {
         : authPage === 'forgot-confirmed'
           ? <RecoveryInstructions onBack={() => navigateAuth('login', setAuthPage)} onReset={() => navigateAuth('reset', setAuthPage)}/>
           : <Login error={error} busy={busy} mfaRequired={mfaRequired} signupAvailable={signupAvailable} onSubmit={submitLogin} onRetry={() => window.location.reload()} onSignup={() => { navigateAuth('signup', setAuthPage); setError(''); }} onForgot={() => { navigateAuth('forgot', setAuthPage); setError(''); }} />;
-  if (loginTransition) return <LoginTransition />;
+  if (loginTransition) return <LoginTransition motionMode={isPhone ? 'off' : 'full'} />;
 
-  const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
-  const nav = (id: Section, label: string, glyph: string) => <button data-glass className={`nav-link ${section === id ? 'active' : ''}`} key={id} onClick={() => navigateSection(id)}><span className="nav-glyph" aria-hidden="true">{glyph}</span>{label}{id === 'scans' && overview ? <span className="nav-count">{overview.scan_count}</span> : null}</button>;
+  if (isPhone) return section === 'account'
+    ? <MobileAccountShell email={email} busy={busy} menuOpen={mobileMenuOpen} setMenuOpen={setMobileMenuOpen} onBack={() => navigateSection('overview')} onLogout={logout} onNavigate={() => { setMobileMenuOpen(false); setMobileGateOpen(true); }}>
+      <Suspense fallback={<div className="skeleton-card"/>}><AccountSecurityWorkspace onUnauthorized={signOut}/></Suspense>
+      {mobileGateOpen && <MobileDesktopNotice onClose={() => setMobileGateOpen(false)}/>}
+    </MobileAccountShell>
+    : <MobileOverviewLite
+      email={email}
+      overview={overview}
+      scans={graphScans.length ? graphScans : overview?.recent_scans ?? []}
+      scores={graphScores}
+      modules={modules}
+      findings={graphFindings}
+      menuOpen={mobileMenuOpen}
+      gateOpen={mobileGateOpen}
+      busy={busy}
+      onHome={() => navigateSection('overview')}
+      onToggleMenu={() => setMobileMenuOpen((open) => !open)}
+      onCloseMenu={() => setMobileMenuOpen(false)}
+      onAccount={() => { setMobileMenuOpen(false); navigateSection('account'); }}
+      onLogout={logout}
+      onBlockedAction={() => setMobileGateOpen(true)}
+      onCloseGate={() => setMobileGateOpen(false)}
+    />;
 
-  return <div className="app-shell">
+  const isGraphExperience = section === 'overview' || section === 'reports';
+  const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
+  const visibleNavGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase())),
+  })).filter((group) => group.items.length > 0);
+  const countForNavItem = (target: Section): number | null => {
+    if (target === 'scans' || target === 'overview') return overview?.scan_count ?? null;
+    if (target === 'findings') return overview?.finding_count ?? null;
+    if (target === 'cases') return graphCases?.length ?? 0;
+    return null;
+  };
+
+  return <div className={`app-shell video-shell ${isGraphExperience ? 'is-graph-home' : 'has-workspace-panel'} ${sidebarExpanded ? 'is-sidebar-expanded' : 'is-sidebar-collapsed'}`}>
     <svg className="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="glass-refraction"><feTurbulence type="fractalNoise" baseFrequency=".012 .025" numOctaves="2" seed="8"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></svg>
-    <TerminalBackdrop mode={backgroundMode}/>
-    <aside id="main-sidebar" className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
-      <div className="brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem" /><div><strong>ChiNeScan</strong><small>LOCAL SECURITY WORKSTATION</small></div></div>
-      <div className="nav-caption">WORKSPACE</div>
-      <nav aria-label="Main navigation">{nav('overview', 'Overview', '⌂')}{nav('projects', 'Projects', '▧')}{nav('jobs', 'Code assessments', '⌘')}{nav('logs', 'Log analysis', '≋')}{nav('malware', 'Malware triage', '◇')}{nav('nmap', 'Network Scanner', '⌖')}{nav('website-auditor', 'Website Auditor', '⌁')}{nav('ssl-analyzer', 'SSL Analyzer', '◉')}{nav('chain', 'On-chain tracing', '◎')}{nav('scans', 'Scans', '⌕')}{nav('findings', 'Findings', '◈')}{nav('cases', 'Cases', '▤')}{nav('account', 'Account security', '◉')}{nav('modules', 'Modules', '▦')}{nav('status', 'System status', '◉')}</nav>
-      <div className="sidebar-bottom"><div className="local-indicator"><span />HOSTED WORKSPACE</div><p>Assessment data is stored in this hosted workspace.</p><div className="profile"><div className="avatar">{email.slice(0, 1).toUpperCase()}</div><div className="profile-name"><strong>{email}</strong><small>Workspace operator</small></div><button className="signout-button" onClick={logout} disabled={busy} aria-label="Sign out" title="Sign out"><span aria-hidden="true">↗</span> Sign out</button></div></div>
-    </aside>
-    <main className="main-content">
-      <header className="topbar"><div className="breadcrumbs"><button type="button" className="mobile-nav-toggle" aria-expanded={mobileNavOpen} aria-controls="main-sidebar" onClick={() => setMobileNavOpen((v) => !v)}>☰</button><span>ChiNeScan</span><b>/</b><strong>{title}</strong></div><div className="topbar-right"><label className="motion-control">Background<select className="motion-toggle" aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Full</option><option value="reduced">Reduced</option><option value="off">Off</option></select></label><span className="secure-pill"><span>●</span> Secure hosted session</span><div className="top-avatar">{email.slice(0, 1).toUpperCase()}</div></div></header>
-      <section className="page-content">
-        <div className="page-heading"><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
+    <header className="video-topbar">
+      <button type="button" className="video-brand" aria-label="ChiNeScan home" onClick={() => navigateSection('overview')}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
+      <div className="video-topbar-center" aria-label="Scene controls"><span className="video-scene-state"><i/> {isGraphExperience ? 'WORKSPACE GRAPH' : title.toUpperCase()}</span><button type="button" className="video-icon-button" aria-label="Reset workspace view" onClick={() => navigateSection('overview')}>⌂</button></div>
+      <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><label className="video-performance-toggle" title="Graph rendering quality"><span>◌</span><select aria-label="Performance mode" value={performanceMode} onChange={(event) => { const next = event.target.value as 'auto' | 'high' | 'low'; setPerformanceMode(next); setReducedEffects(next === 'low'); try { window.localStorage.setItem('chinescan-performance-mode', next); } catch { /* Browser storage may be unavailable. */ } }}><option value="auto">Auto</option><option value="high">High</option><option value="low">Low</option></select>{reducedEffects && <small className="video-reduced-effects" role="status">Reduced effects</small>}</label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
+    </header>
+    <LiquidGlass tilt={false}><nav className={`video-dock liquid-sidebar ${sidebarExpanded ? 'is-expanded' : 'is-collapsed'}`} aria-label="Workspace navigation">
+      <div className="liquid-sidebar-header">
+        <button type="button" className="sidebar-collapse-button" aria-label={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'} aria-expanded={sidebarExpanded} onClick={() => setSidebarExpanded((expanded) => !expanded)}><span aria-hidden="true">{sidebarExpanded ? '‹' : '›'}</span></button>
+        {sidebarExpanded && <label className="sidebar-search"><span aria-hidden="true">⌕</span><input aria-label="Search workspace navigation" type="search" value={sidebarQuery} onChange={(event) => setSidebarQuery(event.target.value)} placeholder="Search navigation"/><kbd>/</kbd></label>}
+      </div>
+      <div className="liquid-sidebar-groups">
+        {visibleNavGroups.map((group) => <section className="sidebar-nav-group" key={group.label} aria-label={group.label}>
+          {sidebarExpanded && <h2>{group.label}</h2>}
+          {group.items.map(({ section: target, glyph, label }) => {
+            const count = countForNavItem(target);
+            return <button key={target} type="button" className={`video-dock-button sidebar-nav-link ${section === target ? 'is-active' : ''}`} aria-label={label} title={sidebarExpanded ? undefined : label} aria-current={section === target ? 'page' : undefined} onClick={() => navigateSection(target)}>
+              <span className="sidebar-nav-icon" aria-hidden="true">{glyph}</span>
+              {sidebarExpanded && <><span className="sidebar-nav-label">{label}</span>{count !== null && <span className="sidebar-count">{count}</span>}</>}
+            </button>;
+          })}
+        </section>)}
+        {visibleNavGroups.length === 0 && <p className="sidebar-no-results">No workspaces match that search.</p>}
+      </div>
+      <div className="liquid-sidebar-footer">
+        <button type="button" className="sidebar-user-block" aria-label={`Account security for ${email}`} title={sidebarExpanded ? undefined : `Account security · ${email}`} onClick={() => navigateSection('account')}>
+          <span className="sidebar-user-avatar" aria-hidden="true">{email.slice(0, 1).toUpperCase()}</span>
+          {sidebarExpanded && <span><strong>{email}</strong><small>Account security</small></span>}
+        </button>
+      </div>
+    </nav></LiquidGlass>
+    {!isGraphExperience && overview && <div className="graph-underlay" aria-hidden="true" inert>
+      <WorkspaceGraphPanel
+        decorative
+        overview={overview}
+        scans={graphScans.length ? graphScans : overview.recent_scans}
+        findings={graphFindings}
+        cases={graphCases}
+        scores={graphScores}
+        alerts={graphAlerts}
+        motionMode={backgroundMode}
+        performanceMode={performanceMode}
+        onOpenScan={() => {}}
+        onOpenFinding={() => {}}
+        onOpenCase={() => {}}
+        onCreateCase={() => {}}
+        onNavigateModule={() => {}}
+      />
+    </div>}
+    <main className="video-main">
+      {isGraphExperience && <h1 className="scene-sr-heading">{title}</h1>}
+      <section className={`page-content video-workspace-content ${isGraphExperience ? 'is-home' : ''}`}>
+        <div className={`page-heading ${isGraphExperience ? 'home-page-heading' : ''}`} aria-hidden={isGraphExperience}><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'reports' ? 'Reports from stored Code Assessment scans and findings, with coverage limits shown explicitly.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'reports', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
         {error && <div className="alert-error" role="alert"><span>!</span><div><strong>We couldn’t load this view</strong><p>{error}</p></div><button onClick={() => void loadSection(section, page * 20, filter)}>Retry</button></div>}
         {busy && <div className="loading-line" aria-label="Loading"><span /></div>}
         <Suspense fallback={<div className="skeleton-card"/>}>
-          {section === 'overview' && overview && (
+          {isGraphExperience && overview && (
             <WorkspaceGraphPanel
               overview={overview}
-              scores={[]}
-              alerts={[]}
+              scans={graphScans.length ? graphScans : overview.recent_scans}
+              findings={graphFindings}
+              cases={graphCases}
+              scores={graphScores}
+              alerts={graphAlerts}
               motionMode={backgroundMode}
+              performanceMode={performanceMode}
+              onReducedEffectsChange={setReducedEffects}
+              initialModuleName={section === 'reports' ? 'Vulnerability Reporter' : undefined}
               onOpenScan={(id) => setDetail({ kind: 'scan', id })}
+              onOpenFinding={(id) => setDetail({ kind: 'finding', id })}
+              onOpenCase={(id) => { setCaseScanId(''); setInitialCaseId(id); navigateSection('cases'); }}
+              onCreateCase={(id) => { setCaseScanId(id); setInitialCaseId(''); navigateSection('cases'); }}
               onNavigateModule={(target) => navigateSection(target)}
             />
           )}
-          {section === 'overview' && overview && <DashboardScoresAlerts onUnauthorized={signOut} onNavigate={(target) => navigateSection(target)} />}
-          {section === 'overview' && <OverviewPanel data={overview} onScans={() => navigateSection('scans')} onFindings={() => navigateSection('findings')} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
           {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} />}
           {section === 'account' && (
             <AccountSecurityWorkspace
@@ -276,7 +485,7 @@ export function App() {
           {section === 'projects' && <ProjectsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
           {section === 'logs' && <LogJobsWorkspace onUnauthorized={signOut} />}
           {section === 'malware' && <MalwareWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
-          {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId}/>}
+          {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId} initialCaseId={initialCaseId}/>}
           {section === 'status' && <SystemStatus onUnauthorized={signOut} />}
           {section === 'modules' && <ModulesWorkspace modules={modules} onLoad={loadModules} onUnauthorized={signOut} />}
           {section === 'website-auditor' && <WebsiteAuditorWorkspace onUnauthorized={signOut} />}
@@ -308,7 +517,7 @@ function ModulesWorkspace({ modules, onLoad, onUnauthorized }: { modules: Module
 }
 
 function Login({ error, busy, mfaRequired, signupAvailable, onSubmit, onRetry, onSignup, onForgot }: { error: string; busy: boolean; mfaRequired: boolean; signupAvailable: boolean; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void; onRetry: () => void; onSignup: () => void; onForgot: () => void }) {
-  return <AuthShell><div className="login-label">LOCAL SECURITY WORKSPACE</div><h1>Welcome back</h1><p>Sign in to access your local assessment data.</p><form onSubmit={onSubmit}><label htmlFor="login-email">Email</label><input id="login-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="login-password">Password</label><input id="login-password" name="password" type="password" autoComplete="current-password" required maxLength={1024}/>{mfaRequired && <><label htmlFor="login-totp">Authenticator / recovery code</label><input id="login-totp" name="totp_code" autoComplete="one-time-code" maxLength={64} autoFocus/></>}{error && <div className="login-error" role="alert" aria-live="assertive">{error}<button type="button" onClick={onRetry}>Retry session check</button></div>}<button className="primary-button" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span aria-hidden="true">→</span></button></form><button type="button" className="signup-link" onClick={onForgot}>Forgot password?</button>{signupAvailable ? <button type="button" className="signup-link" onClick={onSignup}>Create operator account</button> : <p role="status" aria-live="polite">An operator account is already configured. Sign in or use forgot password to recover access.</p>}<AuthFooter/></AuthShell>;
+  return <AuthShell mode="login"><div className="login-label">LOCAL SECURITY WORKSPACE</div><h1>Welcome back</h1><p>Sign in to access your local assessment data.</p><form onSubmit={onSubmit}><label htmlFor="login-email">Email</label><input id="login-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="login-password">Password</label><input id="login-password" name="password" type="password" autoComplete="current-password" required maxLength={1024}/>{mfaRequired && <><label htmlFor="login-totp">Authenticator / recovery code</label><input id="login-totp" name="totp_code" autoComplete="one-time-code" maxLength={64} autoFocus/></>}{error && <div className="login-error" role="alert" aria-live="assertive">{error}<button type="button" onClick={onRetry}>Retry session check</button></div>}<button className="primary-button" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span aria-hidden="true">→</span></button></form><button type="button" className="signup-link" onClick={onForgot}>Forgot password?</button>{signupAvailable ? <button type="button" className="signup-link" onClick={onSignup}>Create operator account</button> : <p role="status" aria-live="polite">An operator account is already configured. Sign in or use forgot password to recover access.</p>}<AuthFooter/></AuthShell>;
 }
 
 function SignupDisabled({ onBack }: { onBack: () => void }) {
@@ -323,7 +532,7 @@ function Signup({ busy, error, onBack, onSubmit }: { busy: boolean; error: strin
     setMismatch(password !== confirmation);
     if (password === confirmation && password.length >= 12) onSubmit(String(data.get('email')), password);
   }
-  return <AuthShell><div className="login-label">LOCAL SECURITY WORKSPACE</div><h1>Create operator account</h1><p>The first local operator account unlocks this workspace.</p><form onSubmit={submit}><label htmlFor="signup-email">Email</label><input id="signup-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="signup-password">Password</label><input id="signup-password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={1024} aria-describedby="password-requirement"/><small id="password-requirement">Use at least 12 characters.</small><label htmlFor="confirm-password">Confirm password</label><input id="confirm-password" name="confirm-password" type="password" autoComplete="new-password" required maxLength={1024} aria-invalid={mismatch} aria-describedby={mismatch ? 'confirm-error' : undefined}/>{mismatch && <small id="confirm-error" role="alert" aria-live="assertive">Passwords do not match.</small>}{error && <div className="login-error" role="alert" aria-live="assertive">{error}</div>}<button className="primary-button" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}<span aria-hidden="true">→</span></button></form><button type="button" className="signup-link" onClick={onBack}>Back to sign in</button><AuthFooter/></AuthShell>;
+  return <AuthShell mode="register"><div className="login-label">LOCAL SECURITY WORKSPACE</div><h1>Create operator account</h1><p>The first local operator account unlocks this workspace.</p><form onSubmit={submit}><label htmlFor="signup-email">Email</label><input id="signup-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="signup-password">Password</label><input id="signup-password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={1024} aria-describedby="password-requirement"/><small id="password-requirement">Use at least 12 characters.</small><label htmlFor="confirm-password">Confirm password</label><input id="confirm-password" name="confirm-password" type="password" autoComplete="new-password" required maxLength={1024} aria-invalid={mismatch} aria-describedby={mismatch ? 'confirm-error' : undefined}/>{mismatch && <small id="confirm-error" role="alert" aria-live="assertive">Passwords do not match.</small>}{error && <div className="login-error" role="alert" aria-live="assertive">{error}</div>}<button className="primary-button" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}<span aria-hidden="true">→</span></button></form><button type="button" className="signup-link" onClick={onBack}>Back to sign in</button><AuthFooter/></AuthShell>;
 }
 
 function routeFromPath(): AuthPage {
@@ -333,11 +542,12 @@ function navigateAuth(page: AuthPage, setPage: (page: AuthPage) => void) {
   const path = page === 'login' || page === 'forgot-confirmed' ? '/' : page === 'forgot' ? '/forgot-password' : page === 'reset' ? '/reset-password' : '/signup';
   window.history.pushState({}, '', path); setPage(page);
 }
-function AuthShell({ children }: { children: React.ReactNode }) {
-  return <div className="login-page"><TerminalBackdrop mode="full"/><div className="login-orb orb-one"/><div className="login-orb orb-two"/><section className="login-card"><div className="login-brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem brand-emblem-lg" /><span>ChiNeScan</span></div>{children}</section><footer className="login-footer">ChiNeScan <span>•</span> Local analyst console</footer></div>;
+function AuthShell({ children, mode = 'login' }: { children: React.ReactNode; mode?: 'login' | 'register' }) {
+  const phone = usePhoneViewport();
+  return <div className={`login-page glass-auth-scene is-${mode}`} data-auth-mode={mode}><TerminalBackdrop mode={phone ? 'off' : 'full'}/><div className="auth-neon-slab" aria-hidden="true"><span>{mode === 'login' ? 'WELCOME BACK' : 'WELCOME'}</span></div><div className="login-orb orb-one"/><div className="login-orb orb-two"/><LiquidGlass tilt={false}><section className="login-card glass-auth-card"><div className="login-brand"><img src="/chinescan-emblem.svg" alt="ChiNeScan" className="brand-emblem brand-emblem-lg" /><span>ChiNeScan</span></div>{children}</section></LiquidGlass><footer className="login-footer">ChiNeScan <span>•</span> Local analyst console</footer></div>;
 }
-function LoginTransition() {
-  return <div className="login-transition" aria-label="Opening ChiNeScan workstation"><TerminalBackdrop mode="full"/><div className="transition-emblem"><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong><span>LOCAL SECURITY WORKSTATION</span></div></div>;
+function LoginTransition({ motionMode = 'full' }: { motionMode?: 'full' | 'reduced' | 'off' }) {
+  return <div className="login-transition" aria-label="Opening ChiNeScan workstation"><TerminalBackdrop mode={motionMode}/><div className="transition-emblem"><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong><span>LOCAL SECURITY WORKSTATION</span></div></div>;
 }
 function AuthFooter() { return <div className="login-foot"><span>◉</span> Hosted workspace · encrypted session</div>; }
 function ForgotPassword({ busy, error, onBack, onSubmit }: { busy: boolean; error: string; onBack: () => void; onSubmit: (email: string) => void }) {
@@ -351,18 +561,103 @@ function ResetPassword({ busy, error, onBack, onSuccess }: { busy: boolean; erro
   return <AuthShell><div className="login-label">LOCAL ACCOUNT RECOVERY</div><h1>Reset password</h1>{complete ? <><p>Password reset. You can now sign in with the new password.</p><button className="primary-button" onClick={onSuccess}>Back to sign in</button></> : <><p>Use the one-time token from the local ChiNeScan terminal.</p><form onSubmit={async (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const email = String(form.get('email')); const token = String(form.get('token')); const password = String(form.get('password')); if (password !== String(form.get('confirm-password'))) { setFieldError('Passwords do not match.'); return; } if (password.length < 12) { setFieldError('Use at least 12 characters.'); return; } setFieldError(''); try { await api.resetPassword(email, token, password); setComplete(true); } catch { setFieldError('Reset could not be completed. Request a new local token.'); } }}><label htmlFor="reset-email">Email</label><input id="reset-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="reset-token">Reset token</label><input id="reset-token" name="token" autoComplete="off" required minLength={32} maxLength={256}/><label htmlFor="reset-password">New password</label><input id="reset-password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={1024} aria-describedby="reset-requirement"/><small id="reset-requirement">Use at least 12 characters.</small><label htmlFor="reset-confirm">Confirm password</label><input id="reset-confirm" name="confirm-password" type="password" autoComplete="new-password" required maxLength={1024} aria-invalid={fieldError === 'Passwords do not match.'} aria-describedby={fieldError === 'Passwords do not match.' ? 'reset-confirm-error' : undefined}/>{fieldError === 'Passwords do not match.' && <small id="reset-confirm-error" role="alert">{fieldError}</small>}{fieldError && fieldError !== 'Passwords do not match.' && <div className="login-error" role="alert">{fieldError}</div>}{error && <div className="login-error" role="alert">{error}</div>}<button className="primary-button" disabled={busy}>{busy ? 'Resetting…' : 'Reset password'}<span aria-hidden="true">→</span></button></form><button className="signup-link" onClick={onBack}>Back to sign in</button><AuthFooter/></>}</AuthShell>;
 }
 
-function CenteredState({ title, detail }: { title: string; detail: string }) { return <div className="center-state"><div className="spinner"/><h1>{title}</h1><p>{detail}</p></div>; }
-
-function OverviewPanel({ data, onScans, onFindings, onOpen }: { data: Overview | null; onScans: () => void; onFindings: () => void; onOpen: (id: string) => void }) {
-  if (!data) return <div className="skeleton-card"/>;
-  const severities: Array<keyof Overview['findings_by_severity']> = ['critical', 'high', 'medium', 'low', 'info'];
-  const verdictSummary = <section className="panel"><div className="panel-heading"><div><h2>Findings by verdict</h2><p>Leads are kept separate from confirmed and likely issues.</p></div></div><div className="severity-list">{(['confirmed', 'likely', 'lead'] as const).map((verdict) => <div className="severity-row" key={verdict}><span>{verdict}</span><div className="severity-track"/><strong>{data.findings_by_verdict?.[verdict] ?? 0}</strong></div>)}</div></section>;
-  const topFixFirst = data.top_fix_first ?? [];
-  const fixFirst = <section className="panel"><div className="panel-heading"><div><h2>Fix first</h2><p>Confirmed and likely findings only</p></div></div>{topFixFirst.length ? <ol>{topFixFirst.map((item, index) => <li key={`${item.location}-${index}`}><strong>{item.title}</strong> · {item.severity} · <code>{item.location}</code></li>)}</ol> : <p>No confirmed or likely findings are queued for fixes.</p>}</section>;
-  return <>{verdictSummary}{fixFirst}<div className="welcome-strip"><div className="welcome-symbol">✳</div><div><strong>Your local workspace is ready</strong><p>Data shown here is read from your configured ChiNeScan database.</p></div><span className="connected"><i/> Connected</span></div><div className="metric-grid"><Metric label="STORED SCANS" value={data.scan_count} icon="⌕" tone="blue" onClick={onScans}/><Metric label="STORED FINDINGS" value={data.finding_count} icon="◈" tone="violet" onClick={onFindings}/><Metric label="CRITICAL FINDINGS" value={data.findings_by_severity.critical} icon="↑" tone="red" onClick={onFindings}/></div><div className="overview-grid"><section className="panel recent-panel"><div className="panel-heading"><div><h2>Recent scans</h2><p>Your latest locally stored assessments</p><p className="evidence-note">Matches are leads rather than proof; no matches do not prove safety.</p></div><button className="text-button" onClick={onScans}>View all <span>→</span></button></div>{data.recent_scans.length ? <div className="table-scroll"><table><thead><tr><th>SCAN</th><th>TYPE</th><th>STARTED</th><th>FINISHED</th><th>FINDINGS</th><th>VERDICT</th><th>GAPS</th><th>STATUS</th></tr></thead><tbody>{data.recent_scans.map((scan) => <tr data-glass key={scan.scan_id} role="button" aria-label={`Open scan ${scan.scan_id}`} onClick={() => onOpen(scan.scan_id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(scan.scan_id); } }}><td><span className="scan-icon">⌕</span><span className="mono">{scan.scan_id.slice(0, 8)}</span></td><td>{scan.project_types[0] ?? scan.scanner}</td><td>{dateOf(scan.started_at)}</td><td>{dateOf(scan.finished_at)}</td><td>{scan.finding_count}</td><td>{scan.verdict ?? '—'}</td><td>{scan.coverage_gap_count ?? 0}</td><td><Status status={scan.status}/></td></tr>)}</tbody></table></div> : <Empty title="No scans yet" text="Stored local assessments will appear here."/>}</section><section className="panel severity-panel"><div className="panel-heading"><div><h2>Findings by severity</h2><p>Counts from persisted findings</p></div></div><div className="severity-list">{severities.map((severity) => <div className="severity-row" key={severity}><SeverityPill severity={severity}/><div className="severity-track"><i className={`severity-fill ${severity}`} style={{ width: `${data.finding_count ? Math.max(4, data.findings_by_severity[severity] / data.finding_count * 100) : 0}%` }}/></div><strong>{data.findings_by_severity[severity]}</strong></div>)}</div><button className="secondary-button" onClick={onFindings}>Explore findings <span>→</span></button></section></div><div className="scope-note"><span>ⓘ</span><p><strong>Local-only workspace</strong> · No background jobs or network assessments are started from this dashboard.</p></div></>;
+function isPhoneViewport(): boolean {
+  const width = window.innerWidth;
+  const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return width < 768 || (coarsePointer && width < 900 && window.innerHeight < 900);
 }
 
-function Metric({ label, value, icon, tone, onClick }: { label: string; value: number; icon: string; tone: string; onClick: () => void }) { return <button data-glass className="metric-card" onClick={onClick}><div className={`metric-icon ${tone}`}>{icon}</div><span>{label}</span><strong>{value.toLocaleString()}</strong><small>From stored records <b>→</b></small></button>; }
+function usePhoneViewport(): boolean {
+  const [phone, setPhone] = useState(isPhoneViewport);
+  useEffect(() => {
+    const update = () => setPhone(isPhoneViewport());
+    window.addEventListener('resize', update);
+    const pointer = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+    pointer?.addEventListener('change', update);
+    return () => { window.removeEventListener('resize', update); pointer?.removeEventListener('change', update); };
+  }, []);
+  return phone;
+}
+
+function MobileOverviewLite({
+  email, overview, scans, scores, modules, findings, menuOpen, gateOpen, busy, onHome, onToggleMenu, onCloseMenu, onAccount, onLogout, onBlockedAction, onCloseGate,
+}: {
+  email: string; overview: Overview | null; scans: Scan[]; scores: ModuleScore[]; modules: ModuleCapability[]; findings: Finding[];
+  menuOpen: boolean; gateOpen: boolean; busy: boolean; onToggleMenu: () => void; onCloseMenu: () => void; onAccount: () => void;
+  onHome: () => void; onLogout: () => void; onBlockedAction: () => void; onCloseGate: () => void;
+}) {
+  const allModules = modules.filter((item) => item.name !== 'Security Dashboard');
+  const scoreFor = (name: string) => scores.find((score) => score.module === name);
+  const recentFindings = findings.slice(0, 4);
+  const critical = overview?.findings_by_severity.critical ?? 0;
+  return <div className="mobile-overview-lite">
+    <header className="mobile-lite-header">
+      <button className="mobile-menu-trigger" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} onClick={onToggleMenu}>☰</button>
+      <button className="mobile-lite-brand" type="button" onClick={onHome}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
+      <button type="button" className="mobile-user-avatar" aria-label="Account security" onClick={onAccount}>{email.slice(0, 1).toUpperCase()}</button>
+    </header>
+    {menuOpen && <>
+      <button className="mobile-nav-scrim" aria-label="Close navigation menu" onClick={onCloseMenu}/>
+      <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">
+        <div className="mobile-nav-heading"><strong>Workspace</strong><button type="button" aria-label="Close navigation menu" onClick={onCloseMenu}>×</button></div>
+        {NAV_GROUPS.map((group) => <section key={group.label} aria-label={group.label}><h2>{group.label}</h2>{group.items.map(({ section: target, glyph, label }) => <button key={target} type="button" onClick={target === 'account' ? onAccount : target === 'overview' ? onCloseMenu : () => { onCloseMenu(); onBlockedAction(); }}><span aria-hidden="true">{glyph}</span>{label}</button>)}</section>)}
+        <div className="mobile-nav-footer"><button type="button" onClick={onAccount}>Account security</button><button type="button" onClick={onLogout} disabled={busy}>Sign out</button></div>
+      </nav>
+    </>}
+    <main className="mobile-lite-content">
+      <div className="mobile-lite-kicker">OPERATOR OVERVIEW</div><h1>Your workspace</h1>
+      <p className="mobile-lite-intro">A read-only snapshot of stored assessment activity.</p>
+      <button type="button" className="mobile-new-assessment" onClick={onBlockedAction}>＋ New Assessment</button>
+      <section className="mobile-stats-grid" aria-label="Workspace statistics">
+        {[
+          ['Stored scans', overview?.scan_count ?? '—'], ['Findings', overview?.finding_count ?? '—'], ['Critical', critical],
+          ['Active modules', allModules.filter((module) => module.status === 'available' || module.status === 'partial').length || '—'],
+        ].map(([label, value]) => <div className="mobile-glass-card mobile-stat-card" key={label}><span>{label}</span><strong>{value}</strong></div>)}
+      </section>
+      <section className="mobile-lite-section"><div className="mobile-lite-section-heading"><div><span>CAPABILITIES</span><h2>Modules</h2></div><small>{allModules.length || '—'} modules</small></div>
+        <div className="mobile-module-list">{allModules.map((module) => {
+          const score = scoreFor(module.name);
+          const hasAssessedScore = score && score.checks_completed > 0 && score.score !== null;
+          return <button type="button" className="mobile-glass-card mobile-module-card" key={module.name} onClick={onBlockedAction}>
+            <span className="mobile-module-orb" aria-hidden="true"/><span className="mobile-module-copy"><strong>{module.name}</strong><small>{module.status === 'planned' ? 'Planned' : hasAssessedScore ? `${score.score}/100 · ${score.checks_completed}/${score.checks_total} checks assessed` : 'Not assessed'}</small></span><span aria-hidden="true">›</span>
+          </button>;
+        })}</div>
+      </section>
+      <section className="mobile-lite-section"><div className="mobile-lite-section-heading"><div><span>ACTIVITY</span><h2>Recent scans</h2></div><small>{overview?.scan_count ?? 0} stored</small></div>
+        {scans.slice(0, 5).map((scan) => <button className="mobile-glass-card mobile-record-row" type="button" key={scan.scan_id} onClick={onBlockedAction}><span><strong>{scan.scanner}</strong><small>{scan.status} · {scan.finding_count} findings</small></span><small>{scan.started_at ? new Date(scan.started_at).toLocaleDateString() : 'In progress'}</small></button>)}
+        {scans.length === 0 && <p className="mobile-empty-note">No recent scan records.</p>}
+      </section>
+      <section className="mobile-lite-section"><div className="mobile-lite-section-heading"><div><span>TRIAGE</span><h2>Fix first</h2></div><small>Highest priority</small></div>
+        {recentFindings.map((finding) => <button className={`mobile-glass-card mobile-finding-row severity-${finding.severity}`} type="button" key={finding.finding_id} onClick={onBlockedAction}><span className="mobile-severity-dot"/><span><strong>{finding.title}</strong><small>{finding.severity} · {finding.scanner}</small></span><span aria-hidden="true">›</span></button>)}
+        {recentFindings.length === 0 && (overview?.top_fix_first ?? []).slice(0, 4).map((finding, index) => <button className={`mobile-glass-card mobile-finding-row severity-${finding.severity}`} type="button" key={`${finding.location}-${index}`} onClick={onBlockedAction}><span className="mobile-severity-dot"/><span><strong>{finding.title}</strong><small>{finding.severity} · {finding.location}</small></span><span aria-hidden="true">›</span></button>)}
+        {recentFindings.length === 0 && !overview?.top_fix_first.length && <p className="mobile-empty-note">No fix-first items are available.</p>}
+      </section>
+      <button className="mobile-account-link" type="button" onClick={onAccount}>Account security</button>
+    </main>
+    {gateOpen && <MobileDesktopNotice onClose={onCloseGate}/>}
+  </div>;
+}
+
+function MobileAccountShell({ email, busy, menuOpen, setMenuOpen, onBack, onLogout, onNavigate, children }: { email: string; busy: boolean; menuOpen: boolean; setMenuOpen: (open: boolean) => void; onBack: () => void; onLogout: () => void; onNavigate: () => void; children: React.ReactNode }) {
+  return <div className="mobile-overview-lite mobile-account-shell"><header className="mobile-lite-header"><button type="button" className="mobile-menu-trigger" aria-label="Open navigation menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button><button className="mobile-lite-brand" type="button" onClick={onBack}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button><button type="button" className="mobile-user-avatar" aria-label="Account security for current user">{email.slice(0, 1).toUpperCase()}</button></header>{menuOpen && <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">{NAV_GROUPS.flatMap((group) => group.items).map(({ section: target, glyph, label }) => <button type="button" key={target} onClick={target === 'account' ? () => setMenuOpen(false) : target === 'overview' ? onBack : onNavigate}><span aria-hidden="true">{glyph}</span>{label}</button>)}<button type="button" onClick={onLogout} disabled={busy}>Sign out</button></nav>}<main className="mobile-lite-content mobile-account-content">{children}<button type="button" className="mobile-account-link" onClick={onBack}>Back to overview</button></main></div>;
+}
+
+function MobileDesktopNotice({ onClose }: { onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKeyDown);
+    document.querySelector<HTMLButtonElement>('.mobile-notice-close')?.focus();
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+  async function copyLink() {
+    try { await navigator.clipboard.writeText(window.location.href); setCopied(true); }
+    catch { const input = document.createElement('textarea'); input.value = window.location.href; input.setAttribute('readonly', ''); input.style.position = 'fixed'; input.style.opacity = '0'; document.body.append(input); input.select(); setCopied(document.execCommand('copy')); input.remove(); }
+  }
+  return <div className="mobile-notice-backdrop" role="presentation" onClick={onClose}><section className="mobile-notice liquid-glass" role="dialog" aria-modal="true" aria-labelledby="mobile-notice-title" onClick={(event) => event.stopPropagation()}><div className="mobile-notice-glow" aria-hidden="true"/><span className="mobile-notice-mark" aria-hidden="true">⌘</span><h2 id="mobile-notice-title">Desktop workspace</h2><p>ChiNeScan is designed for desktop. Open this workspace on a desktop or laptop for the full experience.</p><button type="button" className="primary-button" onClick={() => void copyLink()}>{copied ? 'Link copied' : 'Copy link'}</button><button type="button" className="mobile-notice-close" onClick={onClose}>Got it</button></section></div>;
+}
+
+function CenteredState({ title, detail }: { title: string; detail: string }) { return <div className="center-state"><div className="spinner"/><h1>{title}</h1><p>{detail}</p></div>; }
 
 function ScanTable({ data, page, onPage, onOpen }: { data: Page<Scan> | null; page: number; onPage: (page: number) => void; onOpen: (id: string) => void }) {
   if (!data) return <div className="skeleton-card"/>;

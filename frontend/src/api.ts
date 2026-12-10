@@ -111,16 +111,16 @@ export const api = {
   resetPassword: (email: string, token: string, password: string) => request<{ status: string }>('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, token, password }) }),
   logout: () => request<{ status: string }>('/api/auth/logout', { method: 'POST' }),
   overview: () => request<Overview>('/api/overview'),
-  scans: (offset: number, status: string, scanner = '') => {
-    const query = new URLSearchParams({ limit: '20', offset: String(offset), sort: 'started_at', order: 'desc' });
+  scans: (offset: number, status: string, scanner = '', limit = 20) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), sort: 'started_at', order: 'desc' });
     if (status) query.set('status', status);
     if (scanner) query.set('scanner', scanner);
     return request<Page<Scan>>(`/api/scans?${query}`);
   },
   scan: (id: string) => request<Scan & { finding_ids: string[] }>(`/api/scans/${encodeURIComponent(id)}`),
   importScanityReport: (id: string, reportText: string) => request<{ scan_id: string; imported: number; source: 'scanity' }>(`/api/scans/${encodeURIComponent(id)}/external-reports`, { method: 'POST', body: reportText }),
-  findings: (offset: number, severity: string) => {
-    const query = new URLSearchParams({ limit: '20', offset: String(offset), sort: 'severity', order: 'desc' });
+  findings: (offset: number, severity: string, limit = 20) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), sort: 'severity', order: 'desc' });
     if (severity) query.set('severity', severity);
     return request<Page<Finding>>(`/api/findings?${query}`);
   },
@@ -196,8 +196,8 @@ export const api = {
   logEvents: (scan: string, offset = 0, source = '') => { const query = new URLSearchParams({ limit: '20', offset: String(offset) }); if (source) query.set('source', source); return request<Page<LogEvent>>(`/api/log/analyses/${encodeURIComponent(scan)}/events?${query}`); },
   logEvent: (scan: string, id: string) => request<LogEvent>(`/api/log/analyses/${encodeURIComponent(scan)}/events/${encodeURIComponent(id)}`),
   logTimeline: (scan: string, offset = 0) => request<Page<LogTimeline>>(`/api/log/analyses/${encodeURIComponent(scan)}/timeline?limit=20&offset=${offset}`),
-  cases: (offset = 0, status = '', severity = '') => {
-    const query = new URLSearchParams({ limit: '20', offset: String(offset), sort: 'updated_at', order: 'desc' });
+  cases: (offset = 0, status = '', severity = '', limit = 20) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset), sort: 'updated_at', order: 'desc' });
     if (status) query.set('status', status); if (severity) query.set('severity', severity);
     return request<Page<CaseSummary>>(`/api/cases?${query}`);
   },

@@ -19,7 +19,7 @@ async function signIn(page: import('@playwright/test').Page, fixture: Fixture) {
   await page.getByLabel('Email').fill(fixture.email);
   await page.getByLabel('Password').fill(fixture.password);
   await page.getByRole('button', { name: /sign in/i }).click();
-  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).toBeVisible();
 }
 async function capture(page: import('@playwright/test').Page, filename: string) {
   const directory = process.env.CHINESCAN_BROWSER_SCREENSHOT_DIR;
