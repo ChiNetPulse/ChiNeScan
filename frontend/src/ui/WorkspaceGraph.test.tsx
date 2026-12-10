@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Overview } from '../types';
 import { buildWorkspaceGraph } from './graph-data';
@@ -165,5 +165,35 @@ describe('workspace 3D graph data and interactive panel', () => {
       expect(screen.getByRole('button', { name: format })).toBeInTheDocument();
     }
     expect(screen.getByRole('region', { name: 'Report coverage limits' })).toBeInTheDocument();
+  });
+
+  it('lists every API scan, finding, and case as keyboard accessible records', () => {
+    const onOpenScan = vi.fn();
+    const onOpenFinding = vi.fn();
+    const onOpenCase = vi.fn();
+    render(
+      <WorkspaceGraphPanel
+        overview={sampleOverview}
+        scans={sampleOverview.recent_scans}
+        findings={[sampleCodeFinding]}
+        cases={[sampleCase]}
+        scores={[]}
+        alerts={[]}
+        motionMode="off"
+        onOpenScan={onOpenScan}
+        onOpenFinding={onOpenFinding}
+        onOpenCase={onOpenCase}
+        onCreateCase={vi.fn()}
+        onNavigateModule={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    const records = screen.getByRole('table', { name: 'All stored scans, findings, and cases' });
+    expect(records).toBeInTheDocument();
+    expect(within(records).getByRole('button', { name: /Code assessment follow-up/i })).toBeInTheDocument();
+    expect(within(records).getByRole('button', { name: /Credential-like value in config.py/i })).toBeInTheDocument();
+    fireEvent.click(within(records).getByRole('button', { name: /Credential-like value in config.py/i }));
+    expect(onOpenFinding).toHaveBeenCalledWith('finding-code-critical');
   });
 });

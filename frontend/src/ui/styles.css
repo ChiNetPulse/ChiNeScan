@@ -168,6 +168,7 @@ tbody tr{min-height:48px}.module-card{overflow:hidden}
 .graph-canvas-wrap{position:relative;min-height:250px;display:flex;flex-direction:column;justify-content:flex-end;gap:12px}
 .graph-webgl-host{position:absolute;inset:0;min-height:240px}
 .graph-node-list{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:8px 4px}
+.graph-list-heading{position:relative;z-index:2;margin:14px 0 2px;font-size:13px;color:#e4f6f4}.graph-list-note{position:relative;z-index:2;margin:0 0 8px;color:#9bb9be;font-size:11px;line-height:1.5}.graph-stage .scene-list-entry{min-height:40px;text-align:left}.graph-stage .table-scroll{position:relative;z-index:2;max-height:42vh;overflow:auto;border:1px solid rgba(103,232,249,.16);border-radius:12px;background:rgba(4,14,19,.5)}.graph-stage .table-scroll table{width:100%;border-collapse:collapse}.graph-stage .table-scroll th,.graph-stage .table-scroll td{padding:5px 10px;border-bottom:1px solid rgba(103,232,249,.1);text-align:left;color:#bcd5d9;font-size:12px}.graph-stage .table-scroll th{position:sticky;top:0;z-index:1;background:rgba(8,24,31,.96);color:#75d9c8}
 .graph-node-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;background:rgba(8,21,29,.78);backdrop-filter:blur(10px);border:1px solid rgba(244,114,182,.35);color:#f1f5f9;font-size:.78rem;cursor:pointer}
 .graph-node-pill.is-critical{border-color:rgba(255,77,109,.75);box-shadow:0 0 14px rgba(255,77,109,.25)}
 .graph-node-pill small{color:#94a3b8;font-variant-numeric:tabular-nums}

@@ -244,7 +244,7 @@ export function WorkspaceGraphPanel({
     ];
 
   return (
-    <section className={`graph-stage panel ${selectedModule ? 'has-selected-module' : ''}`} aria-label="Interactive workspace graph">
+    <section className={`graph-stage panel ${selectedModule ? 'has-selected-module' : ''} ${listView ? 'is-list-view' : ''}`} aria-label="Interactive workspace graph">
       <div className="graph-vignette" aria-hidden="true" />
 
       <header className="graph-toolbar">
@@ -488,6 +488,14 @@ export function WorkspaceGraphPanel({
           <h2>Workspace nodes</h2>
           <p>Showing real nodes returned by the authenticated workspace APIs.</p>
           <div className="table-scroll"><table><caption className="scene-sr-only">Workspace graph nodes and their record counts</caption><thead><tr><th scope="col">Node</th><th scope="col">Type</th><th scope="col">Count</th></tr></thead><tbody>{graph.nodes.map((node) => <tr key={node.id}><td><button type="button" className="scene-list-entry" onClick={() => handleSelectNode(node)}><span className={`scene-list-dot ${node.kind} ${node.severity ?? ''}`} aria-hidden="true"/><span>{node.label}</span></button></td><td>{node.kind}</td><td>{node.count ?? '—'}</td></tr>)}</tbody></table></div>
+          <h3 className="graph-list-heading">All stored workspace records</h3>
+          <p className="graph-list-note">Complete authenticated API results are listed here, including records omitted from the 3D view when its visible-node budget is reached.</p>
+          <div className="table-scroll"><table><caption className="scene-sr-only">All stored scans, findings, and cases</caption><thead><tr><th scope="col">Record</th><th scope="col">Type</th><th scope="col">State</th></tr></thead><tbody>
+            {scans.map((scan) => <tr key={`scan:${scan.scan_id}`}><td><button type="button" className="scene-list-entry" onClick={() => onOpenScan(scan.scan_id)}><span className="scene-list-dot scan" aria-hidden="true"/><span>{scan.project_types[0] ?? scan.scanner}</span></button></td><td>Scan</td><td>{scan.status}</td></tr>)}
+            {findings.map((finding) => <tr key={`finding:${finding.finding_id}`}><td><button type="button" className="scene-list-entry" onClick={() => onOpenFinding(finding.finding_id)}><span className={`scene-list-dot finding ${finding.severity.toLowerCase()}`} aria-hidden="true"/><span>{finding.title}</span></button></td><td>Finding</td><td>{finding.severity}</td></tr>)}
+            {cases.map((item) => <tr key={`case:${item.case_id}`}><td><button type="button" className="scene-list-entry" onClick={() => onOpenCase(item.case_id)}><span className="scene-list-dot module" aria-hidden="true"/><span>{item.title}</span></button></td><td>Case</td><td>{item.status}</td></tr>)}
+            {!scans.length && !findings.length && !cases.length && <tr><td colSpan={3}>No stored records are available from the authenticated API.</td></tr>}
+          </tbody></table></div>
         </section>
       )}
 

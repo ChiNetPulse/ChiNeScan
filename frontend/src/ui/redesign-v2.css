@@ -362,6 +362,13 @@ html[data-liquid-refraction="fallback"] .liquid-glass::after { filter: blur(.55p
   .video-shell.is-sidebar-expanded .graph-stage,.video-shell.is-sidebar-expanded .graph-toolbar { padding-left: 10px; left: 10px; }
   .video-shell.is-sidebar-expanded .graph-canvas-wrap { left: 0; }
   .video-shell.is-sidebar-expanded .graph-scrubber { left: 2px; }
+  .video-shell .graph-stage .graph-scrubber { z-index: 12 !important; }
+  .video-shell .graph-stage .graph-scrubber { pointer-events: none; }
+  .video-shell .graph-stage .graph-scrubber button { pointer-events: auto; }
+  .video-shell .graph-stage .graph-toolbar { position: absolute !important; z-index: 11 !important; top: 65px !important; right: 8px; left: 8px; justify-content: center; }
+  .video-shell .scene-list-view { inset: 140px 8px 160px !important; padding: 12px; }
+  .video-shell .graph-stage.is-list-view .scene-list-view { inset: 190px 8px 160px !important; }
+  .video-shell .graph-toolbar-actions { justify-content: center; }
   .video-shell.is-sidebar-expanded .graph-legend { left: 10px; }
   .video-shell.is-sidebar-expanded .graph-orb-stage { left: 8px !important; }
   .video-shell.has-workspace-panel.is-sidebar-expanded .video-workspace-content { padding-left: 0 !important; }

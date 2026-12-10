@@ -54,6 +54,7 @@ test('full-screen graph shell stays keyboard operable and exposes its data as a 
   await expect(page.getByRole('table', { name: 'Workspace graph nodes and their record counts' })).toBeVisible();
   await expect(page.locator('.scene-list-entry').filter({ hasText: 'Code Assessment' })).toBeVisible();
   await page.screenshot({ path: 'test-results/workspace-graph-list.png', fullPage: true });
+  await page.screenshot({ path: '../docs/reference/qa/stage6-list-view.png', fullPage: false });
 
   await page.getByRole('button', { name: 'Graph view' }).click();
   const commandInput = page.getByRole('searchbox', { name: 'Filter workspace graph' });
@@ -65,10 +66,17 @@ test('full-screen graph shell stays keyboard operable and exposes its data as a 
 
   await page.getByRole('button', { name: 'ChiNeScan home' }).click();
   await expect(page.locator('.video-shell')).toHaveCSS('overflow', 'hidden');
+  if (await page.getByRole('button', { name: 'Collapse sidebar' }).isVisible()) {
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  }
   await page.screenshot({ path: 'test-results/workspace-graph-home.png', fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.graph-command-bar')).toBeVisible();
   await expect(page.locator('nav.video-dock')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'List view' }).click();
+  await expect(page.getByRole('table', { name: 'All stored scans, findings, and cases' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: '../docs/reference/qa/stage6-mobile-list.png', fullPage: false });
 });

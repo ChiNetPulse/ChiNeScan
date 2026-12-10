@@ -24,17 +24,21 @@ async function capture(page: Page, name: string): Promise<void> {
 test('captures drill-down scenes for reference comparison', async ({ page }) => {
   await signIn(page);
   await capture(page, 'stage4-sidebar-expanded.png');
+  await capture(page, 'stage6-sidebar-expanded.png');
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
   await capture(page, 'stage4-sidebar-collapsed.png');
+  await capture(page, 'stage6-sidebar-collapsed.png');
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   await page.getByRole('searchbox', { name: 'Search workspace navigation' }).fill('');
   await capture(page, 'stage1-graph-home.png');
+  await capture(page, 'stage6-graph-home.png');
   await capture(page, 'stage3-graph-home.png');
   const commandInput = page.getByRole('searchbox', { name: 'Filter workspace graph' });
   await commandInput.fill('critical');
   await expect(page.getByRole('region', { name: 'Graph search results' })).toBeVisible();
   await capture(page, 'stage3-command-bar-open.png');
+  await capture(page, 'stage6-command-bar-open.png');
   await commandInput.fill('');
 
   await page.locator('.graph-node-label').filter({ hasText: 'Code Assessment' }).click();
@@ -42,15 +46,18 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   await page.waitForTimeout(900);
   await page.addStyleTag({ content: '.graph-orb-cards { visibility: hidden !important; }' });
   await capture(page, 'stage1-orb.png');
+  await capture(page, 'stage6-orb.png');
   await capture(page, 'stage3-glass-orb.png');
   await page.addStyleTag({ content: '.graph-orb-cards { visibility: visible !important; }' });
   await expect(page.getByRole('group', { name: 'Module category cards' })).toBeVisible();
   await capture(page, 'stage1-category-cards.png');
+  await capture(page, 'stage6-category-cards.png');
   await capture(page, 'stage3-glass-cards.png');
 
   await page.locator('.graph-category-card').filter({ hasText: 'Scans' }).click();
   await expect(page.getByRole('region', { name: 'Module scans tree' })).toBeVisible();
   await capture(page, 'stage1-tree.png');
+  await capture(page, 'stage6-tree.png');
   await capture(page, 'stage3-glass-tree.png');
   await page.locator('.graph-tree-row').first().click();
   const detailPanel = page.getByRole('dialog', { name: 'scan detail panel' });
@@ -61,6 +68,7 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   await expect(detailTitle).not.toBeEmpty();
   await page.waitForTimeout(700);
   await capture(page, 'stage1-detail-panel.png');
+  await capture(page, 'stage6-detail-panel.png');
   await capture(page, 'stage3-glass-detail.png');
 
   await page.getByRole('button', { name: 'Vulnerability Reporter' }).click();
@@ -90,9 +98,11 @@ test('captures glass login and operator registration screens', async ({ browser 
   await expect(loginPage.getByRole('heading', { name: /welcome back/i })).toBeVisible();
   await loginPage.waitForTimeout(1400);
   await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-login.png'), fullPage: false });
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage6-login.png'), fullPage: false });
   await loginPage.getByRole('button', { name: 'Create operator account' }).click();
   await expect(loginPage.getByRole('heading', { name: /create operator account/i })).toBeVisible();
   await loginPage.waitForTimeout(1400);
   await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-register.png'), fullPage: false });
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage6-register.png'), fullPage: false });
   await loginPage.close();
 });
