@@ -49,6 +49,48 @@ test('module labels and hub stay collision-free at desktop breakpoints', async (
   }
 });
 
+test('slow desktop frames never replace the graph with a visible list or table', async ({ page }) => {
+  await signIn(page, 1280, 720);
+  await page.getByRole('combobox', { name: 'Performance mode' }).selectOption('auto');
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(viewport);
+    await page.waitForTimeout(120);
+    const slowFrames = await page.evaluate(async () => {
+      let delayedFrames = 0;
+      for (let index = 0; index < 8; index += 1) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => {
+          const started = performance.now();
+          while (performance.now() - started < 70) { /* Simulate a slow frame in this browser test only. */ }
+          if (performance.now() - started >= 50) delayedFrames += 1;
+          resolve();
+        }));
+      }
+      return delayedFrames;
+    });
+    expect(slowFrames).toBeGreaterThan(0);
+    await expect(page.locator('.graph-webgl-host canvas, .graph-2d-canvas').first()).toBeVisible();
+    await expect(page.locator('.scene-list-view, .graph-stage table')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'List view' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Graph view' })).toHaveCount(0);
+    expect(await page.locator('.graph-stage').evaluate((element) => !!element.querySelector('.graph-node-list'))).toBe(true);
+  }
+});
+
+test('WebGL unavailable uses an interactive 2D graph canvas', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type: string, ...args: unknown[]) {
+      if (type === 'webgl' || type === 'webgl2') return null;
+      return (original as (...values: unknown[]) => unknown).apply(this, [type, ...args]);
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+  await signIn(page, 1280, 720);
+  await expect(page.locator('.graph-2d-canvas')).toBeVisible();
+  await expect(page.locator('.graph-webgl-host')).toHaveCount(0);
+  await page.getByRole('region', { name: 'Interactive workspace graph' }).locator('[data-module-label="Code Assessment"]').click();
+  await expect(page.getByRole('region', { name: 'Code Assessment orb view' })).toBeVisible();
+});
+
 test('phone receives the static overview and desktop gate; tablet keeps desktop scene', async ({ page }) => {
   await signIn(page, 390, 844);
   await expect(page.locator('.mobile-overview-lite')).toBeVisible();

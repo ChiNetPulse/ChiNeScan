@@ -157,12 +157,17 @@ export function App() {
       return saved === 'high' || saved === 'low' ? saved : 'auto';
     } catch { return 'auto'; }
   });
+  const [reducedEffects, setReducedEffects] = useState(() => performanceMode === 'low');
   const [sidebarExpanded, setSidebarExpanded] = useState(() => window.innerWidth > 700);
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [isPhone, setIsPhone] = useState(isPhoneViewport);
   const [mobileGateOpen, setMobileGateOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useGlassTracking(!isPhone);
+
+  useEffect(() => {
+    document.documentElement.dataset.graphEffects = reducedEffects ? 'reduced' : 'normal';
+  }, [reducedEffects]);
 
   useEffect(() => {
     const updateViewport = () => setIsPhone(isPhoneViewport());
@@ -396,7 +401,7 @@ export function App() {
     <header className="video-topbar">
       <button type="button" className="video-brand" aria-label="ChiNeScan home" onClick={() => navigateSection('overview')}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
       <div className="video-topbar-center" aria-label="Scene controls"><span className="video-scene-state"><i/> {isGraphExperience ? 'WORKSPACE GRAPH' : title.toUpperCase()}</span><button type="button" className="video-icon-button" aria-label="Reset workspace view" onClick={() => navigateSection('overview')}>⌂</button></div>
-      <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><label className="video-performance-toggle" title="Graph rendering quality"><span>◌</span><select aria-label="Performance mode" value={performanceMode} onChange={(event) => { const next = event.target.value as 'auto' | 'high' | 'low'; setPerformanceMode(next); try { window.localStorage.setItem('chinescan-performance-mode', next); } catch { /* Browser storage may be unavailable. */ } }}><option value="auto">Auto</option><option value="high">High</option><option value="low">Low</option></select></label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
+      <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><label className="video-performance-toggle" title="Graph rendering quality"><span>◌</span><select aria-label="Performance mode" value={performanceMode} onChange={(event) => { const next = event.target.value as 'auto' | 'high' | 'low'; setPerformanceMode(next); setReducedEffects(next === 'low'); try { window.localStorage.setItem('chinescan-performance-mode', next); } catch { /* Browser storage may be unavailable. */ } }}><option value="auto">Auto</option><option value="high">High</option><option value="low">Low</option></select>{reducedEffects && <small className="video-reduced-effects" role="status">Reduced effects</small>}</label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
     </header>
     <LiquidGlass tilt={false}><nav className={`video-dock liquid-sidebar ${sidebarExpanded ? 'is-expanded' : 'is-collapsed'}`} aria-label="Workspace navigation">
       <div className="liquid-sidebar-header">
@@ -458,6 +463,7 @@ export function App() {
               alerts={graphAlerts}
               motionMode={backgroundMode}
               performanceMode={performanceMode}
+              onReducedEffectsChange={setReducedEffects}
               initialModuleName={section === 'reports' ? 'Vulnerability Reporter' : undefined}
               onOpenScan={(id) => setDetail({ kind: 'scan', id })}
               onOpenFinding={(id) => setDetail({ kind: 'finding', id })}

@@ -16,7 +16,7 @@ type ScenePerformance = {
   rendererFps: number;
   quality: string;
   renderedNodes: number;
-  fallback: boolean;
+  visibleList: boolean;
 };
 
 async function measureScene(page: import('@playwright/test').Page, durationMs: number): Promise<ScenePerformance> {
@@ -62,7 +62,7 @@ async function measureScene(page: import('@playwright/test').Page, durationMs: n
       rendererFps: Number(document.querySelector<HTMLElement>('.graph-webgl-host')?.dataset.fps ?? 0),
       quality: document.querySelector<HTMLElement>('.graph-webgl-host')?.dataset.quality ?? 'unknown',
       renderedNodes: Number(document.querySelector<HTMLElement>('.graph-webgl-host')?.dataset.nodeCount ?? 0),
-      fallback: !!document.querySelector('.scene-list-view'),
+      visibleList: [...document.querySelectorAll<HTMLElement>('.scene-list-view, .graph-stage table')].some((element) => element.getClientRects().length > 0),
     };
   }, durationMs);
 }
@@ -84,12 +84,15 @@ test('profiles graph interactions at 1080p with browser performance entries', as
   await page.getByRole('combobox', { name: 'Performance mode' }).selectOption('auto');
   await page.waitForFunction(() => {
     const host = document.querySelector<HTMLElement>('.graph-webgl-host');
-    return !!document.querySelector('.scene-list-view') || Number(host?.dataset.fps ?? 0) >= 50;
+    return host?.dataset.quality === 'reduced' || Number(host?.dataset.fps ?? 0) >= 50;
   }, null, { timeout: 15_000 });
 
   const result = await measureScene(page, 5000);
   console.log(`SCENE_PERFORMANCE_AFTER ${JSON.stringify(result)}`);
   expect(result.frames).toBeGreaterThan(1);
-  expect(result.fps > 45 || result.fallback, 'Auto must sustain interactive frame cadence or switch to the accessible list fallback').toBe(true);
+  expect(result.fps > 45 || result.quality === 'reduced', 'Auto must sustain interactive frame cadence or reduce graphics quality').toBe(true);
+  expect(result.visibleList).toBe(false);
+  await expect(page.getByRole('button', { name: 'List view' })).toHaveCount(0);
+  if (result.quality === 'reduced') await expect(page.getByRole('status').filter({ hasText: 'Reduced effects' })).toBeVisible();
   expect(result.renderedNodes).toBeLessThanOrEqual(500);
 });

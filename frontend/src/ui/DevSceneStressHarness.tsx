@@ -4,7 +4,7 @@ import type { GraphEdge, GraphNode } from './graph-data';
 
 /** Development-only synthetic scene; reachable only at /__dev/scene-stress. */
 export function DevSceneStressHarness() {
-  const [fallback, setFallback] = useState(false);
+  const [reducedEffects, setReducedEffects] = useState(false);
   const [zoom, setZoom] = useState(1);
   const scene = useMemo(() => {
     const nodes: GraphNode[] = [{ id: 'stress-hub', label: 'Stress workspace', kind: 'hub', x: 0, y: 0, z: 0 }];
@@ -26,7 +26,8 @@ export function DevSceneStressHarness() {
     return { nodes, edges };
   }, []);
   return <main className="dev-stress-shell"><header><strong>Development scene stress test</strong><span>2,000 synthetic nodes · never used by production workspaces</span></header>
-    {fallback ? <section className="dev-stress-fallback" aria-label="Weak device fallback"><h1>Accessible scene fallback</h1><p>Auto selected the list view after sustained low frame rate.</p><p>2,000 synthetic records · graph renderer capped to 500 nodes before fallback.</p></section> : <div className="dev-stress-canvas"><WorkspaceGraphCanvas nodes={scene.nodes} edges={scene.edges} selectedNodeId={null} zoomLevel={zoom} onZoomChange={setZoom} motionMode="full" performanceMode="auto" onSelectNode={() => undefined} onHoverNode={() => undefined} onWeakDeviceFallback={() => setFallback(true)}/></div>}
+    <div className="dev-stress-canvas"><WorkspaceGraphCanvas nodes={scene.nodes} edges={scene.edges} selectedNodeId={null} zoomLevel={zoom} onZoomChange={setZoom} motionMode="full" performanceMode="auto" onSelectNode={() => undefined} onHoverNode={() => undefined} onReducedEffectsChange={setReducedEffects}/></div>
     <output aria-label="Synthetic node count">Synthetic graph: {scene.nodes.length} nodes / {scene.edges.length} edges</output>
+    <output aria-label="Reduced effects status">{reducedEffects ? 'Reduced effects active' : 'Full effects active'}</output>
   </main>;
 }

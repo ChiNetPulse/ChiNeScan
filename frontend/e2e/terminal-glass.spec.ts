@@ -4,7 +4,7 @@ const urls = JSON.parse(process.env.CHINESCAN_BROWSER_TEST_URLS ?? '{}') as {
   standard?: { url: string; email: string; password: string };
 };
 
-test('full-screen graph shell stays keyboard operable and exposes its data as a list', async ({ page }) => {
+test('full-screen graph shell stays keyboard operable with a hidden semantic graph list', async ({ page }) => {
   const fixture = urls.standard;
   expect(fixture).toBeDefined();
   if (!fixture) throw new Error('Standard local browser fixture is unavailable.');
@@ -31,7 +31,7 @@ test('full-screen graph shell stays keyboard operable and exposes its data as a 
   await page.getByRole('searchbox', { name: 'Filter workspace graph' }).fill('');
 
   const graphRegion = page.getByRole('region', { name: 'Interactive workspace graph' });
-  await graphRegion.getByRole('button', { name: /Code Assessment/ }).click();
+  await graphRegion.locator('[data-module-label="Code Assessment"]').click();
   await expect(page.getByRole('region', { name: 'Code Assessment orb view' })).toBeVisible();
   await page.waitForTimeout(500);
   await page.screenshot({ path: 'test-results/workspace-orb.png', fullPage: true });
@@ -49,16 +49,15 @@ test('full-screen graph shell stays keyboard operable and exposes its data as a 
   await page.waitForTimeout(2100);
   await page.screenshot({ path: 'test-results/workspace-graph-home.png', fullPage: true });
 
-  const listToggle = page.getByRole('button', { name: 'List view' });
-  await listToggle.focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('region', { name: 'Workspace graph data list' })).toBeVisible();
-  await expect(page.getByRole('table', { name: 'Workspace graph nodes and their record counts' })).toBeVisible();
-  await expect(page.locator('.scene-list-entry').filter({ hasText: 'Code Assessment' })).toBeVisible();
-  await page.screenshot({ path: 'test-results/workspace-graph-list.png', fullPage: true });
-  await page.screenshot({ path: '../docs/reference/qa/stage6-list-view.png', fullPage: false });
-
-  await page.getByRole('button', { name: 'Graph view' }).click();
+  await expect(page.getByRole('button', { name: 'List view' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Graph view' })).toHaveCount(0);
+  await expect(page.locator('.scene-list-view')).toHaveCount(0);
+  await expect(page.locator('.graph-semantic-nodes')).toHaveCount(1);
+  await expect(page.locator('.graph-semantic-nodes button').filter({ hasText: 'Code Assessment' })).toHaveCount(1);
+  const semanticNode = page.locator('.graph-semantic-nodes button').nth(1);
+  await semanticNode.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.graph-semantic-nodes button').nth(2)).toBeFocused();
   const commandInput = page.getByRole('searchbox', { name: 'Filter workspace graph' });
   await commandInput.fill('go to modules');
   await commandInput.press('Enter');

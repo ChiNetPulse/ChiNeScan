@@ -366,8 +366,6 @@ html[data-liquid-refraction="fallback"] .liquid-glass::after { filter: blur(.55p
   .video-shell .graph-stage .graph-scrubber { pointer-events: none; }
   .video-shell .graph-stage .graph-scrubber button { pointer-events: auto; }
   .video-shell .graph-stage .graph-toolbar { position: absolute !important; z-index: 11 !important; top: 65px !important; right: 8px; left: 8px; justify-content: center; }
-  .video-shell .scene-list-view { inset: 140px 8px 160px !important; padding: 12px; }
-  .video-shell .graph-stage.is-list-view .scene-list-view { inset: 190px 8px 160px !important; }
   .video-shell .graph-toolbar-actions { justify-content: center; }
   .video-shell.is-sidebar-expanded .graph-legend { left: 10px; }
   .video-shell.is-sidebar-expanded .graph-orb-stage { left: 8px !important; }
@@ -445,11 +443,9 @@ html[data-liquid-refraction="fallback"] .liquid-glass::after { filter: blur(.55p
 .video-performance-toggle option { background:#08171b; color:#e5f3f4; }
 .dev-stress-shell { position:fixed; inset:0; overflow:hidden; background:#050d12; color:#eaf6f4; }
 .dev-stress-shell>header { position:absolute; z-index:4; top:12px; left:18px; display:grid; gap:4px; }
-.dev-stress-shell>header span,.dev-stress-shell>output,.dev-stress-fallback p { color:#8da9ab; font-size:11px; }
 .dev-stress-canvas { position:absolute; inset:0; }
 .dev-stress-canvas .graph-webgl-host { position:absolute; inset:0; }
 .dev-stress-shell>output { position:absolute; z-index:4; right:18px; bottom:16px; }
-.dev-stress-fallback { position:absolute; inset:20% 10%; padding:30px; border:1px solid rgba(151,211,207,.2); border-radius:24px; background:rgba(8,24,30,.9); }
 @media (max-width:767px) {
   .video-shell .graph-toolbar,.video-shell .graph-run-btn,.video-shell .video-topbar-center,.video-shell>.video-dock,.video-shell .graph-underlay { display:none!important; }
   .video-shell .video-topbar { display:none!important; }

@@ -13,7 +13,7 @@ type Props = {
   performanceMode?: 'auto' | 'high' | 'low';
   onSelectNode: (node: GraphNode) => void;
   onHoverNode: (node: GraphNode | null) => void;
-  onWeakDeviceFallback?: () => void;
+  onReducedEffectsChange?: (reduced: boolean) => void;
 };
 
 export function limitGraphScene(nodes: GraphNode[], edges: GraphEdge[], limit = 500): { nodes: GraphNode[]; edges: GraphEdge[] } {
@@ -59,7 +59,7 @@ export function WorkspaceGraphCanvas({
   performanceMode = 'auto',
   onSelectNode,
   onHoverNode,
-  onWeakDeviceFallback,
+  onReducedEffectsChange,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const zoomRef = useRef(zoomLevel);
@@ -70,12 +70,12 @@ export function WorkspaceGraphCanvas({
   hoverRef.current = onHoverNode;
   const zoomChangeRef = useRef(onZoomChange);
   zoomChangeRef.current = onZoomChange;
-  const fallbackRef = useRef(onWeakDeviceFallback);
-  fallbackRef.current = onWeakDeviceFallback;
+  const qualityChangeRef = useRef(onReducedEffectsChange);
+  qualityChangeRef.current = onReducedEffectsChange;
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || motionMode === 'off') return;
+    if (!host) return;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
@@ -86,7 +86,7 @@ export function WorkspaceGraphCanvas({
 
     const width = Math.max(320, host.clientWidth || 640);
     const height = Math.max(280, host.clientHeight || 420);
-    const qualityDpr = performanceMode === 'high' ? 1.5 : performanceMode === 'low' ? 0.85 : Math.min(window.devicePixelRatio || 1, 1.25);
+    const qualityDpr = performanceMode === 'high' ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(window.devicePixelRatio || 1, 1.25);
     renderer.setPixelRatio(qualityDpr);
     renderer.setSize(width, height);
     renderer.setClearColor(0x050d12, 0);
@@ -223,11 +223,11 @@ export function WorkspaceGraphCanvas({
     nodeCloud.instanceMatrix.needsUpdate = true;
     if (nodeCloud.instanceColor) nodeCloud.instanceColor.needsUpdate = true;
     graphGroup.add(nodeCloud);
-    if (performanceMode === 'low') nodeCloud.count = Math.max(1, Math.ceil(renderNodes.length * 0.45));
+    if (performanceMode === 'low') nodeCloud.count = Math.max(1, Math.ceil(renderNodes.length * 0.35));
     const nodeGlowGeometry = new THREE.BufferGeometry();
     nodeGlowGeometry.setAttribute('position', new THREE.Float32BufferAttribute(glowPositions, 3));
     nodeGlowGeometry.setAttribute('color', new THREE.Float32BufferAttribute(glowColors, 3));
-    if (performanceMode === 'low') nodeGlowGeometry.setDrawRange(0, Math.max(1, Math.ceil(renderNodes.length * 0.45)));
+    if (performanceMode === 'low') nodeGlowGeometry.setDrawRange(0, Math.max(1, Math.ceil(renderNodes.length * 0.35)));
     const nodeGlow = new THREE.Points(nodeGlowGeometry, new THREE.PointsMaterial({
       map: createGlowTexture('rgba(255,255,255,.9)', 'rgba(125,211,252,.3)'),
       size: 0.72,
@@ -359,8 +359,22 @@ export function WorkspaceGraphCanvas({
     let sampleFrames = 0;
     let lowFpsSince = 0;
     let highFpsSince = 0;
-    let lowQualitySince = 0;
-    let qualityReduced = performanceMode === 'low';
+    let qualityLevel = performanceMode === 'low' ? 2 : 0;
+    const applyQualityLevel = (level: number) => {
+      qualityLevel = Math.max(0, Math.min(2, level));
+      const nodeFraction = qualityLevel === 0 ? 1 : qualityLevel === 1 ? 0.65 : 0.3;
+      renderer.setPixelRatio(qualityLevel === 0 ? qualityDpr : qualityLevel === 1 ? Math.min(qualityDpr, 1) : Math.min(qualityDpr, 0.75));
+      renderer.setSize(host.clientWidth, host.clientHeight);
+      nodeCloud.count = Math.max(1, Math.ceil(renderNodes.length * nodeFraction));
+      nodeGlowGeometry.setDrawRange(0, Math.max(1, Math.ceil(renderNodes.length * nodeFraction)));
+      branchGeometry?.setDrawRange(0, Math.floor((branchPositions.length / 3) * (qualityLevel === 0 ? 1 : qualityLevel === 1 ? 0.7 : 0.35)));
+      dust.visible = qualityLevel < 2;
+      if (dust.material instanceof THREE.PointsMaterial) dust.material.opacity = qualityLevel === 0 ? 0.35 : qualityLevel === 1 ? 0.12 : 0;
+      host.dataset.quality = qualityLevel > 0 ? 'reduced' : performanceMode === 'high' ? 'high' : 'auto';
+      host.dataset.qualityLevel = String(qualityLevel);
+      qualityChangeRef.current?.(qualityLevel > 0);
+    };
+    applyQualityLevel(qualityLevel);
     let disposed = false;
     const render = (now: number) => {
       if (disposed) return;
@@ -372,29 +386,16 @@ export function WorkspaceGraphCanvas({
       if (now - sampleStart >= 1000) {
         const fps = (sampleFrames * 1000) / (now - sampleStart);
         host.dataset.fps = String(Math.round(fps));
-        if (performanceMode === 'auto' && fps < 45) lowFpsSince ||= now;
+        if (performanceMode === 'auto' && fps < 52) lowFpsSince ||= now;
         else lowFpsSince = 0;
         if (performanceMode === 'auto' && fps > 58) highFpsSince ||= now;
         else highFpsSince = 0;
-        const lowerQuality = performanceMode === 'auto' && !qualityReduced && lowFpsSince && now - lowFpsSince > 1800;
-        const restoreQuality = performanceMode === 'auto' && qualityReduced && highFpsSince && now - highFpsSince > 8000;
+        const lowerQuality = performanceMode === 'auto' && qualityLevel < 2 && lowFpsSince && now - lowFpsSince > 450;
+        const restoreQuality = performanceMode === 'auto' && qualityLevel > 0 && highFpsSince && now - highFpsSince > 8000;
         if (lowerQuality || restoreQuality) {
-          qualityReduced = Boolean(lowerQuality);
-          renderer.setPixelRatio(qualityReduced ? Math.min(qualityDpr, 0.65) : qualityDpr);
-          renderer.setSize(host.clientWidth, host.clientHeight);
-          nodeCloud.count = qualityReduced ? Math.max(1, Math.ceil(renderNodes.length * 0.45)) : renderNodes.length;
-          nodeGlowGeometry.setDrawRange(0, qualityReduced ? Math.max(1, Math.ceil(renderNodes.length * 0.45)) : renderNodes.length);
-          if (dust.material instanceof THREE.PointsMaterial) dust.material.opacity = qualityReduced ? 0.12 : 0.35;
+          applyQualityLevel(qualityLevel + (lowerQuality ? 1 : -1));
           lowFpsSince = 0;
           highFpsSince = 0;
-        }
-        host.dataset.quality = performanceMode === 'low' || qualityReduced ? 'reduced' : performanceMode === 'high' ? 'high' : 'auto';
-        if (performanceMode === 'auto' && qualityReduced && fps < 45) lowQualitySince ||= now;
-        else lowQualitySince = 0;
-        if (lowQualitySince && now - lowQualitySince > 4000) {
-          host.dataset.fallback = 'list';
-          fallbackRef.current?.();
-          return;
         }
         sampleStart = now;
         sampleFrames = 0;

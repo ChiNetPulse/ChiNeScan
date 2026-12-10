@@ -1,30 +1,39 @@
 # Redesign performance notes
 
-Measurements captured on the local Windows Playwright Chromium runner at 1920×1080. The runner's WebGL implementation is software-backed and is not representative of a mid-range laptop GPU; values below are reported as observed.
+Measurements run on the local Windows Playwright Chromium runner at 1920×1080. Its WebGL implementation is software-backed, so it is not representative of a laptop GPU. The browser test records frame intervals and long tasks; these values describe this runner only.
 
-## Before changes
+## Before this change
 
-The pre-change dashboard graph was profiled for five seconds while Playwright moved the pointer across the graph:
+The previous graph profile recorded 5 FPS during interaction (p95 216.7 ms), 26 frames over 50 ms, and 18 long tasks (475 ms maximum). Auto then switched the dashboard to a list, masking graph performance.
 
-- Browser animation frames: 27 in 5 seconds (about 5 FPS)
-- Average frame interval: 189.21 ms; p95: 216.7 ms; maximum: 233.3 ms
-- Frames over 50 ms: 26
-- Long tasks over 50 ms: 18; longest: 475 ms
+## Current behavior and measured result
 
-## After changes
+Auto keeps the graph on screen at every quality level. It steps effects down after sustained slow frames and restores one step only after a longer stable interval. Manual Low is still a graph. The 2D canvas fallback also keeps the same nodes and module click-through when WebGL is unavailable. A visually hidden semantic list supplies screen-reader access without presenting a second visible dashboard.
 
-The updated graph now caps rendering at 500 nodes, updates hover state only when the selected node changes, updates only adjacent edge colors, avoids per-frame instance-buffer writes, runs force settling in a Web Worker, and drops antialiasing/resolution/particle work in Auto mode. On this runner, the WebGL implementation is software-backed. Auto detects that renderer and opens the accessible List view; selecting High still allows the 3D scene for visual QA.
+Quality steps reduce rendered nodes and edges, particles, DPR, bloom and blur. Low caps DPR at 1.25; Auto can reduce it further. Large glass surfaces use a tinted fallback instead of SVG refraction, and visible graph labels are limited to module labels plus the hovered or selected node and its neighbors. The performance menu reports “Reduced effects” when Auto has stepped down.
 
-With High selected, the latest browser sample of the graph interaction path recorded:
+Latest full Playwright run at 1920×1080 recorded, with High selected during interaction:
 
-- Browser animation frames: 10 in 2 seconds (about 5 FPS)
-- Average frame interval: 198.09 ms; p95: 249.9 ms; maximum: 249.9 ms
-- Frames over 50 ms: 10
-- Long tasks during the measured interval: 4; longest: 54 ms
+- 4 FPS; average frame interval 243.1 ms; p95 and maximum 266.7 ms.
+- 8 frames over 50 ms; PerformanceObserver reported no long tasks in that sample.
+- Auto then reduced quality and retained the graph: 5 FPS; average frame interval 213.94 ms; p95 and maximum 250 ms; 24 frames over 50 ms; no long tasks reported by PerformanceObserver.
 
-After switching back to Auto, the accessible list view recorded 54 FPS, p95 16.8 ms, with two frames over 50 ms and no long tasks. The graph renderer itself did not meet the 60 FPS target on this runner. The 2,000-node graph stress test recorded 7 FPS at p95 166.7 ms while rendering its capped 500 nodes, with 14 frames over 50 ms and a 598 ms longest graph-phase task; Auto then selected List view, which measured 61 FPS with zero frames over 50 ms. These results are specific to the local software-rendered browser. Graph performance on a hardware-accelerated mid-range laptop remains unverified.
+The development 2,000-node stress scene recorded 9 FPS, p95 149.9 ms, 18 frames over 50 ms, and one 451 ms longest graph-phase task while rendering the 500-node cap. Auto reduced effects and kept the graph visible. These software-rendered measurements do not meet 60 FPS. Hardware-accelerated performance on a mid-range laptop has not been measured here, so the 60 FPS target remains unverified on real hardware.
 
-The initial pre-change pointer movement used Playwright's external mouse commands; the after measurement dispatches pointer events inside the page to avoid protocol round-trip stalls. Treat the before and after numbers as environment diagnostics, not a controlled benchmark comparison.
+The initial pre-change pointer movement used Playwright's external mouse commands; current measurements dispatch events inside the page to avoid protocol round-trip stalls. Treat before and after numbers as environment diagnostics rather than a controlled benchmark comparison.
+
+The 2,000-node stress harness is development-only; production data is never fabricated. It verifies that Auto reduces graph quality without replacing the graph with another screen.
+
+## Bundle sizes
+
+Latest Vite production build (gzip):
+
+- Initial shell JS: 89.85 KB; CSS: 24.96 KB; HTML: 0.56 KB.
+- Lazy graph panel: 9.83 KB; lazy graph canvas: 3.83 KB; 2D fallback: 1.75 KB.
+- Shared Three.js scene chunk: 140.88 KB; force-layout worker: 1.25 KB.
+- Graph panel, canvas, scene and worker together: about 155.79 KB gzip.
+
+## How to reproduce
 
 ## Bundle sizes
 

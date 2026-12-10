@@ -8,6 +8,9 @@ import { layoutModuleLabelBoxes, type LabelBox } from './graph-label-layout';
 const WorkspaceGraphCanvas = lazy(() =>
   import('./WorkspaceGraphCanvas').then((m) => ({ default: m.WorkspaceGraphCanvas })),
 );
+const WorkspaceGraph2DCanvas = lazy(() =>
+  import('./WorkspaceGraph2DCanvas').then((m) => ({ default: m.WorkspaceGraph2DCanvas })),
+);
 
 type Props = {
   decorative?: boolean;
@@ -20,6 +23,7 @@ type Props = {
   alerts: DashboardAlert[];
   motionMode: 'full' | 'reduced' | 'off';
   performanceMode?: 'auto' | 'high' | 'low';
+  onReducedEffectsChange?: (reduced: boolean) => void;
   onOpenScan: (scanId: string) => void;
   onOpenFinding: (findingId: string) => void;
   onOpenCase: (caseId: string) => void;
@@ -38,18 +42,15 @@ type SelectedRecord =
   | { kind: 'report'; item: Scan };
 type ReportFormat = 'markdown' | 'html' | 'json' | 'csv' | 'sarif';
 
-function detectWebGL(): { available: boolean; software: boolean } {
+function detectWebGL(): { available: boolean } {
   try {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
-    if (!ctx) return { available: false, software: false };
-    const debugInfo = ctx.getExtension('WEBGL_debug_renderer_info');
-    const renderer = debugInfo ? String(ctx.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : '';
-    const software = /swiftshader|llvmpipe|software rasterizer|software renderer/i.test(renderer);
+    if (!ctx) return { available: false };
     ctx?.getExtension('WEBGL_lose_context')?.loseContext();
-    return { available: true, software };
+    return { available: true };
   } catch {
-    return { available: false, software: false };
+    return { available: false };
   }
 }
 
@@ -64,6 +65,7 @@ export function WorkspaceGraphPanel({
   alerts,
   motionMode,
   performanceMode = 'auto',
+  onReducedEffectsChange,
   onOpenScan,
   onOpenFinding,
   onOpenCase,
@@ -85,7 +87,6 @@ export function WorkspaceGraphPanel({
   const [exportError, setExportError] = useState('');
   const [webglSupport] = useState(detectWebGL);
   const webglReady = webglSupport.available;
-  const [listView, setListView] = useState(() => !decorative && performanceMode === 'auto' && webglSupport.software);
   const nodeListRef = useRef<HTMLDivElement | null>(null);
   const [moduleLabelBoxes, setModuleLabelBoxes] = useState<Record<string, LabelBox>>({});
   const [forcePositions, setForcePositions] = useState<Record<string, { x: number; y: number; z: number }>>({});
@@ -119,7 +120,7 @@ export function WorkspaceGraphPanel({
 
   useLayoutEffect(() => {
     const host = nodeListRef.current;
-    if (!host || selectedModuleName || listView) return;
+    if (!host || selectedModuleName) return;
     const calculate = () => {
       const bounds = host.getBoundingClientRect();
       if (!bounds.width || !bounds.height) return;
@@ -152,13 +153,7 @@ export function WorkspaceGraphPanel({
     observer?.observe(host);
     window.addEventListener('resize', calculate);
     return () => { observer?.disconnect(); window.removeEventListener('resize', calculate); };
-  }, [graph.modules, displayNodes, selectedModuleName, listView]);
-
-  useEffect(() => {
-    if (decorative) setListView(false);
-    else if (performanceMode === 'high' && webglSupport.available) setListView(false);
-    else if (performanceMode === 'auto' && webglSupport.software) setListView(true);
-  }, [decorative, performanceMode, webglSupport]);
+  }, [graph.modules, displayNodes, selectedModuleName]);
 
   const selectedModule = useMemo(
     () => graph.modules.find((m) => m.name === selectedModuleName) ?? null,
@@ -316,7 +311,7 @@ export function WorkspaceGraphPanel({
     ];
 
   return (
-    <section className={`graph-stage panel ${selectedModule ? 'has-selected-module' : ''} ${listView ? 'is-list-view' : ''}`} aria-label="Interactive workspace graph">
+    <section className={`graph-stage panel ${selectedModule ? 'has-selected-module' : ''}`} aria-label="Interactive workspace graph">
       <div className="graph-vignette" aria-hidden="true" />
 
       <header className="graph-toolbar">
@@ -349,9 +344,6 @@ export function WorkspaceGraphPanel({
           <button type="button" className="graph-chip-btn" onClick={resetView}>
             Reset
           </button>
-          <button type="button" className="graph-chip-btn" aria-pressed={listView} onClick={() => setListView((current) => !current)}>
-            {listView ? 'Graph view' : 'List view'}
-          </button>
           <button type="button" className="primary-button graph-run-btn" onClick={() => onNavigateModule('jobs')}>
             New Assessment
           </button>
@@ -371,9 +363,9 @@ export function WorkspaceGraphPanel({
         </button>
       </aside>
 
-      {!selectedModule && !listView ? (
+      {!selectedModule ? (
         <div className="graph-canvas-wrap">
-          {webglReady && motionMode !== 'off' ? (
+          {webglReady ? (
             <Suspense fallback={<div className="skeleton-card" />}>
               <WorkspaceGraphCanvas
                 nodes={displayNodes}
@@ -385,13 +377,13 @@ export function WorkspaceGraphPanel({
                 performanceMode={performanceMode}
                 onSelectNode={handleSelectNode}
                 onHoverNode={setHoveredNode}
-                onWeakDeviceFallback={decorative ? undefined : () => setListView(true)}
+                onReducedEffectsChange={decorative ? undefined : onReducedEffectsChange}
               />
             </Suspense>
           ) : (
-            <div className="graph-fallback-notice">
-              <span>2D Accessible Graph View</span>
-            </div>
+            <Suspense fallback={<div className="skeleton-card" />}>
+              <WorkspaceGraph2DCanvas nodes={displayNodes} edges={graph.edges} zoomLevel={zoom} onZoomChange={setZoom} motionMode={motionMode} performanceMode={performanceMode} onSelectNode={handleSelectNode} onHoverNode={setHoveredNode} onReducedEffectsChange={decorative ? undefined : onReducedEffectsChange}/>
+            </Suspense>
           )}
 
             <div ref={nodeListRef} className="graph-node-list" aria-label="Graph module nodes">
@@ -428,6 +420,15 @@ export function WorkspaceGraphPanel({
               </button>
                 );
               })}
+              {!decorative && <ul className="scene-sr-only graph-semantic-nodes" aria-label="Workspace graph nodes">
+                {displayNodes.map((node, index) => <li key={node.id}><button type="button" data-semantic-node={node.id} onKeyDown={(event) => {
+                  if (event.key !== 'ArrowRight' && event.key !== 'ArrowDown' && event.key !== 'ArrowLeft' && event.key !== 'ArrowUp') return;
+                  event.preventDefault();
+                  const buttons = [...(event.currentTarget.closest('ul')?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+                  const nextIndex = (index + ((event.key === 'ArrowRight' || event.key === 'ArrowDown') ? 1 : -1) + buttons.length) % buttons.length;
+                  buttons[nextIndex]?.focus();
+                }} onClick={() => handleSelectNode(node)}>{node.label}, {node.kind}{node.count === undefined ? '' : `, ${node.count} records`}</button></li>)}
+              </ul>}
           </div>
         </div>
       ) : selectedModule ? (
@@ -567,21 +568,7 @@ export function WorkspaceGraphPanel({
             </LiquidGlass>
           )}
         </div>
-      ) : (
-        <section className="scene-list-view" aria-label="Workspace graph data list">
-          <h2>Workspace nodes</h2>
-          <p>Showing real nodes returned by the authenticated workspace APIs.</p>
-          <div className="table-scroll"><table><caption className="scene-sr-only">Workspace graph nodes and their record counts</caption><thead><tr><th scope="col">Node</th><th scope="col">Type</th><th scope="col">Count</th></tr></thead><tbody>{displayNodes.map((node) => <tr key={node.id}><td><button type="button" className="scene-list-entry" onClick={() => handleSelectNode(node)}><span className={`scene-list-dot ${node.kind} ${node.severity ?? ''}`} aria-hidden="true"/><span>{node.label}</span></button></td><td>{node.kind}</td><td>{node.count ?? '—'}</td></tr>)}</tbody></table></div>
-          <h3 className="graph-list-heading">All stored workspace records</h3>
-          <p className="graph-list-note">Complete authenticated API results are listed here, including records omitted from the 3D view when its visible-node budget is reached.</p>
-          <div className="table-scroll"><table><caption className="scene-sr-only">All stored scans, findings, and cases</caption><thead><tr><th scope="col">Record</th><th scope="col">Type</th><th scope="col">State</th></tr></thead><tbody>
-            {scans.map((scan) => <tr key={`scan:${scan.scan_id}`}><td><button type="button" className="scene-list-entry" onClick={() => onOpenScan(scan.scan_id)}><span className="scene-list-dot scan" aria-hidden="true"/><span>{scan.project_types[0] ?? scan.scanner}</span></button></td><td>Scan</td><td>{scan.status}</td></tr>)}
-            {findings.map((finding) => <tr key={`finding:${finding.finding_id}`}><td><button type="button" className="scene-list-entry" onClick={() => onOpenFinding(finding.finding_id)}><span className={`scene-list-dot finding ${finding.severity.toLowerCase()}`} aria-hidden="true"/><span>{finding.title}</span></button></td><td>Finding</td><td>{finding.severity}</td></tr>)}
-            {cases.map((item) => <tr key={`case:${item.case_id}`}><td><button type="button" className="scene-list-entry" onClick={() => onOpenCase(item.case_id)}><span className="scene-list-dot module" aria-hidden="true"/><span>{item.title}</span></button></td><td>Case</td><td>{item.status}</td></tr>)}
-            {!scans.length && !findings.length && !cases.length && <tr><td colSpan={3}>No stored records are available from the authenticated API.</td></tr>}
-          </tbody></table></div>
-        </section>
-      )}
+      ) : null}
 
       <div className="graph-legend" aria-label="Graph legend">
         <span><i className="dot-hub" /> Hub</span>

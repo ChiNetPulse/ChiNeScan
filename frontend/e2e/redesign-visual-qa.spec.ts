@@ -35,6 +35,7 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   await page.getByRole('searchbox', { name: 'Search workspace navigation' }).fill('');
   await capture(page, 'stage1-graph-home.png');
   await capture(page, 'stage6-graph-home.png');
+  await capture(page, 'stage8-home-graph.png');
   await capture(page, 'stage3-graph-home.png');
   const commandInput = page.getByRole('searchbox', { name: 'Filter workspace graph' });
   await commandInput.fill('critical');

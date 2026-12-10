@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Overview } from '../types';
 import { buildWorkspaceGraph } from './graph-data';
@@ -97,7 +98,7 @@ describe('workspace 3D graph data and interactive panel', () => {
     );
 
     expect(screen.getByRole('region', { name: 'Interactive workspace graph' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Code Assessment/i }));
+    fireEvent.click(container.querySelector('[data-module-label="Code Assessment"]')!);
     expect(screen.getByRole('region', { name: 'Code Assessment orb view' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Scans/i }));
@@ -167,11 +168,10 @@ describe('workspace 3D graph data and interactive panel', () => {
     expect(screen.getByRole('region', { name: 'Report coverage limits' })).toBeInTheDocument();
   });
 
-  it('lists every API scan, finding, and case as keyboard accessible records', () => {
-    const onOpenScan = vi.fn();
-    const onOpenFinding = vi.fn();
-    const onOpenCase = vi.fn();
-    render(
+  it('keeps graph data in a visually hidden semantic list with arrow and Enter navigation', async () => {
+    const user = userEvent.setup();
+    const onNavigateModule = vi.fn();
+    const { container } = render(
       <WorkspaceGraphPanel
         overview={sampleOverview}
         scans={sampleOverview.recent_scans}
@@ -180,20 +180,24 @@ describe('workspace 3D graph data and interactive panel', () => {
         scores={[]}
         alerts={[]}
         motionMode="off"
-        onOpenScan={onOpenScan}
-        onOpenFinding={onOpenFinding}
-        onOpenCase={onOpenCase}
+        onOpenScan={vi.fn()}
+        onOpenFinding={vi.fn()}
+        onOpenCase={vi.fn()}
         onCreateCase={vi.fn()}
-        onNavigateModule={vi.fn()}
+        onNavigateModule={onNavigateModule}
       />,
     );
-
-    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
-    const records = screen.getByRole('table', { name: 'All stored scans, findings, and cases' });
-    expect(records).toBeInTheDocument();
-    expect(within(records).getByRole('button', { name: /Code assessment follow-up/i })).toBeInTheDocument();
-    expect(within(records).getByRole('button', { name: /Credential-like value in config.py/i })).toBeInTheDocument();
-    fireEvent.click(within(records).getByRole('button', { name: /Credential-like value in config.py/i }));
-    expect(onOpenFinding).toHaveBeenCalledWith('finding-code-critical');
+    const list = container.querySelector('.graph-semantic-nodes');
+    expect(list).toBeInTheDocument();
+    expect(container.querySelector('.scene-list-view')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'List view' })).not.toBeInTheDocument();
+    const nodes = [...list!.querySelectorAll<HTMLButtonElement>('button')];
+    expect(nodes.some((button) => button.textContent?.includes('Code Assessment'))).toBe(true);
+    nodes[0]!.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(nodes[1]);
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('region', { name: /orb view/i })).toBeInTheDocument();
+    expect(onNavigateModule).not.toHaveBeenCalled();
   });
 });
