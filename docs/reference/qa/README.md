@@ -14,6 +14,19 @@ Screenshots are from the authenticated local Playwright fixture at 1280×720. Th
 
 Only authenticated API records are shown. Missing score or coverage values are labeled as unavailable/not assessed; no demo records are copied into the graph.
 
+## Vulnerability Reporter stage
+
+The reporter is a first-class graph module backed by existing Code Assessment scans, findings, coverage data, and report endpoints. Its cards show stored report count, findings grouped by recorded severity, five existing export formats, and Code Assessment coverage when the API returns an assessed score. The local Playwright fixture returns one report and two findings; no report or finding rows are fabricated.
+
+| Reference | Current comparison | Honest differences |
+| --- | --- | --- |
+| [t12](stage2-compare-t12.png) | [Reporter orb](stage2-reporter-orb.png) | The reporter uses a violet orb and honest “Not assessed” score state. The reference's module-specific artwork is richer and has more spatial depth. |
+| [t13](stage2-compare-t13.png) | [Reporter cards](stage2-reporter-cards.png) | Reports, severity groups, exports, and coverage use API-backed counts. Cards remain a compact vertical stack instead of the reference's broader branching composition. |
+| [t18](stage2-compare-t18.png) | [Reporter tree](stage2-reporter-tree.png) | The tree contains the two stored findings grouped by their returned severity. It is much shorter than the 15–18 row reference because the fixture contains only two findings. |
+| [t21](stage2-compare-t21.png) | [Reporter detail](stage2-reporter-detail.png) | The panel describes assessed scope and coverage gaps and offers only the existing report actions. The local API provides less narrative detail than the demo. |
+
+The report view exposes Markdown, HTML, JSON, CSV, and SARIF downloads because all five formats have existing scan report routes. Missing coverage data is stated as unavailable; an absent score is not rendered as a zero score.
+
 ## Previous graph shell baseline
 
 Captured from the authenticated local Playwright fixture at 1280x720. The supplied source frames are 640x464; each comparison preserves the reference frame on the left and scales the app capture on the right.

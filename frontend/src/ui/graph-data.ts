@@ -13,7 +13,7 @@ export interface GraphNode {
   createdAt?: string | null;
   scanId?: string;
   findingId?: string;
-  targetSection?: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings';
+  targetSection?: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings' | 'reports';
   x: number;
   y: number;
   z: number;
@@ -47,8 +47,10 @@ const MODULE_DEFINITIONS: Array<{
   name: string;
   section: NonNullable<GraphNode['targetSection']>;
   matchers: string[];
+  reportingLayer?: boolean;
 }> = [
   { name: 'Code Assessment', section: 'jobs', matchers: ['code', 'semgrep', 'bandit', 'gitleaks', 'trufflehog', 'python', 'js', 'ts'] },
+  { name: 'Vulnerability Reporter', section: 'reports', matchers: [], reportingLayer: true },
   { name: 'Log Analysis', section: 'logs', matchers: ['log'] },
   { name: 'Malware Triage', section: 'malware', matchers: ['malware'] },
   { name: 'Network Scanner', section: 'nmap', matchers: ['nmap', 'network'] },
@@ -141,9 +143,9 @@ export function buildWorkspaceGraph(
     const modY = elev;
     const modZ = Math.sin(angle) * radius;
 
-    const modScans = scansByModule.get(def.name) ?? [];
-    const moduleFindings = findingsByModule.get(def.name) ?? [];
-    const modScore = scoreByModule.get(def.name);
+    const modScans = scansByModule.get(def.reportingLayer ? 'Code Assessment' : def.name) ?? [];
+    const moduleFindings = findingsByModule.get(def.reportingLayer ? 'Code Assessment' : def.name) ?? [];
+    const modScore = def.reportingLayer ? undefined : scoreByModule.get(def.name);
     const modFindings = records.findings ? moduleFindings.length : modScans.reduce((sum, item) => sum + item.finding_count, 0);
     const modCritical = (modScore?.findings.filter((f) => f.severity === 'critical').length ?? 0)
       + (criticalAlertsByModule.get(def.name) ?? 0)

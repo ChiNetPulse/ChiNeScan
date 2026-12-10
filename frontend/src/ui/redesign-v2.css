@@ -153,6 +153,10 @@
 .graph-detail-stats dt { margin-bottom: 6px; color: #83a8aa; font-size: 8px; letter-spacing: .12em; text-transform: uppercase; }
 .graph-detail-stats dd { overflow-wrap: anywhere; color: #e2f0ec; font-size: 10px; }
 .detail-coverage-note { margin: 14px 0; color: #adc4c1; font-size: 9px; line-height: 1.65; }
+.report-coverage-section { margin: 8px 0 4px; padding: 12px; border: 1px solid rgba(155, 196, 190, .18); border-radius: 14px; background: linear-gradient(135deg,rgba(20,61,61,.46),rgba(9,26,33,.58)); }
+.report-coverage-section h3 { margin: 0 0 8px; color: #c2ded8; font-size: 9px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
+.report-coverage-section p,.report-coverage-section small { display: block; margin: 6px 0 0; color: #abc3bf; font-size: 9px; line-height: 1.55; }
+.report-coverage-section small { color: #789d9c; }
 .report-export-list { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 5px 0 13px; }
 .report-export-list > strong { flex: 0 0 100%; color: #b7cfcd; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
 .report-export-list button,.glass-secondary-action { min-height: 30px; padding: 6px 9px; border: 1px solid rgba(151, 203, 199, .24); border-radius: 9px; background: rgba(24, 58, 61, .48); color: #d1e9e3; font-size: 8px; cursor: pointer; }

@@ -44,6 +44,7 @@ type Section =
   | 'modules'
   | 'website-auditor'
   | 'ssl-analyzer'
+  | 'reports'
   | 'nmap';
 type Detail = { kind: 'scan'; id: string } | { kind: 'finding'; id: string } | null;
 type AuthPage = 'login' | 'signup' | 'forgot' | 'forgot-confirmed' | 'reset';
@@ -61,6 +62,7 @@ const SECTION_PATHS: Record<Section, string> = {
   account: '/account',
   status: '/status',
   modules: '/modules',
+  reports: '/reports',
   'website-auditor': '/website-auditor',
   'ssl-analyzer': '/ssl-analyzer',
   nmap: '/nmap',
@@ -148,7 +150,7 @@ export function App() {
     if (!email) return;
     setBusy(true); setError('');
     try {
-      if (selected === 'overview') setOverview(await api.overview());
+      if (selected === 'overview' || selected === 'reports') setOverview(await api.overview());
       if (selected === 'scans') setScanPage(await api.scans(offset, filterValue));
       if (selected === 'findings') setFindingPage(await api.findings(offset, filterValue));
     } catch (reason) {
@@ -188,7 +190,7 @@ export function App() {
   useEffect(() => { if (email) void loadSection(section, page * 20, filter); }, [email, section, page, filter, loadSection]);
 
   useEffect(() => {
-    if (!email || section !== 'overview' || !overview) return;
+    if (!email || !['overview', 'reports'].includes(section) || !overview) return;
     let stale = false;
     const loadGraphRecords = async () => {
       void api.dashboardScores().then((value) => setGraphScores(Array.isArray(value) ? value : [])).catch(() => setGraphScores([]));
@@ -278,19 +280,20 @@ export function App() {
           : <Login error={error} busy={busy} mfaRequired={mfaRequired} signupAvailable={signupAvailable} onSubmit={submitLogin} onRetry={() => window.location.reload()} onSignup={() => { navigateAuth('signup', setAuthPage); setError(''); }} onForgot={() => { navigateAuth('forgot', setAuthPage); setError(''); }} />;
   if (loginTransition) return <LoginTransition />;
 
-  const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
+  const isGraphExperience = section === 'overview' || section === 'reports';
+  const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
 
-  return <div className={`app-shell video-shell ${section === 'overview' ? 'is-graph-home' : 'has-workspace-panel'}`}>
+  return <div className={`app-shell video-shell ${isGraphExperience ? 'is-graph-home' : 'has-workspace-panel'}`}>
     <svg className="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="glass-refraction"><feTurbulence type="fractalNoise" baseFrequency=".012 .025" numOctaves="2" seed="8"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></svg>
     <header className="video-topbar">
       <button type="button" className="video-brand" aria-label="ChiNeScan home" onClick={() => navigateSection('overview')}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
-      <div className="video-topbar-center" aria-label="Scene controls"><span className="video-scene-state"><i/> {section === 'overview' ? 'WORKSPACE GRAPH' : title.toUpperCase()}</span><button type="button" className="video-icon-button" aria-label="Reset workspace view" onClick={() => navigateSection('overview')}>⌂</button></div>
+      <div className="video-topbar-center" aria-label="Scene controls"><span className="video-scene-state"><i/> {isGraphExperience ? 'WORKSPACE GRAPH' : title.toUpperCase()}</span><button type="button" className="video-icon-button" aria-label="Reset workspace view" onClick={() => navigateSection('overview')}>⌂</button></div>
       <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
     </header>
     <nav className="video-dock" aria-label="Workspace navigation">
-      {([['overview','◉','Graph'],['jobs','⌘','Code Assessment'],['logs','≋','Log Analysis'],['malware','◇','Malware Triage'],['nmap','⌖','Network Scanner'],['website-auditor','⌁','Website Auditor'],['ssl-analyzer','◍','SSL Analyzer'],['chain','◎','On-chain Tracing'],['scans','⌕','Scans'],['findings','◈','Findings'],['cases','▤','Cases'],['projects','▧','Projects'],['modules','▦','Modules'],['status','◉','System status']] as Array<[Section,string,string]>).map(([target, glyph, label]) => <button key={target} type="button" className={`video-dock-button ${section === target ? 'is-active' : ''}`} aria-label={label} title={label} onClick={() => navigateSection(target)}>{glyph}</button>)}
+      {([['overview','◉','Graph'],['jobs','⌘','Code Assessment'],['reports','▣','Vulnerability Reporter'],['logs','≋','Log Analysis'],['malware','◇','Malware Triage'],['nmap','⌖','Network Scanner'],['website-auditor','⌁','Website Auditor'],['ssl-analyzer','◍','SSL Analyzer'],['chain','◎','On-chain Tracing'],['scans','⌕','Scans'],['findings','◈','Findings'],['cases','▤','Cases'],['projects','▧','Projects'],['modules','▦','Modules'],['status','◉','System status']] as Array<[Section,string,string]>).map(([target, glyph, label]) => <button key={target} type="button" className={`video-dock-button ${section === target ? 'is-active' : ''}`} aria-label={label} title={label} onClick={() => navigateSection(target)}>{glyph}</button>)}
     </nav>
-    {section !== 'overview' && overview && <div className="graph-underlay" aria-hidden="true" inert>
+    {!isGraphExperience && overview && <div className="graph-underlay" aria-hidden="true" inert>
       <WorkspaceGraphPanel
         overview={overview}
         scans={graphScans.length ? graphScans : overview.recent_scans}
@@ -307,13 +310,13 @@ export function App() {
       />
     </div>}
     <main className="video-main">
-      {section === 'overview' && <h1 className="scene-sr-heading">Overview</h1>}
-      <section className={`page-content video-workspace-content ${section === 'overview' ? 'is-home' : ''}`}>
-        <div className={`page-heading ${section === 'overview' ? 'home-page-heading' : ''}`} aria-hidden={section === 'overview'}><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
+      {isGraphExperience && <h1 className="scene-sr-heading">{title}</h1>}
+      <section className={`page-content video-workspace-content ${isGraphExperience ? 'is-home' : ''}`}>
+        <div className={`page-heading ${isGraphExperience ? 'home-page-heading' : ''}`} aria-hidden={isGraphExperience}><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'reports' ? 'Reports from stored Code Assessment scans and findings, with coverage limits shown explicitly.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'reports', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
         {error && <div className="alert-error" role="alert"><span>!</span><div><strong>We couldn’t load this view</strong><p>{error}</p></div><button onClick={() => void loadSection(section, page * 20, filter)}>Retry</button></div>}
         {busy && <div className="loading-line" aria-label="Loading"><span /></div>}
         <Suspense fallback={<div className="skeleton-card"/>}>
-          {section === 'overview' && overview && (
+          {isGraphExperience && overview && (
             <WorkspaceGraphPanel
               overview={overview}
               scans={graphScans.length ? graphScans : overview.recent_scans}
@@ -322,6 +325,7 @@ export function App() {
               scores={graphScores}
               alerts={graphAlerts}
               motionMode={backgroundMode}
+              initialModuleName={section === 'reports' ? 'Vulnerability Reporter' : undefined}
               onOpenScan={(id) => setDetail({ kind: 'scan', id })}
               onOpenFinding={(id) => setDetail({ kind: 'finding', id })}
               onOpenCase={(id) => { setCaseScanId(''); setInitialCaseId(id); navigateSection('cases'); }}

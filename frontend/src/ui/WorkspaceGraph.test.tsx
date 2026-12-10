@@ -46,6 +46,16 @@ const sampleCase = {
   linked_record_count: 2,
 };
 
+const sampleCodeFinding = {
+  finding_id: 'finding-code-critical',
+  title: 'Credential-like value in config.py',
+  severity: 'critical' as const,
+  category: 'secret',
+  confidence: 'high',
+  scanner: 'chinescan-code',
+  rule_id: 'secret-pattern',
+};
+
 describe('workspace 3D graph data and interactive panel', () => {
   it('builds hub, modules, and scan leaves from real overview data and filters by date', () => {
     const full = buildWorkspaceGraph(sampleOverview, [], [], { layout: 'force' });
@@ -55,6 +65,9 @@ describe('workspace 3D graph data and interactive panel', () => {
     expect(full.nodes.find((n) => n.kind === 'hub')).toMatchObject({ x: 0, y: 0, z: 0 });
     expect(full.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y) && Number.isFinite(node.z))).toBe(true);
     expect(full.nodes.filter((node) => node.kind === 'finding')).toHaveLength(1);
+    const reporter = full.modules.find((module) => module.name === 'Vulnerability Reporter');
+    expect(reporter).toMatchObject({ scanCount: 1, findingCount: 3, score: null });
+    expect(full.nodes.some((node) => node.id === 'module:reports' && node.label === 'Vulnerability Reporter')).toBe(true);
 
     const recentOnly = buildWorkspaceGraph(sampleOverview, [], [], { layout: 'radial', maxDays: 7 });
     expect(recentOnly.nodes.some((n) => n.scanId === 'scan-code-1')).toBe(true);
@@ -66,11 +79,11 @@ describe('workspace 3D graph data and interactive panel', () => {
     const onCreateCase = vi.fn();
     const onOpenCase = vi.fn();
     const onNavigateModule = vi.fn();
-    render(
+    const { container } = render(
       <WorkspaceGraphPanel
         overview={sampleOverview}
         scans={sampleOverview.recent_scans}
-        findings={[]}
+        findings={[sampleCodeFinding]}
         cases={[sampleCase]}
         scores={[]}
         alerts={[]}
@@ -120,9 +133,37 @@ describe('workspace 3D graph data and interactive panel', () => {
     fireEvent.click(screen.getByRole('button', { name: /Code assessment follow-up/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Open full case' }));
     expect(onOpenCase).toHaveBeenCalledWith('case-code-1');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
 
     fireEvent.change(screen.getByLabelText('Filter workspace graph'), { target: { value: 'Hardcoded' } });
     expect(screen.getByRole('region', { name: 'Graph search results' })).toBeInTheDocument();
     expect(screen.getByText('Hardcoded token in api.ts')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Filter workspace graph'), { target: { value: '' } });
+    const reporterNode = Array.from(container.querySelectorAll('.graph-node-label')).find((node) => node.textContent?.includes('Vulnerability Reporter'));
+    expect(reporterNode).toBeTruthy();
+    fireEvent.click(reporterNode!);
+    expect(screen.getByRole('region', { name: 'Vulnerability Reporter orb view' })).toBeInTheDocument();
+    for (const label of ['Reports', 'Findings by severity', 'Exports', 'Coverage']) {
+      expect(screen.getByRole('button', { name: new RegExp(label) })).toBeInTheDocument();
+    }
+    expect(screen.getAllByText('Not assessed').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Findings by severity/ }));
+    fireEvent.click(screen.getByRole('button', { name: /critical findings/ }));
+    expect(screen.getByRole('dialog', { name: 'finding-group detail panel' })).toBeInTheDocument();
+    expect(screen.getByText(/not represented as clean results/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Exports/ }));
+    expect(screen.getByRole('region', { name: 'Module report tree' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /python/i }));
+    expect(screen.getByRole('dialog', { name: 'report detail panel' })).toBeInTheDocument();
+    for (const format of ['MARKDOWN', 'HTML', 'JSON', 'CSV', 'SARIF']) {
+      expect(screen.getByRole('button', { name: format })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('region', { name: 'Report coverage limits' })).toBeInTheDocument();
   });
 });

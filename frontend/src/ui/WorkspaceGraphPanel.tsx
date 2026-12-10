@@ -8,6 +8,7 @@ const WorkspaceGraphCanvas = lazy(() =>
 );
 
 type Props = {
+  initialModuleName?: string;
   overview: Overview;
   scans: Scan[];
   findings: Finding[];
@@ -20,7 +21,7 @@ type Props = {
   onOpenCase: (caseId: string) => void;
   onCreateCase: (scanId: string) => void;
   onNavigateModule: (
-    section: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings' | 'cases' | 'projects' | 'account' | 'status' | 'modules',
+    section: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings' | 'cases' | 'projects' | 'account' | 'status' | 'modules' | 'reports',
   ) => void;
 };
 
@@ -28,6 +29,7 @@ type OrbCategory = 'scans' | 'findings' | 'cases' | 'reports';
 type SelectedRecord =
   | { kind: 'scan'; item: Scan }
   | { kind: 'finding'; item: Finding }
+  | { kind: 'finding-group'; item: { severity: string; findings: Finding[] } }
   | { kind: 'case'; item: CaseSummary }
   | { kind: 'report'; item: Scan };
 type ReportFormat = 'markdown' | 'html' | 'json' | 'csv' | 'sarif';
@@ -44,6 +46,7 @@ function detectWebGL(): boolean {
 }
 
 export function WorkspaceGraphPanel({
+  initialModuleName,
   overview,
   scans,
   findings,
@@ -64,7 +67,7 @@ export function WorkspaceGraphPanel({
   const [maxDays, setMaxDays] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
-  const [selectedModuleName, setSelectedModuleName] = useState<string | null>(null);
+  const [selectedModuleName, setSelectedModuleName] = useState<string | null>(initialModuleName ?? null);
   const [showCategories, setShowCategories] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<OrbCategory | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<SelectedRecord | null>(null);
@@ -92,6 +95,16 @@ export function WorkspaceGraphPanel({
     () => scores.find((score) => score.module === selectedModule?.name) ?? null,
     [scores, selectedModule],
   );
+  const reportingScore = useMemo(
+    () => scores.find((score) => score.module === 'Code Assessment') ?? null,
+    [scores],
+  );
+
+  useEffect(() => {
+    setSelectedModuleName(initialModuleName ?? null);
+    setSelectedCategory(null);
+    setSelectedRecord(null);
+  }, [initialModuleName]);
 
   useEffect(() => {
     setShowCategories(false);
@@ -196,6 +209,7 @@ export function WorkspaceGraphPanel({
   const submitCommand = (raw: string) => {
     const command = raw.trim().toLowerCase();
     if (/^go to website auditor$/.test(command)) onNavigateModule('website-auditor');
+    else if (/^go to vulnerability reporter$/.test(command)) onNavigateModule('reports');
     else if (/^go to (code assessment|code)$/.test(command)) onNavigateModule('jobs');
     else if (/^go to (network scanner|network)$/.test(command)) onNavigateModule('nmap');
     else if (/^go to (log analysis|logs)$/.test(command)) onNavigateModule('logs');
@@ -212,6 +226,21 @@ export function WorkspaceGraphPanel({
     else if (/^open critical findings$/.test(command)) onNavigateModule('findings');
     else if (/^scan\s+\S+/i.test(command)) onNavigateModule('website-auditor');
   };
+
+  const isVulnerabilityReporter = selectedModule?.name === 'Vulnerability Reporter';
+  const categoryCards = selectedModule && isVulnerabilityReporter
+    ? [
+      { key: 'scans' as const, glyph: '▤', label: 'Reports', value: selectedModule.scanCount, note: 'Stored Code Assessment runs' },
+      { key: 'findings' as const, glyph: '✳', label: 'Findings by severity', value: selectedModule.findingCount, note: 'Recorded Code Assessment findings' },
+      { key: 'cases' as const, glyph: '⇩', label: 'Exports', value: 5, note: 'Formats available per stored report' },
+      { key: 'reports' as const, glyph: '◌', label: 'Coverage', value: reportingScore && reportingScore.checks_total > 0 ? `${Math.round(reportingScore.coverage_fraction * 100)}%` : '—', note: reportingScore && reportingScore.checks_total > 0 ? `${reportingScore.checks_completed} of ${reportingScore.checks_total} checks assessed` : 'Not assessed' },
+    ]
+    : [
+      { key: 'scans' as const, glyph: '◉', label: 'Scans', value: selectedModule?.scanCount ?? 0, note: 'Stored runs' },
+      { key: 'findings' as const, glyph: '✳', label: 'Findings', value: selectedModule?.findingCount ?? 0, note: 'Recorded issues' },
+      { key: 'cases' as const, glyph: '◇', label: 'Cases', value: graph.cases.length, note: 'Workspace cases' },
+      { key: 'reports' as const, glyph: '▤', label: 'Reports', value: selectedModule?.scanCount ?? 0, note: 'Available per scan' },
+    ];
 
   return (
     <section className={`graph-stage panel ${selectedModule ? 'has-selected-module' : ''}`} aria-label="Interactive workspace graph">
@@ -349,18 +378,13 @@ export function WorkspaceGraphPanel({
               </span>
               <h3>{selectedModule.name}</h3>
               <p>{selectedModule.scanCount} stored scans · {selectedModule.findingCount} findings</p>
-              <div className="graph-score-meter"><strong style={{ '--score': selectedScore?.score ?? 0 } as CSSProperties}>{selectedScore?.score == null ? '—' : `${selectedScore.score}`}</strong><span>{selectedScore ? `${Math.round(selectedScore.coverage_fraction * 100)}% assessed coverage` : 'Score not available from this workspace API'}</span></div>
+              <div className="graph-score-meter"><strong style={{ '--score': selectedScore?.score ?? 0 } as CSSProperties}>{selectedScore?.score == null ? '—' : `${selectedScore.score}`}</strong><span>{selectedScore?.score != null && selectedScore.checks_total > 0 ? `${Math.round(selectedScore.coverage_fraction * 100)}% assessed coverage` : 'Coverage not assessed by the workspace API'}</span></div>
               <details className="graph-score-explanation"><summary>Score inputs and formula</summary>{selectedScore ? <><p>{selectedScore.why_this_score}</p><code>{selectedScore.formula}</code><small>{selectedScore.checks_completed} checks completed · {selectedScore.checks_not_assessed} not assessed</small></> : <p>This module has not been assessed. No score is available; this is not a failed score.</p>}</details>
             </div>
           </div>
 
           {showCategories && <div className="graph-orb-cards" role="group" aria-label="Module category cards">
-            {([
-              { key: 'scans', glyph: '◉', label: 'Scans', value: selectedModule.scanCount, note: 'Stored runs' },
-              { key: 'findings', glyph: '✳', label: 'Findings', value: selectedModule.findingCount, note: 'Recorded issues' },
-              { key: 'cases', glyph: '◇', label: 'Cases', value: graph.cases.length, note: 'Workspace cases' },
-              { key: 'reports', glyph: '▤', label: 'Reports', value: selectedModule.scanCount, note: 'Available per scan' },
-            ] as const).map((card, index) => (
+            {categoryCards.map((card, index) => (
               <button
                 key={card.key}
                 type="button"
@@ -379,12 +403,17 @@ export function WorkspaceGraphPanel({
           </div>}
 
           {selectedCategory && (() => {
+            const findingGroups = ['critical', 'high', 'medium', 'low', 'info']
+              .map((severity) => ({ severity, findings: selectedModule.findings.filter((item) => item.severity.toLowerCase() === severity) }))
+              .filter((group) => group.findings.length > 0);
             const rows = selectedCategory === 'findings'
-              ? selectedModule.findings.slice(0, 18).map((item) => ({ key: item.finding_id, kind: 'finding' as const, item, title: item.title, meta: `${item.category} · ${item.location ?? item.scanner}`, status: item.severity }))
-              : selectedCategory === 'cases'
+              ? isVulnerabilityReporter
+                ? findingGroups.map((item) => ({ key: item.severity, kind: 'finding-group' as const, item, title: `${item.severity} findings`, meta: `${item.findings.length} stored Code Assessment findings`, status: `${item.findings.length} findings` }))
+                : selectedModule.findings.slice(0, 18).map((item) => ({ key: item.finding_id, kind: 'finding' as const, item, title: item.title, meta: `${item.category} · ${item.location ?? item.scanner}`, status: item.severity }))
+              : selectedCategory === 'cases' && !isVulnerabilityReporter
                 ? graph.cases.slice(0, 18).map((item) => ({ key: item.case_id, kind: 'case' as const, item, title: item.title, meta: `${item.linked_record_count} linked records · ${item.note_count} notes`, status: item.status }))
-                : selectedModule.scans.slice(0, 18).map((item) => ({ key: item.scan_id, kind: selectedCategory === 'reports' ? 'report' as const : 'scan' as const, item, title: item.project_types[0] ?? item.scanner, meta: `${new Date(item.started_at).toLocaleString()} · ${item.scan_id.slice(0, 10)}`, status: `${item.finding_count} findings · ${item.status}` }));
-            const regionName = selectedCategory === 'reports'
+                : selectedModule.scans.slice(0, 18).map((item) => ({ key: item.scan_id, kind: selectedCategory === 'reports' || isVulnerabilityReporter ? 'report' as const : 'scan' as const, item, title: item.project_types[0] ?? item.scanner, meta: `${new Date(item.started_at).toLocaleString()} · ${item.scan_id.slice(0, 10)}`, status: `${item.finding_count} findings · ${item.status}` }));
+            const regionName = selectedCategory === 'reports' || (isVulnerabilityReporter && selectedCategory !== 'findings')
               ? 'Module report tree'
               : selectedCategory === 'findings'
                 ? 'Module finding tree'
@@ -396,7 +425,7 @@ export function WorkspaceGraphPanel({
               </svg>
               <div className="graph-tree" role="region" aria-label={regionName}>
                 <div className="graph-tree-header">
-                  <div><small>WORKSPACE BRANCH</small><strong>{selectedCategory === 'reports' ? 'Report exports' : `${selectedModule.name} · ${selectedCategory}`}</strong></div>
+                  <div><small>WORKSPACE BRANCH</small><strong>{isVulnerabilityReporter ? categoryCards.find((card) => card.key === selectedCategory)?.label : selectedCategory === 'reports' ? 'Report exports' : `${selectedModule.name} · ${selectedCategory}`}</strong></div>
                   <button type="button" className="text-button" onClick={() => setSelectedCategory(null)} aria-label="Back to categories">Categories ↑</button>
                 </div>
                 <p className="graph-tree-source">{selectedCategory === 'cases' ? 'Counts include all workspace cases; the summary API does not identify module links.' : selectedCategory === 'reports' ? 'Each row is a stored scan with an existing report endpoint.' : 'Rows below are records returned by the authenticated workspace API.'}</p>
@@ -417,7 +446,7 @@ export function WorkspaceGraphPanel({
           {selectedRecord && (
             <aside className="graph-detail-flip liquid-detail" role="dialog" aria-modal="false" aria-label={`${selectedRecord.kind} detail panel`}>
               <div className="graph-detail-head">
-                <div><small>{selectedRecord.kind === 'report' ? 'ASSESSMENT REPORT' : selectedRecord.kind.toUpperCase()}</small><h2>{selectedRecord.kind === 'finding' ? selectedRecord.item.title : selectedRecord.kind === 'case' ? selectedRecord.item.title : selectedRecord.kind === 'report' ? `Report · ${selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}` : selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}</h2></div>
+                <div><small>{selectedRecord.kind === 'report' ? 'ASSESSMENT REPORT' : selectedRecord.kind.toUpperCase()}</small><h2>{selectedRecord.kind === 'finding' || selectedRecord.kind === 'case' ? selectedRecord.item.title : selectedRecord.kind === 'finding-group' ? `${selectedRecord.item.severity} findings` : selectedRecord.kind === 'report' ? `Report · ${selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}` : selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}</h2></div>
                 <button type="button" className="text-button" onClick={() => { setSelectedRecord(null); setExportError(''); }} aria-label="Close detail panel">×</button>
               </div>
               {selectedRecord.kind === 'scan' || selectedRecord.kind === 'report' ? <>
@@ -425,6 +454,7 @@ export function WorkspaceGraphPanel({
                 <div className="graph-gauge"><span>{selectedRecord.kind === 'report' ? 'REPORT COVERAGE' : 'FINDINGS'}</span><strong>{selectedRecord.kind === 'report' ? (selectedRecord.item.coverage ? 'Available' : 'Not assessed') : selectedRecord.item.finding_count}</strong></div>
                 <dl className="graph-detail-stats"><div><dt>Started</dt><dd>{new Date(selectedRecord.item.started_at).toLocaleDateString()}</dd></div><div><dt>Findings</dt><dd>{selectedRecord.item.finding_count}</dd></div><div><dt>Coverage gaps</dt><dd>{selectedRecord.item.coverage_gap_count ?? 'Not reported'}</dd></div><div><dt>Scan ID</dt><dd className="mono">{selectedRecord.item.scan_id.slice(0, 10)}</dd></div></dl>
                 <p className="detail-coverage-note">Coverage and exclusions reflect the stored scan record. A missing score or coverage field is shown as not assessed.</p>
+                {selectedRecord.kind === 'report' && <section className="report-coverage-section" aria-label="Report coverage limits"><h3>Coverage and limitations</h3>{selectedRecord.item.coverage ? <><p>{Object.values(selectedRecord.item.coverage.examined).reduce((sum, count) => sum + count, 0)} items recorded as examined; {selectedRecord.item.coverage_gap_count ?? selectedRecord.item.coverage.gaps.length} reported coverage gaps.</p><p>{selectedRecord.item.coverage.not_assessed?.length ? `Not assessed: ${selectedRecord.item.coverage.not_assessed.slice(0, 4).join(', ')}.` : 'The scan did not return a not-assessed list.'}</p></> : <p>Coverage was not returned for this stored scan. This report cannot describe checks that were not assessed.</p>}{selectedRecord.item.code_assessment && <p>{selectedRecord.item.code_assessment.files_scanned} files scanned; {selectedRecord.item.code_assessment.files_excluded} excluded from this run.</p>}<small>Stored findings describe this scan’s assessed scope; absent findings do not mean unscanned content is safe.</small></section>}
                 {selectedRecord.kind === 'report' && <div className="report-export-list" aria-label="Available report exports"><strong>Export report</strong>{(['markdown', 'html', 'json', 'csv', 'sarif'] as const).map((format) => <button type="button" key={format} disabled={exportingReport !== null} onClick={() => void downloadScanReport(selectedRecord.item, format)}>{exportingReport === format ? 'Preparing…' : format.toUpperCase()}</button>)}</div>}
                 {exportError && <p role="alert" className="detail-export-error">{exportError}</p>}
                 <div className="detail-panel-actions"><button type="button" className="primary-button" onClick={() => onOpenScan(selectedRecord.item.scan_id)}>Open full result</button><button type="button" className="glass-secondary-action" onClick={() => onCreateCase(selectedRecord.item.scan_id)}>Create case</button></div>
@@ -434,6 +464,12 @@ export function WorkspaceGraphPanel({
                 <dl className="graph-detail-stats"><div><dt>Category</dt><dd>{selectedRecord.item.category}</dd></div><div><dt>Scanner</dt><dd>{selectedRecord.item.scanner}</dd></div><div><dt>Rule</dt><dd>{selectedRecord.item.rule_id}</dd></div><div><dt>Location</dt><dd>{selectedRecord.item.location ?? 'Not recorded'}</dd></div></dl>
                 <p className="detail-coverage-note">{selectedRecord.item.description ?? 'No finding description was returned by the API.'}</p>
                 <div className="detail-panel-actions"><button type="button" className="primary-button" onClick={() => onOpenFinding(selectedRecord.item.finding_id)}>Open full result</button></div>
+              </> : selectedRecord.kind === 'finding-group' ? <>
+                <div className="detail-status-banner"><span className={`status-light ${selectedRecord.item.severity}`} />{selectedRecord.item.severity} severity group <span>·</span> {selectedRecord.item.findings.length} stored findings</div>
+                <div className="graph-gauge"><span>ASSESSMENT SCOPE</span><strong>Code Assessment</strong></div>
+                <dl className="graph-detail-stats"><div><dt>Findings</dt><dd>{selectedRecord.item.findings.length}</dd></div><div><dt>Severity</dt><dd>{selectedRecord.item.severity}</dd></div><div><dt>Available reports</dt><dd>{selectedModule?.scanCount ?? 0}</dd></div><div><dt>Coverage</dt><dd>{reportingScore?.score != null && reportingScore.checks_total > 0 ? `${Math.round(reportingScore.coverage_fraction * 100)}% assessed` : 'Not assessed'}</dd></div></dl>
+                <p className="detail-coverage-note">This group contains only findings returned for stored Code Assessment scans. Unscanned files, unsupported checks, and other coverage gaps are not represented as clean results.</p>
+                <div className="detail-panel-actions">{selectedRecord.item.findings[0] && <button type="button" className="primary-button" onClick={() => onOpenFinding(selectedRecord.item.findings[0]!.finding_id)}>Open first finding</button>}</div>
               </> : <>
                 <div className="detail-status-banner"><span className="status-light" />{selectedRecord.item.status} <span>·</span> {selectedRecord.item.severity} severity</div>
                 <dl className="graph-detail-stats"><div><dt>Linked records</dt><dd>{selectedRecord.item.linked_record_count}</dd></div><div><dt>Notes</dt><dd>{selectedRecord.item.note_count}</dd></div><div><dt>Created</dt><dd>{new Date(selectedRecord.item.created_at).toLocaleDateString()}</dd></div><div><dt>Updated</dt><dd>{new Date(selectedRecord.item.updated_at).toLocaleDateString()}</dd></div></dl>

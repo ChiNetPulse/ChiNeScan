@@ -46,4 +46,22 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   await expect(detailTitle).not.toBeEmpty();
   await page.waitForTimeout(700);
   await capture(page, 'stage1-detail-panel.png');
+
+  await page.getByRole('button', { name: 'Vulnerability Reporter' }).click();
+  await expect(page.getByRole('region', { name: 'Vulnerability Reporter orb view' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Module category cards' })).toBeVisible();
+  await page.waitForTimeout(900);
+  await page.addStyleTag({ content: '.graph-orb-cards { visibility: hidden !important; }' });
+  await capture(page, 'stage2-reporter-orb.png');
+  await page.addStyleTag({ content: '.graph-orb-cards { visibility: visible !important; }' });
+  await capture(page, 'stage2-reporter-cards.png');
+  await page.getByRole('button', { name: /Findings by severity/ }).click();
+  await expect(page.getByRole('region', { name: 'Module finding tree' })).toBeVisible();
+  await capture(page, 'stage2-reporter-tree.png');
+  await page.locator('.graph-tree-row').first().click();
+  const reporterDetail = page.getByRole('dialog', { name: 'finding-group detail panel' });
+  await expect(reporterDetail).toBeVisible();
+  await expect(reporterDetail).toBeInViewport();
+  await page.waitForTimeout(500);
+  await capture(page, 'stage2-reporter-detail.png');
 });
