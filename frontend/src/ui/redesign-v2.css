@@ -13,6 +13,97 @@
   --motion-camera: 900ms;
 }
 
+/* Collapsible glass workspace navigation. */
+.video-shell .liquid-sidebar {
+  position: absolute;
+  z-index: 24;
+  top: 74px;
+  bottom: 18px;
+  left: 14px;
+  transform: none;
+  width: 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  padding: 10px 8px;
+  border: 1px solid rgba(156, 222, 219, .19);
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgba(10, 32, 38, .82), rgba(4, 15, 21, .82));
+  box-shadow: inset 0 1px rgba(246,255,252,.14), 10px 22px 60px rgba(0,0,0,.32), 0 0 24px rgba(76,220,210,.05);
+  backdrop-filter: blur(24px) saturate(170%);
+  transition: width 340ms cubic-bezier(.2,.8,.2,1), border-radius 340ms ease;
+}
+.video-shell .liquid-sidebar.is-expanded { width: 250px; padding-inline: 11px; }
+.liquid-sidebar-header { display: flex; flex-direction: column; gap: 11px; flex: none; }
+.sidebar-collapse-button { align-self: flex-end; display: grid; place-items: center; width: 34px; height: 32px; border: 1px solid rgba(143,213,211,.17); border-radius: 11px; background: rgba(9,32,38,.58); color: #9be5dc; font-size: 24px; line-height: 1; }
+.sidebar-search { display: flex; align-items: center; gap: 8px; min-width: 0; height: 36px; padding: 0 9px; border: 1px solid rgba(151,209,207,.18); border-radius: 10px; background: rgba(3,15,20,.55); color: #8ebcba; }
+.sidebar-search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: #e0efeb; font-size: 11px; }
+.sidebar-search input::placeholder { color: #789b9e; }
+.sidebar-search kbd { padding: 2px 5px; border: 1px solid rgba(146,193,194,.18); border-radius: 5px; color: #84a8a9; font-size: 9px; }
+.liquid-sidebar-groups { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(105,184,183,.22) transparent; }
+.sidebar-nav-group { display: grid; gap: 4px; }
+.sidebar-nav-group h2 { margin: 6px 9px 2px; color: #678d91; font-size: 8px; font-weight: 700; letter-spacing: .17em; }
+.video-shell .sidebar-nav-link { position: relative; display: flex; align-items: center; gap: 10px; flex: none; width: 100%; height: 36px; padding: 0 8px; border-radius: 10px; color: #86a7aa; text-align: left; }
+.video-shell .sidebar-nav-link:hover { background: rgba(78,177,173,.1); color: #c3f2eb; }
+.video-shell .sidebar-nav-link.is-active { border-color: rgba(194,255,237,.42); background: linear-gradient(100deg, rgba(53,171,159,.34), rgba(44,104,113,.2)); box-shadow: inset 0 1px rgba(240,255,249,.22), 0 0 14px rgba(75,230,204,.12); color: #e3fff3; }
+.sidebar-nav-icon { display: grid; place-items: center; width: 28px; flex: 0 0 28px; font-size: 16px; }
+.sidebar-nav-label { min-width: 0; overflow: hidden; color: inherit; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-count { margin-left: auto; min-width: 24px; padding: 3px 6px; border: 1px solid rgba(132,195,189,.13); border-radius: 99px; background: rgba(4,18,23,.48); color: #9bc2bf; font-size: 8px; text-align: center; }
+.sidebar-no-results { margin: 8px; color: #93b3b2; font-size: 10px; }
+.liquid-sidebar-footer { flex: none; margin-top: auto; padding-top: 8px; border-top: 1px solid rgba(147,203,200,.12); }
+.sidebar-user-block { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 6px 4px; border: 0; border-radius: 11px; background: transparent; color: #b8cfcc; text-align: left; }
+.sidebar-user-block:hover { background: rgba(71,165,159,.12); }
+.sidebar-user-block > span:last-child { display: grid; min-width: 0; gap: 3px; }
+.sidebar-user-block strong { overflow: hidden; color: #dcece6; font-size: 9px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-user-block small { color: #789f9f; font-size: 8px; }
+.sidebar-user-avatar { display: grid; place-items: center; width: 29px; height: 29px; flex: 0 0 29px; border: 1px solid rgba(245,219,155,.42); border-radius: 50%; background: radial-gradient(circle at 35% 25%, rgba(255,239,198,.28), rgba(96,73,35,.35)); color: #f3d997; font-size: 11px; }
+.video-shell.is-sidebar-expanded .graph-stage { padding-left: 276px; }
+.video-shell.is-sidebar-expanded .graph-canvas-wrap { left: 245px; }
+.video-shell.is-sidebar-expanded .graph-toolbar { left: 276px; }
+.video-shell.is-sidebar-expanded .graph-scrubber { left: 270px; }
+.video-shell.is-sidebar-expanded .graph-legend { left: 276px; }
+.video-shell.has-workspace-panel.is-sidebar-expanded .video-workspace-content { padding-left: 266px !important; }
+.video-shell.has-workspace-panel.is-sidebar-collapsed .video-workspace-content { padding-left: 88px !important; }
+.video-shell.is-sidebar-expanded .graph-orb-stage { left: 250px !important; }
+
+.video-shell .liquid-sidebar::after { border-radius: inherit; }
+
+/* Authentication keeps its existing form and session flow inside the glass scene. */
+.glass-auth-scene { isolation: isolate; overflow: hidden; padding: 28px; background: radial-gradient(ellipse at 52% 42%, rgba(8,78,81,.32), transparent 45%), linear-gradient(145deg,#030a0f,#07191e 57%,#050b11); }
+.glass-auth-scene > .terminal-ambient { z-index: -2; opacity: .3; filter: saturate(.7); }
+.glass-auth-scene .login-orb { opacity: .2; filter: blur(44px); }
+.glass-auth-scene .orb-one { background: radial-gradient(circle,rgba(20,214,205,.38),transparent 70%); }
+.glass-auth-scene .orb-two { background: radial-gradient(circle,rgba(119,72,194,.3),transparent 70%); }
+.glass-auth-scene .liquid-glass { z-index: 2; width: min(440px,100%); perspective: 1200px; }
+.glass-auth-card { width: 100%; padding: 34px 38px 27px; border: 1px solid rgba(134,236,231,.34); border-radius: 18px; background: linear-gradient(148deg,rgba(17,56,63,.82),rgba(5,19,26,.88) 38%,rgba(6,18,27,.9)); box-shadow: inset 0 1px rgba(240,255,251,.22),inset 1px 0 rgba(104,227,225,.11),0 30px 100px rgba(0,0,0,.58),0 0 56px rgba(15,208,202,.16); backdrop-filter: blur(28px) saturate(170%); transform-origin: center; animation: auth-panel-settle 1000ms cubic-bezier(.16,.8,.22,1) both; }
+.glass-auth-scene.is-register .glass-auth-card { animation-name: auth-register-settle; }
+.glass-auth-scene .login-brand { position: relative; z-index: 2; margin-bottom: 26px; color: #e6f8f5; }
+.glass-auth-scene .login-brand img { filter: drop-shadow(0 0 9px rgba(59,229,216,.42)); }
+.glass-auth-scene .login-label { color: #75e6dc; }
+.glass-auth-scene .login-card h1 { color: #e7f7f4; font-size: 27px; letter-spacing: -.04em; }
+.glass-auth-scene .login-card > p { color: #a9c6c5; }
+.glass-auth-scene .login-card form { gap: 7px; }
+.glass-auth-scene .login-card form label { margin-top: 9px; color: #9fc3c1; font-size: 10px; }
+.glass-auth-scene .login-card input { height: 42px; padding: 0 4px; border: 0; border-bottom: 1px solid rgba(121,193,192,.4); border-radius: 0; background: linear-gradient(180deg,transparent 45%,rgba(19,69,75,.18)); color: #edfbf8; }
+.glass-auth-scene .login-card input:focus { border-bottom-color: #60f5e7; box-shadow: 0 2px 0 rgba(56,229,215,.44),0 8px 20px rgba(21,194,191,.1); }
+.glass-auth-scene .login-card input::placeholder { color: #718e91; }
+.glass-auth-scene .primary-button { height: 46px; margin-top: 16px; border: 1px solid rgba(176,255,237,.45); border-radius: 999px; background: linear-gradient(110deg,#21bba9,#168d91 54%,#377c9e); box-shadow: inset 0 1px rgba(255,255,255,.3),0 9px 28px rgba(17,192,178,.22); color: #f3fffb; }
+.glass-auth-scene .primary-button:hover { background: linear-gradient(110deg,#32d0ba,#1c9ea1 54%,#4590b0); }
+.glass-auth-scene .signup-link { color: #9adfd7; text-decoration-color: rgba(119,224,214,.32); }
+.glass-auth-scene .signup-link:hover { color: #e0fff4; }
+.glass-auth-scene .login-foot { border-color: rgba(146,213,209,.16); color: #82a8a8; }
+.glass-auth-scene .login-footer { color: #77989a; }
+.glass-auth-scene .login-error { color: #ffb5bd; }
+.glass-auth-scene .login-error button { color: #ffbec4; }
+.auth-neon-slab { position: absolute; z-index: 1; top: 50%; left: 50%; width: min(820px,90vw); height: 160px; display: grid; place-items: center; overflow: hidden; border: 1px solid rgba(87,252,241,.45); background: linear-gradient(100deg,rgba(10,172,179,.02),rgba(15,178,183,.22) 46%,rgba(26,194,205,.06)); box-shadow: 0 0 44px rgba(27,213,205,.13),inset 0 1px rgba(255,255,255,.09); color: rgba(133,248,237,.17); font-size: clamp(24px,5vw,58px); font-weight: 700; letter-spacing: .28em; pointer-events: none; transform: translate(-50%,-50%) rotate(-13deg) translateX(62vw); animation: auth-slab-cross 1200ms cubic-bezier(.18,.78,.22,1) both; }
+.glass-auth-scene.is-register .auth-neon-slab { animation-name: auth-slab-cross-register; }
+.auth-neon-slab span { text-shadow: 0 0 25px rgba(61,240,227,.3); white-space: nowrap; }
+@keyframes auth-panel-settle { 0% { opacity: 0; transform: perspective(1200px) rotateY(-13deg) rotateX(4deg) translateY(14px) scale(.985); } 72% { opacity: 1; transform: perspective(1200px) rotateY(2deg) rotateX(-.5deg) translateY(0) scale(1.005); } 100% { opacity: 1; transform: perspective(1200px) rotateY(0) rotateX(0) translateY(0) scale(1); } }
+@keyframes auth-register-settle { 0% { opacity: 0; transform: perspective(1200px) rotateY(14deg) rotateX(-4deg) translateY(14px) scale(.985); } 72% { opacity: 1; transform: perspective(1200px) rotateY(-2deg) rotateX(.5deg) translateY(0) scale(1.005); } 100% { opacity: 1; transform: perspective(1200px) rotateY(0) rotateX(0) translateY(0) scale(1); } }
+@keyframes auth-slab-cross { 0% { opacity: 0; transform: translate(-50%,-50%) rotate(-13deg) translateX(62vw); } 36% { opacity: 1; } 100% { opacity: .36; transform: translate(-50%,-50%) rotate(-13deg) translateX(0); } }
+@keyframes auth-slab-cross-register { 0% { opacity: 0; transform: translate(-50%,-50%) rotate(-13deg) translateX(-62vw); } 36% { opacity: 1; } 100% { opacity: .36; transform: translate(-50%,-50%) rotate(-13deg) translateX(0); } }
+
 .liquid-glass {
   --liquid-x: 50%;
   --liquid-y: 0%;
@@ -261,4 +352,22 @@ html[data-liquid-refraction="fallback"] .liquid-glass::after { filter: blur(.55p
 @media (prefers-reduced-motion: reduce) {
   .graph-transition-underlay,.graph-orb-stage::before,.graph-orb-left,.graph-orb-sphere,.graph-orb-ring-dotted,.graph-orb-spark,.graph-category-card,.graph-tree,.graph-tree-rows li,.graph-tree-connectors path,.graph-tree-connectors circle,.graph-detail-flip.liquid-detail { animation: none !important; transition: none !important; }
   .liquid-glass[data-liquid-glass="tilt"]:hover,.liquid-glass[data-liquid-glass="tilt"]:focus-visible { transform: none !important; }
+  .auth-neon-slab,.glass-auth-card { animation: none !important; }
+}
+@media (max-width: 700px) {
+  .video-shell .liquid-sidebar { top: auto; right: 8px; bottom: calc(49px + env(safe-area-inset-bottom)); left: auto; width: 44px; height: 44px; padding: 5px; transform: none; border-radius: 15px; transition: width 260ms ease, height 260ms ease, border-radius 260ms ease; }
+  .video-shell .liquid-sidebar.is-expanded { right: 8px; bottom: calc(49px + env(safe-area-inset-bottom)); left: 8px; width: auto; height: min(62vh, 560px); padding: 10px; transform: none; border-radius: 20px; }
+  .video-shell .liquid-sidebar:not(.is-expanded) .liquid-sidebar-groups,.video-shell .liquid-sidebar:not(.is-expanded) .liquid-sidebar-footer { display: none; }
+  .video-shell .liquid-sidebar:not(.is-expanded) .sidebar-collapse-button { align-self: center; }
+  .video-shell.is-sidebar-expanded .graph-stage,.video-shell.is-sidebar-expanded .graph-toolbar { padding-left: 10px; left: 10px; }
+  .video-shell.is-sidebar-expanded .graph-canvas-wrap { left: 0; }
+  .video-shell.is-sidebar-expanded .graph-scrubber { left: 2px; }
+  .video-shell.is-sidebar-expanded .graph-legend { left: 10px; }
+  .video-shell.is-sidebar-expanded .graph-orb-stage { left: 8px !important; }
+  .video-shell.has-workspace-panel.is-sidebar-expanded .video-workspace-content { padding-left: 0 !important; }
+  .video-shell.has-workspace-panel.is-sidebar-collapsed .video-workspace-content { padding-left: 0 !important; }
+  .glass-auth-scene { padding: 15px; }
+  .glass-auth-scene .liquid-glass { width: min(440px,100%); }
+  .glass-auth-card { padding: 25px 22px 20px; }
+  .auth-neon-slab { height: 112px; letter-spacing: .16em; }
 }

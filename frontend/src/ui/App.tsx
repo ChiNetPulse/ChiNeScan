@@ -14,6 +14,7 @@ import type {
 } from '../types';
 import { TerminalBackdrop } from './TerminalBackdrop';
 import { useGlassTracking } from './glass';
+import { LiquidGlass } from './LiquidGlass';
 
 const AccountSecurityWorkspace = lazy(() => import('./AccountSecurityWorkspace').then((m) => ({ default: m.AccountSecurityWorkspace })));
 const CasesWorkspace = lazy(() => import('./CasesWorkspace').then((m) => ({ default: m.CasesWorkspace })));
@@ -67,6 +68,31 @@ const SECTION_PATHS: Record<Section, string> = {
   'ssl-analyzer': '/ssl-analyzer',
   nmap: '/nmap',
 };
+
+const NAV_GROUPS: Array<{ label: string; items: Array<{ section: Section; glyph: string; label: string }> }> = [
+  { label: 'MAIN', items: [{ section: 'overview', glyph: '◉', label: 'Overview' }] },
+  { label: 'WORKSPACE', items: [
+    { section: 'jobs', glyph: '⌘', label: 'Code Assessment' },
+    { section: 'reports', glyph: '▣', label: 'Vulnerability Reporter' },
+    { section: 'logs', glyph: '≋', label: 'Log Analysis' },
+    { section: 'malware', glyph: '◇', label: 'Malware Triage' },
+    { section: 'nmap', glyph: '⌖', label: 'Network Scanner' },
+    { section: 'website-auditor', glyph: '⌁', label: 'Website Auditor' },
+    { section: 'ssl-analyzer', glyph: '◍', label: 'SSL Analyzer' },
+    { section: 'chain', glyph: '◎', label: 'On-chain Tracing' },
+  ] },
+  { label: 'RECORDS', items: [
+    { section: 'scans', glyph: '⌕', label: 'Scans' },
+    { section: 'findings', glyph: '◈', label: 'Findings' },
+    { section: 'cases', glyph: '▤', label: 'Cases' },
+    { section: 'projects', glyph: '▧', label: 'Projects' },
+  ] },
+  { label: 'SYSTEM', items: [
+    { section: 'modules', glyph: '▦', label: 'Modules' },
+    { section: 'status', glyph: '◉', label: 'System status' },
+    { section: 'account', glyph: '◌', label: 'Account security' },
+  ] },
+];
 
 function sectionFromPath(pathname = window.location.pathname): Section {
   if (pathname === '/overview') return 'overview';
@@ -125,6 +151,8 @@ export function App() {
     }
     catch { return 'full'; }
   });
+  const [sidebarExpanded, setSidebarExpanded] = useState(() => window.innerWidth > 700);
+  const [sidebarQuery, setSidebarQuery] = useState('');
   useGlassTracking();
 
   const signOut = useCallback(() => {
@@ -167,6 +195,21 @@ export function App() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    const onSlash = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+      const search = document.querySelector<HTMLInputElement>('[aria-label="Search workspace navigation"]');
+      if (!search) return;
+      event.preventDefault();
+      setSidebarExpanded(true);
+      search.focus();
+    };
+    window.addEventListener('keydown', onSlash);
+    return () => window.removeEventListener('keydown', onSlash);
   }, []);
 
   useEffect(() => {
@@ -282,17 +325,49 @@ export function App() {
 
   const isGraphExperience = section === 'overview' || section === 'reports';
   const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
+  const visibleNavGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase())),
+  })).filter((group) => group.items.length > 0);
+  const countForNavItem = (target: Section): number | null => {
+    if (target === 'scans' || target === 'overview') return overview?.scan_count ?? null;
+    if (target === 'findings') return overview?.finding_count ?? null;
+    if (target === 'cases') return graphCases?.length ?? 0;
+    return null;
+  };
 
-  return <div className={`app-shell video-shell ${isGraphExperience ? 'is-graph-home' : 'has-workspace-panel'}`}>
+  return <div className={`app-shell video-shell ${isGraphExperience ? 'is-graph-home' : 'has-workspace-panel'} ${sidebarExpanded ? 'is-sidebar-expanded' : 'is-sidebar-collapsed'}`}>
     <svg className="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="glass-refraction"><feTurbulence type="fractalNoise" baseFrequency=".012 .025" numOctaves="2" seed="8"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></svg>
     <header className="video-topbar">
       <button type="button" className="video-brand" aria-label="ChiNeScan home" onClick={() => navigateSection('overview')}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button>
       <div className="video-topbar-center" aria-label="Scene controls"><span className="video-scene-state"><i/> {isGraphExperience ? 'WORKSPACE GRAPH' : title.toUpperCase()}</span><button type="button" className="video-icon-button" aria-label="Reset workspace view" onClick={() => navigateSection('overview')}>⌂</button></div>
       <div className="video-account-menu"><label className="video-theme-toggle" title="Background motion"><span>◌</span><select aria-label="Background animation" value={backgroundMode} onChange={(event) => { const next = event.target.value as 'full' | 'reduced' | 'off'; setBackgroundMode(next); try { window.localStorage.setItem('chinescan-terminal-motion', next); } catch { /* Storage can be unavailable in hardened browser contexts. */ } }}><option value="full">Ambient</option><option value="reduced">Reduced</option><option value="off">Static</option></select></label><button type="button" className="video-account-button" onClick={() => navigateSection('account')} title={`Account security · ${email}`}>{email.slice(0, 1).toUpperCase()}</button><button type="button" className="video-icon-button" aria-label="Sign out" onClick={logout} disabled={busy}>↗</button></div>
     </header>
-    <nav className="video-dock" aria-label="Workspace navigation">
-      {([['overview','◉','Graph'],['jobs','⌘','Code Assessment'],['reports','▣','Vulnerability Reporter'],['logs','≋','Log Analysis'],['malware','◇','Malware Triage'],['nmap','⌖','Network Scanner'],['website-auditor','⌁','Website Auditor'],['ssl-analyzer','◍','SSL Analyzer'],['chain','◎','On-chain Tracing'],['scans','⌕','Scans'],['findings','◈','Findings'],['cases','▤','Cases'],['projects','▧','Projects'],['modules','▦','Modules'],['status','◉','System status']] as Array<[Section,string,string]>).map(([target, glyph, label]) => <button key={target} type="button" className={`video-dock-button ${section === target ? 'is-active' : ''}`} aria-label={label} title={label} onClick={() => navigateSection(target)}>{glyph}</button>)}
-    </nav>
+    <LiquidGlass tilt={false}><nav className={`video-dock liquid-sidebar ${sidebarExpanded ? 'is-expanded' : 'is-collapsed'}`} aria-label="Workspace navigation">
+      <div className="liquid-sidebar-header">
+        <button type="button" className="sidebar-collapse-button" aria-label={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'} aria-expanded={sidebarExpanded} onClick={() => setSidebarExpanded((expanded) => !expanded)}><span aria-hidden="true">{sidebarExpanded ? '‹' : '›'}</span></button>
+        {sidebarExpanded && <label className="sidebar-search"><span aria-hidden="true">⌕</span><input aria-label="Search workspace navigation" type="search" value={sidebarQuery} onChange={(event) => setSidebarQuery(event.target.value)} placeholder="Search navigation"/><kbd>/</kbd></label>}
+      </div>
+      <div className="liquid-sidebar-groups">
+        {visibleNavGroups.map((group) => <section className="sidebar-nav-group" key={group.label} aria-label={group.label}>
+          {sidebarExpanded && <h2>{group.label}</h2>}
+          {group.items.map(({ section: target, glyph, label }) => {
+            const count = countForNavItem(target);
+            return <button key={target} type="button" className={`video-dock-button sidebar-nav-link ${section === target ? 'is-active' : ''}`} aria-label={label} title={sidebarExpanded ? undefined : label} aria-current={section === target ? 'page' : undefined} onClick={() => navigateSection(target)}>
+              <span className="sidebar-nav-icon" aria-hidden="true">{glyph}</span>
+              {sidebarExpanded && <><span className="sidebar-nav-label">{label}</span>{count !== null && <span className="sidebar-count">{count}</span>}</>}
+            </button>;
+          })}
+        </section>)}
+        {visibleNavGroups.length === 0 && <p className="sidebar-no-results">No workspaces match that search.</p>}
+      </div>
+      <div className="liquid-sidebar-footer">
+        <button type="button" className="sidebar-user-block" aria-label={`Account security for ${email}`} title={sidebarExpanded ? undefined : `Account security · ${email}`} onClick={() => navigateSection('account')}>
+          <span className="sidebar-user-avatar" aria-hidden="true">{email.slice(0, 1).toUpperCase()}</span>
+          {sidebarExpanded && <span><strong>{email}</strong><small>Account security</small></span>}
+        </button>
+      </div>
+    </nav></LiquidGlass>
     {!isGraphExperience && overview && <div className="graph-underlay" aria-hidden="true" inert>
       <WorkspaceGraphPanel
         overview={overview}

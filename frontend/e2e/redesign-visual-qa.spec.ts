@@ -23,6 +23,12 @@ async function capture(page: Page, name: string): Promise<void> {
 
 test('captures drill-down scenes for reference comparison', async ({ page }) => {
   await signIn(page);
+  await capture(page, 'stage4-sidebar-expanded.png');
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  await capture(page, 'stage4-sidebar-collapsed.png');
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await page.getByRole('searchbox', { name: 'Search workspace navigation' }).fill('');
   await capture(page, 'stage1-graph-home.png');
   await capture(page, 'stage3-graph-home.png');
   const commandInput = page.getByRole('searchbox', { name: 'Filter workspace graph' });
