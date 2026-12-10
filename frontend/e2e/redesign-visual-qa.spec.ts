@@ -81,3 +81,18 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   await page.waitForTimeout(500);
   await capture(page, 'stage2-reporter-detail.png');
 });
+
+test('captures glass login and operator registration screens', async ({ browser }) => {
+  const fixtures = JSON.parse(process.env.CHINESCAN_BROWSER_TEST_URLS ?? '{}') as { signup?: StandardFixture };
+  if (!fixtures.signup) throw new Error('The local authenticated browser fixture is unavailable.');
+  const loginPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await loginPage.goto(fixtures.signup.url);
+  await expect(loginPage.getByRole('heading', { name: /welcome back/i })).toBeVisible();
+  await loginPage.waitForTimeout(1400);
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-login.png'), fullPage: false });
+  await loginPage.getByRole('button', { name: 'Create operator account' }).click();
+  await expect(loginPage.getByRole('heading', { name: /create operator account/i })).toBeVisible();
+  await loginPage.waitForTimeout(1400);
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-register.png'), fullPage: false });
+  await loginPage.close();
+});

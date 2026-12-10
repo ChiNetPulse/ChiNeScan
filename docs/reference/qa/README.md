@@ -39,6 +39,26 @@ The report view exposes Markdown, HTML, JSON, CSV, and SARIF downloads because a
 
 Stage 3's images intentionally still show the compact icon dock. The collapsible sidebar and the login/register scene are the next stages.
 
+## Glass sidebar stage
+
+The original dock is now a searchable, collapsible glass navigation panel with MAIN, WORKSPACE, RECORDS, and SYSTEM groups, live scan/finding/case badges, a focused active capsule, account footer, and a keyboard shortcut (`/`) for navigation search. At phone widths it becomes a bottom sheet. The graph shifts to keep the wider desktop sidebar clear; on small screens the expanded sheet overlays the graph.
+
+| Reference | Current comparison | Honest differences |
+| --- | --- | --- |
+| [Expanded sidebar frame](stage4-compare-expanded.png) | [Expanded](stage4-sidebar-expanded.png) | The new panel has searchable grouped workspaces and account context. The demo has more layered material lighting and its panel is narrower. Our graph stays visible beside the expanded panel, but the app shell is denser. |
+| [Collapsed sidebar frame](stage4-compare-collapsed.png) | [Collapsed](stage4-sidebar-collapsed.png) | The icon rail is fully keyboard-operable with labels exposed as tooltips. The demo's rail has more distinct icon artwork and a more prominent floating search affordance. |
+
+## Glass authentication stage
+
+Login and registration use the same authentication handlers, session checks, recovery/TOTP steps, rate-limit responses, and account-creation availability as before. The scene adds the neon slab transition, liquid-glass card, underline fields, and gradient action button. Reduced-motion settings suppress the entrance animations.
+
+| Reference | Current comparison | Honest differences |
+| --- | --- | --- |
+| [Login frame](stage5-compare-login.png) | [Login](stage5-login.png) | The dark teal backdrop, tilted panel settle, bright slab, and understated graph texture are present. The reference cyan glow is stronger and its panel is more dramatically tilted. |
+| [Registration frame](stage5-compare-register.png) | [Register](stage5-register.png) | Mode changes use the opposite slab crossing and panel entrance. The registration form retains ChiNeScan's existing account fields and accessible error handling; it does not use the demo's copy or account fields. |
+
+Captures use 1280×720 for workspace scenes and 1280×800 for authentication. Authenticated workspaces use the local Playwright fixture; the login/register capture uses its signup fixture. Fixture-backed counts are real API responses and are not padded to match reference density.
+
 ## Previous graph shell baseline
 
 Captured from the authenticated local Playwright fixture at 1280x720. The supplied source frames are 640x464; each comparison preserves the reference frame on the left and scales the app capture on the right.

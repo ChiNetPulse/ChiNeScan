@@ -98,7 +98,7 @@
 .glass-auth-scene .login-error button { color: #ffbec4; }
 .auth-neon-slab { position: absolute; z-index: 1; top: 50%; left: 50%; width: min(820px,90vw); height: 160px; display: grid; place-items: center; overflow: hidden; border: 1px solid rgba(87,252,241,.45); background: linear-gradient(100deg,rgba(10,172,179,.02),rgba(15,178,183,.22) 46%,rgba(26,194,205,.06)); box-shadow: 0 0 44px rgba(27,213,205,.13),inset 0 1px rgba(255,255,255,.09); color: rgba(133,248,237,.17); font-size: clamp(24px,5vw,58px); font-weight: 700; letter-spacing: .28em; pointer-events: none; transform: translate(-50%,-50%) rotate(-13deg) translateX(62vw); animation: auth-slab-cross 1200ms cubic-bezier(.18,.78,.22,1) both; }
 .glass-auth-scene.is-register .auth-neon-slab { animation-name: auth-slab-cross-register; }
-.auth-neon-slab span { text-shadow: 0 0 25px rgba(61,240,227,.3); white-space: nowrap; }
+.auth-neon-slab span { transform: translateX(-14vw); text-shadow: 0 0 25px rgba(61,240,227,.3); white-space: nowrap; }
 @keyframes auth-panel-settle { 0% { opacity: 0; transform: perspective(1200px) rotateY(-13deg) rotateX(4deg) translateY(14px) scale(.985); } 72% { opacity: 1; transform: perspective(1200px) rotateY(2deg) rotateX(-.5deg) translateY(0) scale(1.005); } 100% { opacity: 1; transform: perspective(1200px) rotateY(0) rotateX(0) translateY(0) scale(1); } }
 @keyframes auth-register-settle { 0% { opacity: 0; transform: perspective(1200px) rotateY(14deg) rotateX(-4deg) translateY(14px) scale(.985); } 72% { opacity: 1; transform: perspective(1200px) rotateY(-2deg) rotateX(.5deg) translateY(0) scale(1.005); } 100% { opacity: 1; transform: perspective(1200px) rotateY(0) rotateX(0) translateY(0) scale(1); } }
 @keyframes auth-slab-cross { 0% { opacity: 0; transform: translate(-50%,-50%) rotate(-13deg) translateX(62vw); } 36% { opacity: 1; } 100% { opacity: .36; transform: translate(-50%,-50%) rotate(-13deg) translateX(0); } }
@@ -370,4 +370,5 @@ html[data-liquid-refraction="fallback"] .liquid-glass::after { filter: blur(.55p
   .glass-auth-scene .liquid-glass { width: min(440px,100%); }
   .glass-auth-card { padding: 25px 22px 20px; }
   .auth-neon-slab { height: 112px; letter-spacing: .16em; }
+  .auth-neon-slab span { transform: translateX(-7vw); }
 }
