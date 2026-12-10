@@ -1,5 +1,21 @@
 # Visual QA: reference frames and ChiNeScan
 
+## Drill-down stage (current)
+
+Screenshots are from the authenticated local Playwright fixture at 1280×720. The supplied original frames are preserved on the left of each comparison; the current app capture is on the right.
+
+| Reference | Current comparison | Honest differences |
+| --- | --- | --- |
+| [t05](stage1-compare-t05.png) | [Graph home](stage1-graph-home.png) | Current fixture contains one scan and two findings, so the real graph has fewer leaves and links than the dense demo. The existing icon dock is still present until the sidebar stage. |
+| [t12](stage1-compare-t12.png) | [Orb](stage1-orb.png) | The orb, halo, rings, score state and title now appear before the cards. The background retains a blurred graph. The source demo is more photographic and its orb is smaller. |
+| [t13](stage1-compare-t13.png) | [Category cards](stage1-category-cards.png) | Four cards use live counts. Their branching is a vertical card stack with short curves rather than the demo's larger spatial tree. |
+| [t18](stage1-compare-t18.png) | [Tree](stage1-tree.png) | The selected branch renders real API records and does not pad to 15–18 rows. The fixture only provides one scan row, so this is visibly much sparser than the reference. The panel still shares space with the legacy icon dock. |
+| [t21](stage1-compare-t21.png) | [Detail panel](stage1-detail-panel.png) | The detail panel now flips in and shows the stored scan state, coverage fields and actions. It is a narrower data panel than the demo's rich editorial detail. |
+
+Only authenticated API records are shown. Missing score or coverage values are labeled as unavailable/not assessed; no demo records are copied into the graph.
+
+## Previous graph shell baseline
+
 Captured from the authenticated local Playwright fixture at 1280x720. The supplied source frames are 640x464; each comparison preserves the reference frame on the left and scales the app capture on the right.
 
 | Reference | App capture | Observed comparison |

@@ -34,6 +34,18 @@ const sampleOverview: Overview = {
   ],
 };
 
+const sampleCase = {
+  case_id: 'case-code-1',
+  title: 'Code assessment follow-up',
+  description: 'Review the persisted finding.',
+  status: 'open',
+  severity: 'high' as const,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  note_count: 1,
+  linked_record_count: 2,
+};
+
 describe('workspace 3D graph data and interactive panel', () => {
   it('builds hub, modules, and scan leaves from real overview data and filters by date', () => {
     const full = buildWorkspaceGraph(sampleOverview, [], [], { layout: 'force' });
@@ -49,21 +61,24 @@ describe('workspace 3D graph data and interactive panel', () => {
     expect(recentOnly.nodes.some((n) => n.scanId === 'scan-log-old')).toBe(false);
   });
 
-  it('drills down from module pill to orb view, category card, scan tree, and detail flip panel', () => {
+  it('drills through real categories and rows, exports existing scan reports, and reverses with Escape', () => {
     const onOpenScan = vi.fn();
+    const onCreateCase = vi.fn();
+    const onOpenCase = vi.fn();
     const onNavigateModule = vi.fn();
     render(
       <WorkspaceGraphPanel
         overview={sampleOverview}
         scans={sampleOverview.recent_scans}
         findings={[]}
-        cases={[]}
+        cases={[sampleCase]}
         scores={[]}
         alerts={[]}
         motionMode="off"
         onOpenScan={onOpenScan}
         onOpenFinding={vi.fn()}
-        onOpenCase={vi.fn()}
+        onOpenCase={onOpenCase}
+        onCreateCase={onCreateCase}
         onNavigateModule={onNavigateModule}
       />,
     );
@@ -73,13 +88,38 @@ describe('workspace 3D graph data and interactive panel', () => {
     expect(screen.getByRole('region', { name: 'Code Assessment orb view' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Scans/i }));
-    expect(screen.getByRole('region', { name: 'Module scan tree' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Module scans tree' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /scan-cod/i }));
-    expect(screen.getByLabelText('Selected scan preview')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Python/i }));
+    expect(screen.getByRole('dialog', { name: 'scan detail panel' })).toBeInTheDocument();
+    expect(screen.getByText('Coverage gaps')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Inspect full scan/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open full result' }));
     expect(onOpenScan).toHaveBeenCalledWith('scan-code-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Create case' }));
+    expect(onCreateCase).toHaveBeenCalledWith('scan-code-1');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'scan detail panel' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Module scans tree' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('region', { name: 'Module scans tree' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Reports/i }));
+    expect(screen.getByRole('region', { name: 'Module report tree' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Python/i }));
+    expect(screen.getByRole('dialog', { name: 'report detail panel' })).toBeInTheDocument();
+    for (const format of ['MARKDOWN', 'HTML', 'JSON', 'CSV', 'SARIF']) {
+      expect(screen.getByRole('button', { name: format })).toBeInTheDocument();
+    }
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Cases/i }));
+    expect(screen.getByRole('region', { name: 'Module cases tree' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Code assessment follow-up/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open full case' }));
+    expect(onOpenCase).toHaveBeenCalledWith('case-code-1');
 
     fireEvent.change(screen.getByLabelText('Filter workspace graph'), { target: { value: 'Hardcoded' } });
     expect(screen.getByRole('region', { name: 'Graph search results' })).toBeInTheDocument();

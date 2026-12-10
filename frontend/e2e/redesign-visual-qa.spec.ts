@@ -1,0 +1,47 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+
+type StandardFixture = { url: string; email: string; password: string };
+
+async function signIn(page: Page): Promise<void> {
+  const fixtures = JSON.parse(process.env.CHINESCAN_BROWSER_TEST_URLS ?? '{}') as { standard?: StandardFixture };
+  if (!fixtures.standard) throw new Error('The local authenticated browser fixture is unavailable.');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(fixtures.standard.url);
+  await page.getByLabel('Email').fill(fixtures.standard.email);
+  await page.getByLabel('Password').fill(fixtures.standard.password);
+  await page.getByRole('button', { name: /^Sign in/ }).click();
+  await expect(page.getByRole('region', { name: 'Interactive workspace graph' })).toBeVisible();
+}
+
+async function capture(page: Page, name: string): Promise<void> {
+  const path = resolve(process.cwd(), '..', 'docs', 'reference', 'qa', name);
+  await mkdir(dirname(path), { recursive: true });
+  await page.screenshot({ path, fullPage: false });
+}
+
+test('captures drill-down scenes for reference comparison', async ({ page }) => {
+  await signIn(page);
+  await capture(page, 'stage1-graph-home.png');
+
+  await page.locator('.graph-node-label').filter({ hasText: 'Code Assessment' }).click();
+  await expect(page.getByRole('region', { name: 'Code Assessment orb view' })).toBeVisible();
+  await page.waitForTimeout(900);
+  await page.addStyleTag({ content: '.graph-orb-cards { visibility: hidden !important; }' });
+  await capture(page, 'stage1-orb.png');
+  await page.addStyleTag({ content: '.graph-orb-cards { visibility: visible !important; }' });
+  await expect(page.getByRole('group', { name: 'Module category cards' })).toBeVisible();
+  await capture(page, 'stage1-category-cards.png');
+
+  await page.locator('.graph-category-card').filter({ hasText: 'Scans' }).click();
+  await expect(page.getByRole('region', { name: 'Module scans tree' })).toBeVisible();
+  await capture(page, 'stage1-tree.png');
+  await page.locator('.graph-tree-row').first().click();
+  const detailPanel = page.getByRole('dialog', { name: 'scan detail panel' });
+  await expect(detailPanel).toBeVisible();
+  await expect(detailPanel).toBeInViewport();
+  await expect(detailPanel.getByRole('heading', { name: 'synthetic-python' })).toBeVisible();
+  await page.waitForTimeout(700);
+  await capture(page, 'stage1-detail-panel.png');
+});

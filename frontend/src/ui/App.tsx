@@ -302,6 +302,7 @@ export function App() {
         onOpenScan={() => {}}
         onOpenFinding={() => {}}
         onOpenCase={() => {}}
+        onCreateCase={() => {}}
         onNavigateModule={() => {}}
       />
     </div>}
@@ -324,6 +325,7 @@ export function App() {
               onOpenScan={(id) => setDetail({ kind: 'scan', id })}
               onOpenFinding={(id) => setDetail({ kind: 'finding', id })}
               onOpenCase={(id) => { setCaseScanId(''); setInitialCaseId(id); navigateSection('cases'); }}
+              onCreateCase={(id) => { setCaseScanId(id); setInitialCaseId(''); navigateSection('cases'); }}
               onNavigateModule={(target) => navigateSection(target)}
             />
           )}

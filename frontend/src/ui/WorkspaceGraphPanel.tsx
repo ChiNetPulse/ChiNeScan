@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { apiRequest } from '../api';
 import type { CaseSummary, DashboardAlert, Finding, ModuleScore, Overview, Scan } from '../types';
 import { buildWorkspaceGraph, type GraphLayoutMode, type GraphNode } from './graph-data';
 
@@ -17,12 +18,19 @@ type Props = {
   onOpenScan: (scanId: string) => void;
   onOpenFinding: (findingId: string) => void;
   onOpenCase: (caseId: string) => void;
+  onCreateCase: (scanId: string) => void;
   onNavigateModule: (
     section: 'jobs' | 'logs' | 'malware' | 'nmap' | 'website-auditor' | 'ssl-analyzer' | 'chain' | 'scans' | 'findings' | 'cases' | 'projects' | 'account' | 'status' | 'modules',
   ) => void;
 };
 
-type OrbCategory = 'scans' | 'findings' | 'cases' | 'critical' | 'score';
+type OrbCategory = 'scans' | 'findings' | 'cases' | 'reports';
+type SelectedRecord =
+  | { kind: 'scan'; item: Scan }
+  | { kind: 'finding'; item: Finding }
+  | { kind: 'case'; item: CaseSummary }
+  | { kind: 'report'; item: Scan };
+type ReportFormat = 'markdown' | 'html' | 'json' | 'csv' | 'sarif';
 
 function detectWebGL(): boolean {
   try {
@@ -46,6 +54,7 @@ export function WorkspaceGraphPanel({
   onOpenScan,
   onOpenFinding,
   onOpenCase,
+  onCreateCase,
   onNavigateModule,
 }: Props) {
   const [layout, setLayout] = useState<GraphLayoutMode>('force');
@@ -58,7 +67,9 @@ export function WorkspaceGraphPanel({
   const [selectedModuleName, setSelectedModuleName] = useState<string | null>(null);
   const [showCategories, setShowCategories] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<OrbCategory | null>(null);
-  const [selectedScan, setSelectedScan] = useState<Scan | null>(null);
+  const [selectedRecord, setSelectedRecord] = useState<SelectedRecord | null>(null);
+  const [exportingReport, setExportingReport] = useState<ReportFormat | null>(null);
+  const [exportError, setExportError] = useState('');
   const [webglReady] = useState(() => detectWebGL());
   const [listView, setListView] = useState(false);
 
@@ -109,45 +120,48 @@ export function WorkspaceGraphPanel({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (selectedScan) setSelectedScan(null);
+      if (selectedRecord) { setSelectedRecord(null); setExportError(''); }
       else if (selectedCategory) setSelectedCategory(null);
       else if (selectedModuleName) setSelectedModuleName(null);
       else if (query) setQuery('');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedScan, selectedCategory, selectedModuleName, query]);
+  }, [selectedRecord, selectedCategory, selectedModuleName, query]);
 
   const handleSelectNode = (node: GraphNode) => {
     if (node.kind === 'hub') {
       setSelectedModuleName(null);
       setSelectedCategory(null);
-      setSelectedScan(null);
+      setSelectedRecord(null);
       return;
     }
     if (node.kind === 'module' && node.moduleName) {
       setSelectedModuleName(node.moduleName);
       setSelectedCategory(null);
-      setSelectedScan(null);
+      setSelectedRecord(null);
       return;
     }
     if (node.kind === 'scan' && node.scanId) {
       const scan = scans.find((s) => s.scan_id === node.scanId) ?? null;
       if (node.moduleName) setSelectedModuleName(node.moduleName);
       setSelectedCategory('scans');
-      setSelectedScan(scan);
+      setSelectedRecord(scan ? { kind: 'scan', item: scan } : null);
       return;
     }
     if (node.kind === 'finding') {
-      if (node.findingId) onOpenFinding(node.findingId);
-      else onNavigateModule('findings');
+      const finding = node.findingId ? findings.find((item) => item.finding_id === node.findingId) : null;
+      if (node.moduleName) setSelectedModuleName(node.moduleName);
+      setSelectedCategory('findings');
+      setSelectedRecord(finding ? { kind: 'finding', item: finding } : null);
+      if (!finding) onNavigateModule('findings');
     }
   };
 
   const resetView = () => {
     setSelectedModuleName(null);
     setSelectedCategory(null);
-    setSelectedScan(null);
+    setSelectedRecord(null);
     setZoom(1);
     setSeverityFilter('all');
     setModuleFilter('');
@@ -156,6 +170,28 @@ export function WorkspaceGraphPanel({
   };
 
   const activeModulesCount = graph.modules.filter((m) => m.scanCount > 0).length;
+
+  async function downloadScanReport(scan: Scan, format: ReportFormat) {
+    setExportingReport(format);
+    setExportError('');
+    try {
+      const response = await apiRequest(`/api/scans/${encodeURIComponent(scan.scan_id)}/report/${format}`);
+      if (!response.ok) throw new Error(`Export could not be prepared (HTTP ${response.status}).`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `scan-${scan.scan_id}.${format}`;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (reason) {
+      setExportError(reason instanceof Error ? reason.message : 'Export could not be prepared.');
+    } finally {
+      setExportingReport(null);
+    }
+  }
 
   const submitCommand = (raw: string) => {
     const command = raw.trim().toLowerCase();
@@ -255,7 +291,7 @@ export function WorkspaceGraphPanel({
           )}
 
             <div className="graph-node-list" aria-label="Graph module nodes">
-              <button type="button" className="graph-hub-label" onClick={() => { setSelectedModuleName(null); setSelectedCategory(null); }}>
+              <button type="button" className="graph-hub-label" onClick={() => { setSelectedModuleName(null); setSelectedCategory(null); setSelectedRecord(null); }}>
                 <strong>ChiNeScan</strong><small>{overview.scan_count} scans · {overview.finding_count} findings</small>
               </button>
               {graph.modules.map((mod) => {
@@ -270,7 +306,7 @@ export function WorkspaceGraphPanel({
                 onClick={() => {
                   setSelectedModuleName(mod.name);
                   setSelectedCategory(null);
-                  setSelectedScan(null);
+                  setSelectedRecord(null);
                 }}
               >
                 <span className="graph-node-dot" aria-hidden="true" />
@@ -282,125 +318,124 @@ export function WorkspaceGraphPanel({
           </div>
         </div>
       ) : selectedModule ? (
-        <div className="graph-orb-stage" role="region" aria-label={`${selectedModule.name} orb view`}>
+        <div className={`graph-orb-stage ${showCategories ? 'has-categories' : ''} ${selectedCategory ? 'has-tree' : ''} ${selectedRecord ? 'has-detail' : ''}`} role="region" aria-label={`${selectedModule.name} orb view`}>
+          {webglReady && motionMode !== 'off' && <div className="graph-transition-underlay" aria-hidden="true">
+            <Suspense fallback={null}>
+              <WorkspaceGraphCanvas
+                nodes={graph.nodes}
+                edges={graph.edges}
+                selectedNodeId={`module:${selectedModule.section}`}
+                zoomLevel={zoom}
+                onZoomChange={() => {}}
+                motionMode={motionMode}
+                onSelectNode={() => {}}
+                onHoverNode={() => {}}
+              />
+            </Suspense>
+          </div>}
           <div className={`graph-orb-left ${selectedCategory ? 'is-shrunk' : ''}`}>
             <div className="graph-orb-sphere" aria-hidden="true">
+              <div className="graph-orb-halo" />
               <div className="graph-orb-ring" />
               <div className="graph-orb-ring-dotted" />
+              <i className="graph-orb-spark" />
             </div>
             <div className="graph-orb-title">
-              <button type="button" className="text-button" onClick={() => setSelectedModuleName(null)}>
+              <button type="button" className="text-button" onClick={() => { setSelectedModuleName(null); setSelectedCategory(null); setSelectedRecord(null); }}>
                 ← Back to graph
               </button>
+              <span className={`orb-status ${selectedScore?.score == null ? 'not-assessed' : 'assessed'}`}>
+                {selectedScore?.score == null ? 'Not assessed' : `${selectedScore.score}/100`}
+              </span>
               <h3>{selectedModule.name}</h3>
-            <p>{selectedModule.scanCount} stored scan(s) · {selectedModule.findingCount} finding(s)</p>
-            <div className="graph-score-meter"><strong style={{ '--score': selectedScore?.score ?? 0 } as CSSProperties}>{selectedScore?.score === null || selectedScore?.score === undefined ? 'Not assessed' : `${selectedScore.score}/100`}</strong><span>{selectedScore ? `${Math.round(selectedScore.coverage_fraction * 100)}% coverage` : 'No score returned by this workspace API'}</span></div>
-            <details className="graph-score-explanation"><summary>Score inputs and formula</summary>{selectedScore ? <><p>{selectedScore.why_this_score}</p><code>{selectedScore.formula}</code><small>{selectedScore.checks_completed} checks completed · {selectedScore.checks_not_assessed} not assessed</small></> : <p>This module has no score available. It has not been assessed; this is not a failed score.</p>}</details>
+              <p>{selectedModule.scanCount} stored scans · {selectedModule.findingCount} findings</p>
+              <div className="graph-score-meter"><strong style={{ '--score': selectedScore?.score ?? 0 } as CSSProperties}>{selectedScore?.score == null ? '—' : `${selectedScore.score}`}</strong><span>{selectedScore ? `${Math.round(selectedScore.coverage_fraction * 100)}% assessed coverage` : 'Score not available from this workspace API'}</span></div>
+              <details className="graph-score-explanation"><summary>Score inputs and formula</summary>{selectedScore ? <><p>{selectedScore.why_this_score}</p><code>{selectedScore.formula}</code><small>{selectedScore.checks_completed} checks completed · {selectedScore.checks_not_assessed} not assessed</small></> : <p>This module has not been assessed. No score is available; this is not a failed score.</p>}</details>
             </div>
           </div>
 
-          {showCategories && <div className="graph-orb-cards" aria-label="Module category cards">
-            {(
-              [
-                { key: 'scans', label: 'Scans', value: selectedModule.scanCount },
-                { key: 'findings', label: 'Findings', value: selectedModule.findingCount },
-                { key: 'cases', label: 'Cases', value: graph.cases.length },
-                { key: 'critical', label: 'Critical', value: selectedModule.criticalCount },
-                { key: 'score', label: 'Score', value: selectedModule.score ?? 'Not assessed' },
-              ] as const
-            ).map((card) => (
+          {showCategories && <div className="graph-orb-cards" role="group" aria-label="Module category cards">
+            {([
+              { key: 'scans', glyph: '◉', label: 'Scans', value: selectedModule.scanCount, note: 'Stored runs' },
+              { key: 'findings', glyph: '✳', label: 'Findings', value: selectedModule.findingCount, note: 'Recorded issues' },
+              { key: 'cases', glyph: '◇', label: 'Cases', value: graph.cases.length, note: 'Workspace cases' },
+              { key: 'reports', glyph: '▤', label: 'Reports', value: selectedModule.scanCount, note: 'Available per scan' },
+            ] as const).map((card, index) => (
               <button
                 key={card.key}
                 type="button"
                 data-glass
-                className={`graph-category-card ${selectedCategory === card.key ? 'is-selected' : ''}`}
-                onClick={() => {
-                  setSelectedCategory(card.key);
-                  setSelectedScan(null);
-                }}
+                aria-pressed={selectedCategory === card.key}
+                className={`graph-category-card ${selectedCategory === card.key ? 'is-selected' : ''} ${index === 1 ? 'is-teal' : ''}`}
+                onClick={() => { setSelectedCategory(card.key); setSelectedRecord(null); setExportError(''); }}
               >
-                <svg className="graph-connector" viewBox="0 0 40 24" aria-hidden="true">
-                  <path d="M0 12 C 16 12, 24 12, 40 12" />
-                </svg>
+                <svg className="graph-connector" viewBox="0 0 48 32" aria-hidden="true"><path d="M0 16 C 17 16, 27 4, 48 16" /></svg>
+                <span className="category-glyph" aria-hidden="true">{card.glyph}</span>
                 <strong>{card.value}</strong>
-                <span>{card.label}</span>
+                <span className="category-name">{card.label}</span>
+                <small>{card.note}</small>
               </button>
             ))}
           </div>}
 
-          {selectedCategory && (
-            <div className="graph-tree" role="region" aria-label={selectedCategory === 'findings' ? 'Module finding tree' : selectedCategory === 'cases' ? 'Module case tree' : 'Module scan tree'}>
-              <div className="graph-tree-header">
-                <strong>{selectedModule.name} · {selectedCategory}</strong>
-                <button type="button" className="text-button" onClick={() => onNavigateModule(selectedModule.section)}>
-                  Open workspace →
-                </button>
+          {selectedCategory && (() => {
+            const rows = selectedCategory === 'findings'
+              ? selectedModule.findings.slice(0, 18).map((item) => ({ key: item.finding_id, kind: 'finding' as const, item, title: item.title, meta: `${item.category} · ${item.location ?? item.scanner}`, status: item.severity }))
+              : selectedCategory === 'cases'
+                ? graph.cases.slice(0, 18).map((item) => ({ key: item.case_id, kind: 'case' as const, item, title: item.title, meta: `${item.linked_record_count} linked records · ${item.note_count} notes`, status: item.status }))
+                : selectedModule.scans.slice(0, 18).map((item) => ({ key: item.scan_id, kind: selectedCategory === 'reports' ? 'report' as const : 'scan' as const, item, title: item.project_types[0] ?? item.scanner, meta: `${new Date(item.started_at).toLocaleString()} · ${item.scan_id.slice(0, 10)}`, status: `${item.finding_count} findings · ${item.status}` }));
+            const regionName = selectedCategory === 'reports' ? 'Module report tree' : `Module ${selectedCategory} tree`;
+            const rowY = (index: number) => Math.round(80 + (index / Math.max(1, rows.length - 1)) * 530);
+            return <>
+              <svg className="graph-tree-connectors" viewBox="0 0 1000 700" preserveAspectRatio="none" aria-hidden="true">
+                {rows.map((row, index) => <g key={row.key}><path d={`M 360 350 C 470 350, 485 ${rowY(index)}, 590 ${rowY(index)}`} /><circle cx="590" cy={rowY(index)} r="2" /></g>)}
+              </svg>
+              <div className="graph-tree" role="region" aria-label={regionName}>
+                <div className="graph-tree-header">
+                  <div><small>WORKSPACE BRANCH</small><strong>{selectedCategory === 'reports' ? 'Report exports' : `${selectedModule.name} · ${selectedCategory}`}</strong></div>
+                  <button type="button" className="text-button" onClick={() => setSelectedCategory(null)} aria-label="Back to categories">Categories ↑</button>
+                </div>
+                <p className="graph-tree-source">{selectedCategory === 'cases' ? 'Counts include all workspace cases; the summary API does not identify module links.' : selectedCategory === 'reports' ? 'Each row is a stored scan with an existing report endpoint.' : 'Rows below are records returned by the authenticated workspace API.'}</p>
+                {rows.length ? <ul className="graph-tree-rows">
+                  {rows.map((row, index) => <li key={row.key} style={{ '--row-index': index + 1 } as CSSProperties}>
+                    <button type="button" className={`graph-tree-row ${selectedRecord?.kind === row.kind && selectedRecord.item === row.item ? 'is-selected' : ''}`} onClick={() => { setSelectedRecord({ kind: row.kind, item: row.item } as SelectedRecord); setExportError(''); }}>
+                      <span className="tree-row-orbit" aria-hidden="true" />
+                      <span className="tree-row-copy"><strong>{row.title}</strong><small>{row.meta}</small></span>
+                      <span className={`tree-status ${row.status.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>{row.status}</span>
+                    </button>
+                  </li>)}
+                </ul> : <p className="graph-empty-note">No {selectedCategory} records are available from the authenticated API.</p>}
+                <button type="button" className="tree-workspace-link" onClick={() => onNavigateModule(selectedModule.section)}>Open {selectedModule.name} workspace <span>↗</span></button>
               </div>
-              {selectedCategory === 'findings' && selectedModule.findings.length ? (
-                <ul className="graph-tree-rows">
-                  {selectedModule.findings.slice(0, 15).map((finding, index) => (
-                    <li key={finding.finding_id} style={{ '--row-index': index + 1 } as CSSProperties}><button type="button" className="graph-tree-row" onClick={() => onOpenFinding(finding.finding_id)}><span>{finding.title}</span><span className={`severity-pill ${finding.severity}`}>{finding.severity}</span></button></li>
-                  ))}
-                </ul>
-              ) : selectedCategory === 'findings' ? (
-                <p className="graph-empty-note">No findings were returned for this module.</p>
-              ) : selectedCategory === 'cases' && graph.cases.length ? (
-                <ul className="graph-tree-rows">
-                  {graph.cases.slice(0, 15).map((caseItem) => (
-                    <li key={caseItem.case_id}><button type="button" className="graph-tree-row" onClick={() => onOpenCase(caseItem.case_id)}><span>{caseItem.title}</span><span className={`severity-pill ${caseItem.severity}`}>{caseItem.status}</span></button></li>
-                  ))}
-                </ul>
-              ) : selectedCategory === 'scans' && selectedModule.scans.length ? (
-                <ul className="graph-tree-rows">
-                  {selectedModule.scans.slice(0, 15).map((scan, index) => (
-                    <li key={scan.scan_id} style={{ '--row-index': index + 1 } as CSSProperties}>
-                      <button
-                        type="button"
-                        className={`graph-tree-row ${selectedScan?.scan_id === scan.scan_id ? 'is-selected' : ''}`}
-                        onClick={() => setSelectedScan(scan)}
-                      >
-                        <span className="mono">{scan.scan_id.slice(0, 8)}</span>
-                        <span>{scan.project_types[0] ?? scan.scanner}</span>
-                        <span className="status-badge">{scan.finding_count} findings</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="graph-empty-note">No stored scans in this module for the active filter.</p>
-              )}
-            </div>
-          )}
+            </>;
+          })()}
 
-          {selectedScan && (
-            <aside className="graph-detail-flip" aria-label="Selected scan preview">
+          {selectedRecord && (
+            <aside className="graph-detail-flip liquid-detail" role="dialog" aria-modal="false" aria-label={`${selectedRecord.kind} detail panel`}>
               <div className="graph-detail-head">
-                <strong>{selectedScan.project_types[0] ?? selectedScan.scanner}</strong>
-                <button type="button" className="text-button" onClick={() => setSelectedScan(null)}>
-                  Close
-                </button>
+                <div><small>{selectedRecord.kind === 'report' ? 'ASSESSMENT REPORT' : selectedRecord.kind.toUpperCase()}</small><h2>{selectedRecord.kind === 'finding' ? selectedRecord.item.title : selectedRecord.kind === 'case' ? selectedRecord.item.title : selectedRecord.kind === 'report' ? `Report · ${selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}` : selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}</h2></div>
+                <button type="button" className="text-button" onClick={() => { setSelectedRecord(null); setExportError(''); }} aria-label="Close detail panel">×</button>
               </div>
-              <div className="graph-gauge">
-                <span>FINDINGS</span>
-                <strong>{selectedScan.finding_count}</strong>
-              </div>
-              <dl className="graph-detail-stats">
-                <div>
-                  <dt>Status</dt>
-                  <dd>{selectedScan.status}</dd>
-                </div>
-                <div>
-                  <dt>Verdict</dt>
-                  <dd>{selectedScan.verdict ?? '—'}</dd>
-                </div>
-                <div>
-                  <dt>Gaps</dt>
-                  <dd>{selectedScan.coverage_gap_count ?? 0}</dd>
-                </div>
-              </dl>
-              <button type="button" className="primary-button" onClick={() => onOpenScan(selectedScan.scan_id)}>
-                Inspect full scan →
-              </button>
+              {selectedRecord.kind === 'scan' || selectedRecord.kind === 'report' ? <>
+                <div className="detail-status-banner"><span className="status-light" />{selectedRecord.item.status} <span>·</span> {selectedRecord.item.verdict ?? 'No verdict recorded'}</div>
+                <div className="graph-gauge"><span>{selectedRecord.kind === 'report' ? 'REPORT COVERAGE' : 'FINDINGS'}</span><strong>{selectedRecord.kind === 'report' ? (selectedRecord.item.coverage ? 'Available' : 'Not assessed') : selectedRecord.item.finding_count}</strong></div>
+                <dl className="graph-detail-stats"><div><dt>Started</dt><dd>{new Date(selectedRecord.item.started_at).toLocaleDateString()}</dd></div><div><dt>Findings</dt><dd>{selectedRecord.item.finding_count}</dd></div><div><dt>Coverage gaps</dt><dd>{selectedRecord.item.coverage_gap_count ?? 'Not reported'}</dd></div><div><dt>Scan ID</dt><dd className="mono">{selectedRecord.item.scan_id.slice(0, 10)}</dd></div></dl>
+                <p className="detail-coverage-note">Coverage and exclusions reflect the stored scan record. A missing score or coverage field is shown as not assessed.</p>
+                {selectedRecord.kind === 'report' && <div className="report-export-list" aria-label="Available report exports"><strong>Export report</strong>{(['markdown', 'html', 'json', 'csv', 'sarif'] as const).map((format) => <button type="button" key={format} disabled={exportingReport !== null} onClick={() => void downloadScanReport(selectedRecord.item, format)}>{exportingReport === format ? 'Preparing…' : format.toUpperCase()}</button>)}</div>}
+                {exportError && <p role="alert" className="detail-export-error">{exportError}</p>}
+                <div className="detail-panel-actions"><button type="button" className="primary-button" onClick={() => onOpenScan(selectedRecord.item.scan_id)}>Open full result</button><button type="button" className="glass-secondary-action" onClick={() => onCreateCase(selectedRecord.item.scan_id)}>Create case</button></div>
+              </> : selectedRecord.kind === 'finding' ? <>
+                <div className="detail-status-banner"><span className={`status-light ${selectedRecord.item.severity}`} />{selectedRecord.item.severity} severity <span>·</span> {selectedRecord.item.confidence} confidence</div>
+                <div className="graph-gauge"><span>TRIAGE</span><strong>{selectedRecord.item.triage?.bucket?.replaceAll('_', ' ') ?? 'Not assessed'}</strong></div>
+                <dl className="graph-detail-stats"><div><dt>Category</dt><dd>{selectedRecord.item.category}</dd></div><div><dt>Scanner</dt><dd>{selectedRecord.item.scanner}</dd></div><div><dt>Rule</dt><dd>{selectedRecord.item.rule_id}</dd></div><div><dt>Location</dt><dd>{selectedRecord.item.location ?? 'Not recorded'}</dd></div></dl>
+                <p className="detail-coverage-note">{selectedRecord.item.description ?? 'No finding description was returned by the API.'}</p>
+                <div className="detail-panel-actions"><button type="button" className="primary-button" onClick={() => onOpenFinding(selectedRecord.item.finding_id)}>Open full result</button></div>
+              </> : <>
+                <div className="detail-status-banner"><span className="status-light" />{selectedRecord.item.status} <span>·</span> {selectedRecord.item.severity} severity</div>
+                <dl className="graph-detail-stats"><div><dt>Linked records</dt><dd>{selectedRecord.item.linked_record_count}</dd></div><div><dt>Notes</dt><dd>{selectedRecord.item.note_count}</dd></div><div><dt>Created</dt><dd>{new Date(selectedRecord.item.created_at).toLocaleDateString()}</dd></div><div><dt>Updated</dt><dd>{new Date(selectedRecord.item.updated_at).toLocaleDateString()}</dd></div></dl>
+                <p className="detail-coverage-note">{selectedRecord.item.description || 'No case description was recorded.'}</p>
+                <div className="detail-panel-actions"><button type="button" className="primary-button" onClick={() => onOpenCase(selectedRecord.item.case_id)}>Open full case</button></div>
+              </>}
             </aside>
           )}
         </div>
