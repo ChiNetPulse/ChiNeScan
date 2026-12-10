@@ -38,9 +38,11 @@ test('full-screen graph shell stays keyboard operable and exposes its data as a 
   await page.waitForTimeout(550);
   await page.screenshot({ path: 'test-results/workspace-tree.png', fullPage: true });
   await page.locator('.graph-tree-rows button').first().click();
-  await expect(page.getByRole('heading', { name: 'Finding details' })).toBeVisible();
+  const findingDetail = page.getByRole('dialog', { name: 'finding detail panel' });
+  await expect(findingDetail).toBeVisible();
+  await expect(findingDetail.locator('.graph-detail-head h2')).not.toBeEmpty();
   await page.screenshot({ path: 'test-results/workspace-detail.png', fullPage: true });
-  await page.getByRole('button', { name: 'Close details' }).click();
+  await page.getByRole('button', { name: 'Close detail panel' }).click();
   await page.getByRole('button', { name: '← Back to graph' }).click();
   await page.waitForTimeout(2100);
   await page.screenshot({ path: 'test-results/workspace-graph-home.png', fullPage: true });

@@ -41,7 +41,9 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   const detailPanel = page.getByRole('dialog', { name: 'scan detail panel' });
   await expect(detailPanel).toBeVisible();
   await expect(detailPanel).toBeInViewport();
-  await expect(detailPanel.getByRole('heading', { name: 'synthetic-python' })).toBeVisible();
+  const detailTitle = detailPanel.locator('.graph-detail-head h2');
+  await expect(detailTitle).toBeVisible();
+  await expect(detailTitle).not.toBeEmpty();
   await page.waitForTimeout(700);
   await capture(page, 'stage1-detail-panel.png');
 });

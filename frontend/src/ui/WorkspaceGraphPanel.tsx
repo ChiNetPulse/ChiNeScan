@@ -384,7 +384,11 @@ export function WorkspaceGraphPanel({
               : selectedCategory === 'cases'
                 ? graph.cases.slice(0, 18).map((item) => ({ key: item.case_id, kind: 'case' as const, item, title: item.title, meta: `${item.linked_record_count} linked records · ${item.note_count} notes`, status: item.status }))
                 : selectedModule.scans.slice(0, 18).map((item) => ({ key: item.scan_id, kind: selectedCategory === 'reports' ? 'report' as const : 'scan' as const, item, title: item.project_types[0] ?? item.scanner, meta: `${new Date(item.started_at).toLocaleString()} · ${item.scan_id.slice(0, 10)}`, status: `${item.finding_count} findings · ${item.status}` }));
-            const regionName = selectedCategory === 'reports' ? 'Module report tree' : `Module ${selectedCategory} tree`;
+            const regionName = selectedCategory === 'reports'
+              ? 'Module report tree'
+              : selectedCategory === 'findings'
+                ? 'Module finding tree'
+                : `Module ${selectedCategory} tree`;
             const rowY = (index: number) => Math.round(80 + (index / Math.max(1, rows.length - 1)) * 530);
             return <>
               <svg className="graph-tree-connectors" viewBox="0 0 1000 700" preserveAspectRatio="none" aria-hidden="true">
