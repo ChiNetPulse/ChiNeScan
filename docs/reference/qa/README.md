@@ -59,6 +59,23 @@ Login and registration use the same authentication handlers, session checks, rec
 
 Captures use 1280×720 for workspace scenes and 1280×800 for authentication. Authenticated workspaces use the local Playwright fixture; the login/register capture uses its signup fixture. Fixture-backed counts are real API responses and are not padded to match reference density.
 
+## Responsive and accessible polish stage
+
+The accessible List view now includes the complete scan, finding, and case arrays returned by the authenticated APIs, even when the 3D scene's visible-node budget omits some leaves. Its row buttons call the existing record navigation handlers. At phone widths, the workspace toolbar and timeline occupy separate hit areas, the glass dock stays at the bottom, and the list has its own scroll region above the command bar. The expanded sidebar remains collapsible to free the graph viewport.
+
+| Reference | Current comparison | Honest differences |
+| --- | --- | --- |
+| [t05 graph](stage6-compare-t05.png), [previous dashboard](stage6-compare-before.png) | [Graph home](stage6-graph-home.png) | This authenticated fixture returns 7 scans and 6 findings; the real graph is much less dense than the source scene. The graph uses real records only. |
+| [t10 command bar](stage6-compare-t10.png) | [Command bar and search popover](stage6-command-bar-open.png) | Search shows only matching API results; the source bar has larger spacing and brighter highlights. |
+| [t12 orb](stage6-compare-t12.png), [t13 cards](stage6-compare-t13.png), [t16 orb and cards](stage6-compare-t16.png), [t18 tree](stage6-compare-t18.png), [t21 detail](stage6-compare-t21.png) | [Orb](stage6-orb.png), [cards](stage6-category-cards.png), [tree](stage6-tree.png), [detail](stage6-detail-panel.png) | The current scenes retain API-backed counts and rows and do not pad trees to the source's 15–18 entries. The demo's branches and glass reflections have more depth. |
+| [Expanded and collapsed sidebar](stage6-compare-sidebar-expanded.png), [collapsed](stage6-compare-sidebar-collapsed.png) | [Expanded](stage6-sidebar-expanded.png), [collapsed](stage6-sidebar-collapsed.png) | The app uses searchable workspace groups and real counts; the reference has more photographic glass and larger imagery. |
+| [Login](stage6-compare-login.png), [registration](stage6-compare-register.png) | [Login](stage6-login.png), [registration](stage6-register.png) | Auth flows and fields stay ChiNeScan-specific. The source is a photographed display with a more dramatic neon slab; the app uses a responsive direct screen capture. |
+| [Glass hero cards](stage6-compare-glass-cards.png), [glass hero panel](stage6-compare-glass-panel.png) | [Cards](stage6-category-cards.png), [detail panel](stage6-detail-panel.png) | The app has the specular rim and layered blur but less pronounced refraction and parallax than the hero renders. |
+
+Responsive QA also includes [the phone-width List view](stage6-mobile-list.png). The footer command bar reduces the visible table height; both the table and page controls remain reachable by scrolling within the scene. The list is semantic HTML with table captions, headings, state columns, and keyboard-operable record buttons.
+
+Build size from the final local Vite build: the initial JS is 87.36 KB gzip, CSS is 23.23 KB gzip, and HTML is 0.56 KB gzip (about 111.15 KB combined). The lazy `scene-performance` chunk is 140.88 KB gzip; `WorkspaceGraphPanel` is 9.23 KB gzip and `WorkspaceGraphCanvas` is 3.40 KB gzip. These are compressed bundle sizes, not a measured FPS benchmark. The build still warns that the scene chunk exceeds 500 KB before gzip. Runtime quality reduction, hidden-tab pause, and the approximately 500-node cap remain in place; 60 FPS was not measured on a representative mid-range laptop.
+
 ## Previous graph shell baseline
 
 Captured from the authenticated local Playwright fixture at 1280x720. The supplied source frames are 640x464; each comparison preserves the reference frame on the left and scales the app capture on the right.
