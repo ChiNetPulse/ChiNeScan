@@ -27,6 +27,18 @@ The reporter is a first-class graph module backed by existing Code Assessment sc
 
 The report view exposes Markdown, HTML, JSON, CSV, and SARIF downloads because all five formats have existing scan report routes. Missing coverage data is stated as unavailable; an absent score is not rendered as a zero score.
 
+## Liquid glass system stage
+
+`LiquidGlass` decorates the original semantic control, preserves its keyboard behavior, tracks pointer light, and applies a capped 6° tilt where enabled. SVG displacement is feature-checked with a blur fallback, and reduced motion disables hover tilt. The home, open command bar, orb, category cards, tree, and detail panel were recaptured from the authenticated browser fixture.
+
+| Reference | Current comparison | Honest differences |
+| --- | --- | --- |
+| [Hero glass cards](stage3-compare-glass-cards.png) | [Graph and cards](stage3-glass-cards.png) | ChiNeScan now has pointer-lit edges, a specular rim, glass blur, and shallow perspective. It remains a dark teal instrument panel; the reference glass has more pronounced crystalline refraction and stronger layered highlights. |
+| [Hero glass panel](stage3-compare-glass-detail.png) | [Detail panel](stage3-glass-detail.png) | The panel uses the reusable surface, the existing 3D flip, and a depth shadow. The reference has more obvious refraction and parallax between foreground text and glass. |
+| [Command bar](stage3-command-bar-open.png) | [Search popover](stage3-command-bar-open.png) | The real result row and bottom stats are visible, with no invented assistant behavior. Its spacing and translucency are closer to the app than the hero-render references. |
+
+Stage 3's images intentionally still show the compact icon dock. The collapsible sidebar and the login/register scene are the next stages.
+
 ## Previous graph shell baseline
 
 Captured from the authenticated local Playwright fixture at 1280x720. The supplied source frames are 640x464; each comparison preserves the reference frame on the left and scales the app capture on the right.

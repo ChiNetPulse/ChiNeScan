@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from
 import { apiRequest } from '../api';
 import type { CaseSummary, DashboardAlert, Finding, ModuleScore, Overview, Scan } from '../types';
 import { buildWorkspaceGraph, type GraphLayoutMode, type GraphNode } from './graph-data';
+import { LiquidGlass } from './LiquidGlass';
 
 const WorkspaceGraphCanvas = lazy(() =>
   import('./WorkspaceGraphCanvas').then((m) => ({ default: m.WorkspaceGraphCanvas })),
@@ -385,8 +386,8 @@ export function WorkspaceGraphPanel({
 
           {showCategories && <div className="graph-orb-cards" role="group" aria-label="Module category cards">
             {categoryCards.map((card, index) => (
+              <LiquidGlass key={card.key}>
               <button
-                key={card.key}
                 type="button"
                 data-glass
                 aria-pressed={selectedCategory === card.key}
@@ -399,6 +400,7 @@ export function WorkspaceGraphPanel({
                 <span className="category-name">{card.label}</span>
                 <small>{card.note}</small>
               </button>
+              </LiquidGlass>
             ))}
           </div>}
 
@@ -444,6 +446,7 @@ export function WorkspaceGraphPanel({
           })()}
 
           {selectedRecord && (
+            <LiquidGlass tilt={false}>
             <aside className="graph-detail-flip liquid-detail" role="dialog" aria-modal="false" aria-label={`${selectedRecord.kind} detail panel`}>
               <div className="graph-detail-head">
                 <div><small>{selectedRecord.kind === 'report' ? 'ASSESSMENT REPORT' : selectedRecord.kind.toUpperCase()}</small><h2>{selectedRecord.kind === 'finding' || selectedRecord.kind === 'case' ? selectedRecord.item.title : selectedRecord.kind === 'finding-group' ? `${selectedRecord.item.severity} findings` : selectedRecord.kind === 'report' ? `Report · ${selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}` : selectedRecord.item.project_types[0] ?? selectedRecord.item.scanner}</h2></div>
@@ -477,6 +480,7 @@ export function WorkspaceGraphPanel({
                 <div className="detail-panel-actions"><button type="button" className="primary-button" onClick={() => onOpenCase(selectedRecord.item.case_id)}>Open full case</button></div>
               </>}
             </aside>
+            </LiquidGlass>
           )}
         </div>
       ) : (
@@ -495,7 +499,7 @@ export function WorkspaceGraphPanel({
         <span><i className="dot-critical" /> Critical</span>
       </div>
 
-      <div className="graph-command-bar" data-glass>
+      <LiquidGlass tilt={false}><div className="graph-command-bar" data-glass>
         <div className="graph-command-stats">
           <span><strong>{overview.scan_count}</strong> Scans</span>
           <span><strong>{overview.finding_count}</strong> Findings</span>
@@ -504,7 +508,7 @@ export function WorkspaceGraphPanel({
         </div>
 
         {query.trim() && (
-          <div className="graph-popover" role="region" aria-label="Graph search results">
+          <LiquidGlass tilt={false}><div className="graph-popover" role="region" aria-label="Graph search results">
             <div className="graph-popover-head">
               <strong>Matches for “{query.trim()}”</strong>
               <span className="status-badge">
@@ -527,7 +531,7 @@ export function WorkspaceGraphPanel({
             {searchMatches.findings.length === 0 && searchMatches.topFixes.length === 0 && searchMatches.scans.length === 0 && (
               <p className="graph-empty-note">No stored scans or findings match this filter.</p>
             )}
-          </div>
+          </div></LiquidGlass>
         )}
 
         <div className="graph-command-input-row">
@@ -559,7 +563,7 @@ export function WorkspaceGraphPanel({
             </button>
           ))}
         </div>
-      </div>
+      </div></LiquidGlass>
     </section>
   );
 }

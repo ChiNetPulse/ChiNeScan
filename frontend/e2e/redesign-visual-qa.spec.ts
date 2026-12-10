@@ -24,19 +24,28 @@ async function capture(page: Page, name: string): Promise<void> {
 test('captures drill-down scenes for reference comparison', async ({ page }) => {
   await signIn(page);
   await capture(page, 'stage1-graph-home.png');
+  await capture(page, 'stage3-graph-home.png');
+  const commandInput = page.getByRole('searchbox', { name: 'Filter workspace graph' });
+  await commandInput.fill('critical');
+  await expect(page.getByRole('region', { name: 'Graph search results' })).toBeVisible();
+  await capture(page, 'stage3-command-bar-open.png');
+  await commandInput.fill('');
 
   await page.locator('.graph-node-label').filter({ hasText: 'Code Assessment' }).click();
   await expect(page.getByRole('region', { name: 'Code Assessment orb view' })).toBeVisible();
   await page.waitForTimeout(900);
   await page.addStyleTag({ content: '.graph-orb-cards { visibility: hidden !important; }' });
   await capture(page, 'stage1-orb.png');
+  await capture(page, 'stage3-glass-orb.png');
   await page.addStyleTag({ content: '.graph-orb-cards { visibility: visible !important; }' });
   await expect(page.getByRole('group', { name: 'Module category cards' })).toBeVisible();
   await capture(page, 'stage1-category-cards.png');
+  await capture(page, 'stage3-glass-cards.png');
 
   await page.locator('.graph-category-card').filter({ hasText: 'Scans' }).click();
   await expect(page.getByRole('region', { name: 'Module scans tree' })).toBeVisible();
   await capture(page, 'stage1-tree.png');
+  await capture(page, 'stage3-glass-tree.png');
   await page.locator('.graph-tree-row').first().click();
   const detailPanel = page.getByRole('dialog', { name: 'scan detail panel' });
   await expect(detailPanel).toBeVisible();
@@ -46,6 +55,7 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   await expect(detailTitle).not.toBeEmpty();
   await page.waitForTimeout(700);
   await capture(page, 'stage1-detail-panel.png');
+  await capture(page, 'stage3-glass-detail.png');
 
   await page.getByRole('button', { name: 'Vulnerability Reporter' }).click();
   await expect(page.getByRole('region', { name: 'Vulnerability Reporter orb view' })).toBeVisible();
