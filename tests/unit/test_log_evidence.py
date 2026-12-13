@@ -153,7 +153,9 @@ def test_governed_log_analysis_uses_snapshot_redacts_results_and_records_provena
         assert job["status"] == "queued"
         assert job["log_evidence_snapshot_id"] == evidence["snapshot_id"]
         assert job["log_evidence_sha256"] == evidence["sha256"]
-        outcome = app.state.governed_domain_worker.run_one(job["id"])
+        outcome = app.state.governed_domain_worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         assert outcome and outcome["status"] == "completed", (
             outcome,
             app.state.execution_governance.get_job(owner, org, job["id"]),
@@ -262,7 +264,9 @@ def test_governed_chain_import_runs_from_registered_snapshot_with_provenance(
             chain_request={"chain": "ethereum", "seed": "0x" + "a" * 40, "depth": 2},
         )
         assert job["status"] == "queued"
-        outcome = app.state.governed_domain_worker.run_one(job["id"])
+        outcome = app.state.governed_domain_worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         assert outcome and outcome["status"] == "completed", (
             outcome,
             app.state.execution_governance.get_job(owner, org, job["id"]),
@@ -359,7 +363,9 @@ def test_governed_chain_provider_consumes_approval_before_fixed_root_lookup(tmp_
             idempotency_key="governed-chain-provider-test-01",
         )
         assert job["status"] == "queued"
-        outcome = app.state.governed_domain_worker.run_one(job["id"])
+        outcome = app.state.governed_domain_worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         final_job = app.state.execution_governance.get_job(owner, org, job["id"])
         assert outcome and outcome["status"] == "completed", (
             outcome,
@@ -406,7 +412,9 @@ def test_corrupt_evidence_blocks_worker_and_records_integrity_failure(tmp_path: 
             approval_id=None,
             idempotency_key="governed-log-analysis-corrupt",
         )
-        outcome = app.state.governed_domain_worker.run_one(job["id"])
+        outcome = app.state.governed_domain_worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         assert outcome and outcome["status"] == "failed"
         with app.state.repository.engine.connect() as connection:
             status = connection.execute(

@@ -110,11 +110,12 @@ def _seed_governed_job(
         approval_id=None,
         idempotency_key=f"idem-{technique}",
     )
+    repo.bind_member_context(org_id, user_id, write=True)
     return repo, orgs, sec, gov, user_id, org_id, eng_id, job["id"]
 
 
 def test_atomic_concurrent_claim_with_independent_connections(tmp_path: Path) -> None:
-    repo, _orgs, _sec, gov, _uid, _oid, _eid, job_id = _seed_governed_job(tmp_path)
+    repo, _orgs, _sec, gov, uid, oid, _eid, job_id = _seed_governed_job(tmp_path)
     repo2 = SQLiteRepository(repo.path)
     try:
         gov2 = ExecutionGovernanceService(
@@ -125,7 +126,9 @@ def test_atomic_concurrent_claim_with_independent_connections(tmp_path: Path) ->
         def _claim(idx: int) -> dict | None:
             barrier.wait()
             service = gov if idx == 0 else gov2
-            return service.claim_job(job_id, f"worker-{idx}", lease_duration_seconds=30.0)
+            worker_repository = repo if idx == 0 else repo2
+            with worker_repository.worker_identity_context(uid, oid):
+                return service.claim_job(job_id, f"worker-{idx}", lease_duration_seconds=30.0)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(_claim, range(2)))

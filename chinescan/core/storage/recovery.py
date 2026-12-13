@@ -314,7 +314,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
     except sqlite3.Error:
         return None, "migration revision cannot be read"
     owner_expected = expected + [("owner_user_id", "VARCHAR(36)", 1, 0)]
-    if revision == "0017_owner_user_id":
+    if revision in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
         if signature != owner_expected:
             return revision, "records table does not match the owner schema"
     elif signature != expected:
@@ -405,7 +405,11 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         | durable_job_tables
     ):
         return revision, "durable job lease and action tables do not match the supported schema"
-    if revision in {"0016_phase6_governance", "0017_owner_user_id"} and app_extras != (
+    if revision in {
+        "0016_phase6_governance",
+        "0017_owner_user_id",
+        "0018_owner_defaults_removed",
+    } and app_extras != (
         dashboard_tables
         | organization_tables
         | engagement_security_tables
@@ -419,7 +423,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         | phase6_tables
     ):
         return revision, "Phase 6 governance tables do not match the supported schema"
-    if revision == "0017_owner_user_id":
+    if revision in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
         owner_tables = {
             row[0]
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -455,6 +459,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0015_durable_job_leases_actions",
         "0016_phase6_governance",
         "0017_owner_user_id",
+        "0018_owner_defaults_removed",
     }
     if revision not in supported_revisions and extras:
         return revision, "dashboard alert tables do not match migration revision"
@@ -484,6 +489,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0015_durable_job_leases_actions",
         "0016_phase6_governance",
         "0017_owner_user_id",
+        "0018_owner_defaults_removed",
     }:
         for table_name in organization_tables:
             if not connection.execute(
@@ -503,6 +509,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0015_durable_job_leases_actions",
         "0016_phase6_governance",
         "0017_owner_user_id",
+        "0018_owner_defaults_removed",
     }:
         for table_name in engagement_security_tables:
             if not connection.execute(
@@ -540,6 +547,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0015_durable_job_leases_actions",
         "0016_phase6_governance",
         "0017_owner_user_id",
+        "0018_owner_defaults_removed",
     }:
         required = {
             "id",
@@ -1526,6 +1534,7 @@ def verify_backup(backup_directory: Path | str) -> VerificationResult:
         "0015_durable_job_leases_actions",
         "0016_phase6_governance",
         "0017_owner_user_id",
+        "0018_owner_defaults_removed",
     }:
         declared = manifest.get("repository_snapshots")
         actual = _repository_snapshot_rows(database)
@@ -1565,6 +1574,7 @@ def verify_backup(backup_directory: Path | str) -> VerificationResult:
         "0015_durable_job_leases_actions",
         "0016_phase6_governance",
         "0017_owner_user_id",
+        "0018_owner_defaults_removed",
     }:
         declared = manifest.get("log_evidence_snapshots")
         actual = _log_evidence_rows(database)

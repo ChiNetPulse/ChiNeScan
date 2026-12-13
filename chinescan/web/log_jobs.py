@@ -1,5 +1,7 @@
 """Operator-configured log sources and bounded local analysis jobs."""
 
+from __future__ import annotations
+
 import logging
 import os
 import threading
@@ -18,6 +20,7 @@ from chinescan.core.storage.sqlite import SQLiteRepository
 from chinescan.log_analysis.service import LogAnalysisService
 
 logger = logging.getLogger("chinescan.log_jobs")
+JobList = list[dict[str, Any]]
 
 
 class LogSourceError(ValueError):
@@ -252,21 +255,19 @@ class LogJobManager:
         self.project_locations = project_locations
         self.execution_gate = execution_gate or threading.Semaphore(1)
         self._condition = threading.Condition()
-        self._queue: deque[str] = deque()
+        self._queue: deque[tuple[str | None, str | None, str]] = deque()
+        self._known_job_ids: set[str] = set()
         self._thread: threading.Thread | None = None
         self._stopping = False
 
     def start(self) -> None:
-        with self.repository.local_operator_context():
-            with self.lock:
-                for job in self.repository.list_records("log_job"):
-                    if job.get("status") in {"queued", "running"}:
-                        job.update(
-                            status="interrupted",
-                            finished_at=_now(),
-                            error="Server restarted before the job completed.",
-                        )
-                        self.repository.save("log_job", job["job_id"], job)
+        try:
+            user_id, organization_id = self.repository.capture_worker_identity()
+            with self.repository.worker_identity_context(user_id, organization_id):
+                self._recover_orphaned_jobs(self.repository.list_records("log_job"))
+        except Exception:
+            # Normal service startup is unauthenticated; recovery runs in user scope on demand.
+            pass
         self._thread = threading.Thread(target=self._run, name="chinescan-log-jobs", daemon=True)
         self._thread.start()
 
@@ -278,6 +279,7 @@ class LogJobManager:
             self._thread.join()
 
     def submit(self, source_id: str) -> dict[str, Any]:
+        user_id, organization_id = self.repository.capture_worker_identity()
         name, _root, _rules, _iocs = self.registry.resolve(source_id)
         with self._condition, self.lock:
             if len(self._queue) >= self.queue_limit:
@@ -286,6 +288,8 @@ class LogJobManager:
                 "job_id": str(uuid.uuid4()),
                 "source_id": source_id,
                 "source_name": name,
+                "requesting_user_id": user_id,
+                "requesting_organization_id": organization_id,
                 "status": "queued",
                 "created_at": _now(),
                 "started_at": None,
@@ -297,13 +301,15 @@ class LogJobManager:
                 "error": None,
             }
             self.repository.save("log_job", item["job_id"], item)
-            self._queue.append(item["job_id"])
+            self._queue.append((user_id, organization_id, item["job_id"]))
+            self._known_job_ids.add(item["job_id"])
             self._condition.notify()
             return item
 
     def submit_project(
         self, project_id: str, location_ids: list[str] | None = None
     ) -> dict[str, Any]:
+        user_id, organization_id = self.repository.capture_worker_identity()
         if self.project_locations is None:
             raise LogSourceError("Project log analysis is unavailable.")
         available = self.project_locations.list(project_id)
@@ -323,6 +329,8 @@ class LogJobManager:
                 "source_name": "Project logs",
                 "project_id": project_id,
                 "location_ids": selected,
+                "requesting_user_id": user_id,
+                "requesting_organization_id": organization_id,
                 "status": "queued",
                 "created_at": _now(),
                 "started_at": None,
@@ -334,113 +342,136 @@ class LogJobManager:
                 "error": None,
             }
             self.repository.save("log_job", item["job_id"], item)
-            self._queue.append(item["job_id"])
+            self._queue.append((user_id, organization_id, item["job_id"]))
+            self._known_job_ids.add(item["job_id"])
             self._condition.notify()
             return item
 
-    def list(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+    def list(self, limit: int, offset: int) -> tuple[JobList, int]:
         with self.lock:
-            return self.repository.page_records(
-                "log_job",
-                limit=limit,
-                offset=offset,
-                sort_by="created_at",
-                descending=True,
-            )
+            items = self._recover_orphaned_jobs(self.repository.list_records("log_job"))
+            items.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+            return items[offset : offset + limit], len(items)
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self.lock:
-            return self.repository.get("log_job", job_id)
+            return self._recover_orphaned_job(self.repository.get("log_job", job_id))
+
+    def _recover_orphaned_jobs(self, jobs: Sequence[dict[str, Any]]) -> JobList:
+        return [self._recover_orphaned_job(job) or job for job in jobs]
+
+    def _recover_orphaned_job(self, job: dict[str, Any] | None) -> dict[str, Any] | None:
+        if job is None or job.get("status") not in {"queued", "running"}:
+            return job
+        job_id = str(job.get("job_id", ""))
+        if job_id in self._known_job_ids:
+            return job
+        job.update(
+            status="interrupted",
+            finished_at=_now(),
+            error="The job was not resumed because its worker identity was unavailable.",
+        )
+        if job_id:
+            self.repository.save("log_job", job_id, job)
+        return job
 
     def _run(self) -> None:
-        with self.repository.local_operator_context():
-            self._run_local_operator()
-
-    def _run_local_operator(self) -> None:
         while True:
             with self._condition:
                 while not self._queue and not self._stopping:
                     self._condition.wait()
                 if self._stopping:
                     return
-                job_id = self._queue.popleft()
-            job = self.get(job_id)
-            if job is None:
+                user_id, organization_id, job_id = self._queue.popleft()
+            if not user_id or not organization_id:
+                logger.error("log_job_missing_identity", extra={"job_id": job_id})
                 continue
-            acquired = False
             try:
-                project_id = job.get("project_id")
-                if project_id:
-                    if self.project_locations is None:
-                        raise LogSourceError("Project log analysis is unavailable.")
-                    roots = [
-                        self.project_locations.resolve_location(project_id, item)
-                        for item in job["location_ids"]
-                    ]
-                    rules = iocs = None
-                    if any(not _safe_tree(root) for root in roots):
-                        raise ProjectError(
-                            "location_denied",
-                            "A selected log location now contains an unsafe path.",
-                        )
-                else:
-                    _name, root, rules, iocs = self.registry.resolve(job["source_id"])
-                    roots = [root]
-                    if not _safe_tree(root):
-                        raise LogSourceError(
-                            "Approved log source contains a linked or unsafe path entry."
-                        )
-                self.execution_gate.acquire()
-                acquired = True
-                job.update(status="running", started_at=_now())
-                self._save(job)
-                results = [
-                    LogAnalysisService(self.repository).analyze(
-                        root, rules_path=rules, ioc_path=iocs
-                    )
-                    for root in roots
+                with self.repository.worker_identity_context(user_id, organization_id):
+                    self._run_job(job_id, user_id, organization_id)
+            except Exception:
+                logger.exception("log_job_identity_rejected", extra={"job_id": job_id})
+
+    def _run_job(self, job_id: str, user_id: str, organization_id: str) -> None:
+        job = self.get(job_id)
+        if job is None:
+            return
+        if (
+            job.get("requesting_user_id") != user_id
+            or job.get("requesting_organization_id") != organization_id
+        ):
+            logger.error("log_job_identity_mismatch", extra={"job_id": job_id})
+            return
+        acquired = False
+        try:
+            project_id = job.get("project_id")
+            if project_id:
+                if self.project_locations is None:
+                    raise LogSourceError("Project log analysis is unavailable.")
+                roots = [
+                    self.project_locations.resolve_location(project_id, item)
+                    for item in job["location_ids"]
                 ]
-                result = results[-1]
-                for completed in results:
-                    with self.lock:
-                        persisted = self.repository.get("scan", completed.scan_id)
-                    if persisted is None:
-                        raise RuntimeError("result missing")
-                    if project_id:
-                        persisted["project_id"] = project_id
-                        persisted["location_ids"] = list(job["location_ids"])
-                        self.repository.save("scan", completed.scan_id, persisted)
-                job.update(
-                    status="partial" if any(item.errors for item in results) else "succeeded",
-                    finished_at=_now(),
-                    scan_id=result.scan_id,
-                    event_count=sum(item.events for item in results),
-                    alert_count=sum(len(item.alerts) for item in results),
-                    error_count=sum(len(item.errors) for item in results),
-                    diagnostics=_safe_diagnostics(
-                        [error for item in results for error in item.errors]
-                    ),
-                    skipped_counts={"input_errors": sum(len(item.errors) for item in results)},
-                )
-                if any(item.errors for item in results):
-                    job["error"] = "Analysis is partial. Some input could not be processed."
-            except Exception as exc:
-                job.update(
-                    status="failed",
-                    finished_at=_now(),
-                    error=(
-                        str(exc)
-                        if isinstance(exc, (LogSourceError, ProjectError))
-                        else "Analysis failed; details were withheld."
-                    ),
-                )
-                if isinstance(exc, ProjectError):
-                    job["error_code"] = exc.code
-                logger.exception("log_analysis_failed", extra={"job_id": job.get("job_id")})
-            finally:
-                if acquired:
-                    self.execution_gate.release()
+                rules = iocs = None
+                if any(not _safe_tree(root) for root in roots):
+                    raise ProjectError(
+                        "location_denied",
+                        "A selected log location now contains an unsafe path.",
+                    )
+            else:
+                _name, root, rules, iocs = self.registry.resolve(job["source_id"])
+                roots = [root]
+                if not _safe_tree(root):
+                    raise LogSourceError(
+                        "Approved log source contains a linked or unsafe path entry."
+                    )
+            self.execution_gate.acquire()
+            acquired = True
+            job.update(status="running", started_at=_now())
             self._save(job)
+            results = [
+                LogAnalysisService(self.repository).analyze(root, rules_path=rules, ioc_path=iocs)
+                for root in roots
+            ]
+            result = results[-1]
+            for completed in results:
+                with self.lock:
+                    persisted = self.repository.get("scan", completed.scan_id)
+                if persisted is None:
+                    raise RuntimeError("result missing")
+                if project_id:
+                    persisted["project_id"] = project_id
+                    persisted["location_ids"] = list(job["location_ids"])
+                    self.repository.save("scan", completed.scan_id, persisted)
+            job.update(
+                status="partial" if any(item.errors for item in results) else "succeeded",
+                finished_at=_now(),
+                scan_id=result.scan_id,
+                event_count=sum(item.events for item in results),
+                alert_count=sum(len(item.alerts) for item in results),
+                error_count=sum(len(item.errors) for item in results),
+                diagnostics=_safe_diagnostics([error for item in results for error in item.errors]),
+                skipped_counts={"input_errors": sum(len(item.errors) for item in results)},
+            )
+            if any(item.errors for item in results):
+                job["error"] = "Analysis is partial. Some input could not be processed."
+        except Exception as exc:
+            job.update(
+                status="failed",
+                finished_at=_now(),
+                error=(
+                    str(exc)
+                    if isinstance(exc, (LogSourceError, ProjectError))
+                    else "Analysis failed; details were withheld."
+                ),
+            )
+            if isinstance(exc, ProjectError):
+                job["error_code"] = exc.code
+            logger.exception("log_analysis_failed", extra={"job_id": job.get("job_id")})
+        finally:
+            if acquired:
+                self.execution_gate.release()
+        self._save(job)
 
     def _save(self, job: dict[str, Any]) -> None:
         with self.lock:

@@ -318,6 +318,8 @@ class _Job:
     canonical_url: str
     fetch_url: str
     ref: str | None
+    requesting_user_id: str | None = None
+    requesting_organization_id: str | None = None
     status: JobStatus = "queued"
     phase: str = "queued"
     error_code: str | None = None
@@ -437,6 +439,7 @@ class GitHubImportService:
         replace_project_id: str | None = None,
         replace_confirmation: str | None = None,
     ) -> dict[str, Any]:
+        user_id, organization_id = self.repository.capture_worker_identity()
         safe_name = name.strip()
         if not 1 <= len(safe_name) <= 120 or any(ord(c) < 32 for c in safe_name):
             raise GitHubImportError("invalid_name", "Project name must be 1 to 120 characters.")
@@ -478,6 +481,8 @@ class GitHubImportService:
                 preview.canonical_url,
                 preview.fetch_url,
                 preview.ref,
+                user_id,
+                organization_id,
             )
             job.replace_project_id = replace_project_id
             job.replace_confirmation = replace_confirmation
@@ -494,15 +499,35 @@ class GitHubImportService:
         return job.response()
 
     def get(self, session_id: str, job_id: str) -> dict[str, Any]:
+        user_id, organization_id = self.repository.capture_worker_identity()
         with self._lock:
             job = self._jobs.get(job_id)
             if job is not None:
-                if job.owner_session != session_id:
+                if (
+                    job.owner_session != session_id
+                    or job.requesting_user_id != user_id
+                    or job.requesting_organization_id != organization_id
+                ):
                     raise GitHubImportError("job_not_found", "Import job was not found.")
                 return job.response()
             stored = self.repository.get("github_import_job", job_id)
             if stored is None or stored.get("owner_session") != session_id:
                 raise GitHubImportError("job_not_found", "Import job was not found.")
+            if stored.get("status") in {"queued", "running", "verifying"}:
+                identity_missing = not stored.get("requesting_user_id") or not stored.get(
+                    "requesting_organization_id"
+                )
+                stored.update(
+                    status="failed",
+                    phase="interrupted",
+                    error_code=("worker_identity_missing" if identity_missing else "interrupted"),
+                    message=(
+                        "The import was not resumed because its worker identity was unavailable."
+                        if identity_missing
+                        else "The import was not resumed after the service restarted."
+                    ),
+                )
+                self.repository.save("github_import_job", job_id, stored)
             return {
                 key: stored.get(key)
                 for key in (
@@ -520,11 +545,17 @@ class GitHubImportService:
             }
 
     def cancel(self, session_id: str, job_id: str) -> dict[str, Any]:
+        user_id, organization_id = self.repository.capture_worker_identity()
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
                 stored = self.repository.get("github_import_job", job_id)
                 if stored is None or stored.get("owner_session") != session_id:
+                    raise GitHubImportError("job_not_found", "Import job was not found.")
+                if (
+                    stored.get("requesting_user_id") != user_id
+                    or stored.get("requesting_organization_id") != organization_id
+                ):
                     raise GitHubImportError("job_not_found", "Import job was not found.")
                 if stored.get("status") not in {"queued", "running", "verifying"}:
                     return {
@@ -560,7 +591,11 @@ class GitHubImportService:
                         "created_at",
                     )
                 }
-            if job.owner_session != session_id:
+            if (
+                job.owner_session != session_id
+                or job.requesting_user_id != user_id
+                or job.requesting_organization_id != organization_id
+            ):
                 raise GitHubImportError("job_not_found", "Import job was not found.")
             if job.status in {"succeeded", "failed", "cancelled", "incomplete"}:
                 return job.response()
@@ -575,26 +610,6 @@ class GitHubImportService:
         self._assert_managed_directory()
         self.managed_directory.mkdir(parents=True, exist_ok=True)
         self._assert_managed_directory()
-        with self.repository.local_operator_context():
-            for record in self.repository.list_records("github_import_job"):
-                if record.get("status") not in {"queued", "running", "verifying"}:
-                    continue
-                target = Path(str(record.get("clone_path", "")))
-                try:
-                    self._prove_managed_target(target)
-                    if target.exists():
-                        self._safe_remove_tree(target, self.managed_directory)
-                except (OSError, GitHubImportError):
-                    pass
-                record.update(
-                    {
-                        "status": "failed",
-                        "phase": "interrupted",
-                        "error_code": "interrupted",
-                        "message": "The import was interrupted by a service restart.",
-                    }
-                )
-                self.repository.save("github_import_job", str(record.get("job_id")), record)
         self._worker = threading.Thread(
             target=self._work, name="chinescan-github-import", daemon=True
         )
@@ -619,10 +634,6 @@ class GitHubImportService:
             self._worker.join(timeout=self.settings.github_import_timeout_seconds + 10)
 
     def _work(self) -> None:
-        with self.repository.local_operator_context():
-            self._work_local_operator()
-
-    def _work_local_operator(self) -> None:
         while not self._stopping.is_set():
             try:
                 job = self._queue.get(timeout=0.25)
@@ -632,7 +643,15 @@ class GitHubImportService:
                 self._queue.task_done()
                 break
             try:
-                self._run_job(job)
+                if not job.requesting_user_id or not job.requesting_organization_id:
+                    continue
+                with self.repository.worker_identity_context(
+                    job.requesting_user_id, job.requesting_organization_id
+                ):
+                    self._run_job(job)
+            except Exception:
+                # A revoked or missing identity is not replaced with the local operator.
+                continue
             finally:
                 self._queue.task_done()
 
@@ -1216,6 +1235,8 @@ class GitHubImportService:
                 "origin_url": job.canonical_url,
                 "ref": job.ref,
                 "owner_session": job.owner_session,
+                "requesting_user_id": job.requesting_user_id,
+                "requesting_organization_id": job.requesting_organization_id,
                 "cancel_requested": job.cancel_event.is_set(),
                 "replace_project_id": job.replace_project_id,
                 "clone_path": str(job.clone_path) if job.clone_path is not None else None,

@@ -309,13 +309,16 @@ def test_fair_scheduling_and_workload_concurrency_limits(tmp_path: Path) -> None
         )
 
         # First claim takes j1 (org 1)
-        c1 = gov.claim_next_job("worker-1")
+        with repo.worker_identity_context(u1, o1):
+            c1 = gov.claim_next_job("worker-1")
         assert c1 is not None and c1["id"] == j1["id"]
         # Next claim MUST NOT take j2 (org 1 already at per_org_active_limit=1); takes j3 (org 2)
-        c2 = gov.claim_next_job("worker-2")
+        with repo.worker_identity_context(u2, o2):
+            c2 = gov.claim_next_job("worker-2")
         assert c2 is not None and c2["id"] == j3["id"]
         # Global active is now 2: third claim returns None
-        assert gov.claim_next_job("worker-3") is None
+        with repo.worker_identity_context(u1, o1):
+            assert gov.claim_next_job("worker-3") is None
         # Even if org 1 queued j2 earlier, org 2 got fair execution
         assert j2["id"] not in {c1["id"], c2["id"]}
     finally:
@@ -399,7 +402,8 @@ def test_deadlines_before_claim_and_during_execution(tmp_path: Path) -> None:
                 .where(execution_jobs.c.id == stale_job["id"])
                 .values(created_at=old_created)
             )
-        assert gov.claim_job(stale_job["id"], "worker-d") is None
+        with repo.worker_identity_context(u1, o1):
+            assert gov.claim_job(stale_job["id"], "worker-d") is None
         with repo.engine.connect() as conn:
             row = conn.execute(
                 select(execution_jobs.c.status, execution_jobs.c.error_code).where(
@@ -416,7 +420,9 @@ def test_deadlines_before_claim_and_during_execution(tmp_path: Path) -> None:
         worker1 = GovernedDomainWorker(
             repo, gov, AdapterRegistry((SlowPassiveAdapter(),)), heartbeat_interval_seconds=0.1
         )
-        res_pre = worker1.run_one(j_pre["id"])
+        res_pre = worker1.run_one_for_identity(
+            j_pre["id"], j_pre["requester_user_id"], j_pre["organization_id"]
+        )
         assert res_pre == {
             "id": j_pre["id"],
             "status": "failed",
@@ -433,7 +439,9 @@ def test_deadlines_before_claim_and_during_execution(tmp_path: Path) -> None:
         worker2 = GovernedDomainWorker(
             repo, gov2, AdapterRegistry((SlowInProgressAdapter(),)), heartbeat_interval_seconds=0.1
         )
-        res_inprog = worker2.run_one(j_inprog["id"])
+        res_inprog = worker2.run_one_for_identity(
+            j_inprog["id"], j_inprog["requester_user_id"], j_inprog["organization_id"]
+        )
         assert res_inprog == {
             "id": j_inprog["id"],
             "status": "reconciliation_required",

@@ -23,18 +23,21 @@ class ChainTraceJobManager:
         self.repository, self.settings = repository, settings
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
-        self.queue: deque[str] = deque()
+        self.queue: deque[tuple[str | None, str | None, str]] = deque()
+        self._known_job_ids: set[str] = set()
         self.thread: threading.Thread | None = None
         self.stop_requested = False
 
     def start(self) -> None:
-        with self.repository.local_operator_context():
-            for row in self.repository.list_records("chain_job"):
-                if row.get("status") in {"queued", "running"}:
-                    row.update(status="interrupted", error="Server restarted.")
-                    self.repository.save("chain_job", row["job_id"], row)
-        # ContextVars do not cross the worker thread boundary. Re-establish the
-        # authenticated local operator scope inside the worker thread itself.
+        try:
+            user_id, organization_id = self.repository.capture_worker_identity()
+            with self.repository.worker_identity_context(user_id, organization_id):
+                for job in self.repository.list_records("chain_job"):
+                    if str(job.get("job_id", "")) not in self._known_job_ids:
+                        self.get(str(job.get("job_id", "")))
+        except Exception:
+            # Normal service startup is unauthenticated; recovery runs in user scope on demand.
+            pass
         self.thread = threading.Thread(target=self.run, daemon=True, name="chinescan-chain-jobs")
         self.thread.start()
 
@@ -46,6 +49,7 @@ class ChainTraceJobManager:
             self.thread.join()
 
     def submit(self, payload: dict[str, Any]) -> dict[str, Any]:
+        user_id, organization_id = self.repository.capture_worker_identity()
         with self.condition:
             if len(self.queue) >= 4:
                 raise OverflowError
@@ -53,97 +57,117 @@ class ChainTraceJobManager:
                 "job_id": str(uuid.uuid4()),
                 "status": "queued",
                 "created_at": datetime.now(UTC).isoformat(),
+                "requesting_user_id": user_id,
+                "requesting_organization_id": organization_id,
                 "scan_id": None,
                 "error": None,
                 **payload,
             }
             self.repository.save("chain_job", item["job_id"], item)
-            self.queue.append(item["job_id"])
+            self.queue.append((user_id, organization_id, item["job_id"]))
+            self._known_job_ids.add(item["job_id"])
             self.condition.notify()
             return item
 
     def get(self, job_id: str) -> dict[str, Any] | None:
-        return self.repository.get("chain_job", job_id)
+        job = self.repository.get("chain_job", job_id)
+        if job is not None and job.get("status") in {"queued", "running"}:
+            if job_id not in self._known_job_ids:
+                job.update(
+                    status="interrupted",
+                    error="The job was not resumed because its worker identity was unavailable.",
+                )
+                self.repository.save("chain_job", job_id, job)
+        return job
 
     def list(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        rows = self.repository.list_records("chain_job")
+        for row in rows:
+            self.get(str(row.get("job_id", "")))
         rows = sorted(
             self.repository.list_records("chain_job"), key=lambda x: x["created_at"], reverse=True
         )
         return rows[offset : offset + limit], len(rows)
 
     def run(self) -> None:
-        """Run one queue cycle in an explicitly selected local-operator workspace."""
-        with self.repository.local_operator_context():
-            self._run_local_operator()
-
-    def _run_local_operator(self) -> None:
+        """Run jobs only after restoring their authenticated request identity."""
         while True:
             with self.condition:
                 while not self.queue and not self.stop_requested:
                     self.condition.wait()
                 if self.stop_requested:
                     return
-                job_id = self.queue.popleft()
-            job = self.get(job_id)
-            if job is None or job.get("status") != "queued":
+                user_id, organization_id, job_id = self.queue.popleft()
+            if not user_id or not organization_id:
                 continue
             try:
-                job["status"] = "running"
-                self.repository.save("chain_job", job_id, job)
-                chain = load_registry()[job["chain"]]
-                address = normalize_address(chain, job["address"])
-                provider: ChainProvider
-                if job.get("import_text"):
-                    provider = OfflineProvider(job["import_text"], chain.name, job["import_format"])
-                elif chain.family == "evm":
-                    provider = EvmProvider(
-                        chain.explorer_api,
-                        os.getenv(chain.api_key_env, ""),
-                        stdlib_http_get,
-                        chain.name,
-                        allowed_hosts=chain.host_allowlist,
-                        allow_nonstandard_port=chain.allow_nonstandard_port,
-                        chain_id=chain.chain_id,
-                        deadline_seconds=self.settings.chain_trace_deadline_seconds,
-                        max_requests=self.settings.chain_trace_max_requests,
-                    )
-                else:
-                    provider = _UnsupportedProvider()
-                label_paths = (
-                    [Path(self.settings.chain_labels_path)]
-                    if self.settings.chain_labels_path
-                    else []
-                )
-                labels, label_gaps = load_labels(label_paths)
-                scan, _findings = ChainTraceService(
-                    provider, labels, self.repository, label_gaps
-                ).trace(
-                    TraceParams(
-                        chain=chain.name,
-                        seed=address,
-                        depth=job["depth"],
-                        min_amount=job["min_amount"],
-                        node_limit=self.settings.chain_trace_max_addresses,
-                    ),
-                    authorization=job["allow_network"],
-                )
-                provider_failed = bool(
-                    scan.coverage
-                    and any(gap.code == "provider_failure" for gap in scan.coverage.gaps)
-                )
-                job.update(
-                    status="failed" if provider_failed else "succeeded",
-                    scan_id=scan.scan_id,
-                    error="The chain provider failed; see scan coverage."
-                    if provider_failed
-                    else None,
-                )
+                with self.repository.worker_identity_context(user_id, organization_id):
+                    self._run_job(job_id, user_id, organization_id)
             except Exception:
-                job.update(
-                    status="failed",
-                    error="Chain tracing failed; inspect the local scan coverage records.",
-                )
+                # Missing or revoked authority never falls back to the local operator.
+                continue
+
+    def _run_job(self, job_id: str, user_id: str, organization_id: str) -> None:
+        job = self.get(job_id)
+        if job is None or job.get("status") != "queued":
+            return
+        if (
+            job.get("requesting_user_id") != user_id
+            or job.get("requesting_organization_id") != organization_id
+        ):
+            return
+        try:
+            job["status"] = "running"
             self.repository.save("chain_job", job_id, job)
+            chain = load_registry()[job["chain"]]
+            address = normalize_address(chain, job["address"])
+            provider: ChainProvider
+            if job.get("import_text"):
+                provider = OfflineProvider(job["import_text"], chain.name, job["import_format"])
+            elif chain.family == "evm":
+                provider = EvmProvider(
+                    chain.explorer_api,
+                    os.getenv(chain.api_key_env, ""),
+                    stdlib_http_get,
+                    chain.name,
+                    allowed_hosts=chain.host_allowlist,
+                    allow_nonstandard_port=chain.allow_nonstandard_port,
+                    chain_id=chain.chain_id,
+                    deadline_seconds=self.settings.chain_trace_deadline_seconds,
+                    max_requests=self.settings.chain_trace_max_requests,
+                )
+            else:
+                provider = _UnsupportedProvider()
+            label_paths = (
+                [Path(self.settings.chain_labels_path)] if self.settings.chain_labels_path else []
+            )
+            labels, label_gaps = load_labels(label_paths)
+            scan, _findings = ChainTraceService(
+                provider, labels, self.repository, label_gaps
+            ).trace(
+                TraceParams(
+                    chain=chain.name,
+                    seed=address,
+                    depth=job["depth"],
+                    min_amount=job["min_amount"],
+                    node_limit=self.settings.chain_trace_max_addresses,
+                ),
+                authorization=job["allow_network"],
+            )
+            provider_failed = bool(
+                scan.coverage and any(gap.code == "provider_failure" for gap in scan.coverage.gaps)
+            )
+            job.update(
+                status="failed" if provider_failed else "succeeded",
+                scan_id=scan.scan_id,
+                error="The chain provider failed; see scan coverage." if provider_failed else None,
+            )
+        except Exception:
+            job.update(
+                status="failed",
+                error="Chain tracing failed; inspect the local scan coverage records.",
+            )
+        self.repository.save("chain_job", job_id, job)
 
 
 class _OfflineEmptyProvider:

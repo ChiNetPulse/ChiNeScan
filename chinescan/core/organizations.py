@@ -174,7 +174,13 @@ class OrganizationService:
         """
         normalized = normalize_email(email)
         timestamp = now_iso()
-        with self.engine.begin() as connection:
+        if identity_id is None:
+            with self.engine.connect() as lookup_connection:
+                existing_identity = lookup_connection.execute(
+                    select(users.c.id).where(users.c.email_normalized == normalized)
+                ).scalar_one_or_none()
+            identity_id = str(existing_identity) if existing_identity else str(uuid4())
+        with self.repository.identity_context(identity_id), self.engine.begin() as connection:
             email_row = connection.execute(
                 select(users).where(users.c.email_normalized == normalized)
             ).first()

@@ -31,7 +31,17 @@ def test_postgres_backend_connects_to_reviewed_baseline(tmp_path):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert revision == "0017_owner_user_id"
+            assert revision == "0018_owner_defaults_removed"
+            defaults = connection.execute(
+                text(
+                    "SELECT table_name, column_default, is_nullable "
+                    "FROM information_schema.columns "
+                    "WHERE table_schema='public' AND column_name='owner_user_id' "
+                    "AND table_name <> 'organizations' ORDER BY table_name"
+                )
+            ).all()
+            assert defaults
+            assert all(default is None and nullable == "NO" for _, default, nullable in defaults)
     finally:
         repository.close()
 

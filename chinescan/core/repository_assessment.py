@@ -723,12 +723,14 @@ class RepositorySnapshotStore:
 
     def cleanup_expired_source_snapshots(self) -> int:
         """Delete expired source objects while retaining metadata and history."""
+        user_id, organization_id = self.repository.capture_worker_identity()
         now = now_iso()
         removed = 0
         with self.engine.connect() as connection:
             rows = connection.execute(
                 select(repository_snapshots).where(
                     repository_snapshots.c.status == "available",
+                    repository_snapshots.c.organization_id == organization_id,
                     repository_snapshots.c.delete_after.is_not(None),
                     repository_snapshots.c.delete_after <= now,
                     repository_snapshots.c.legal_hold == 0,
@@ -739,6 +741,8 @@ class RepositorySnapshotStore:
                 active = connection.execute(
                     select(execution_jobs.c.id).where(
                         execution_jobs.c.repository_snapshot_id == row.id,
+                        execution_jobs.c.organization_id == organization_id,
+                        execution_jobs.c.requester_user_id == user_id,
                         execution_jobs.c.status.in_(("queued", "claimed", "running")),
                     )
                 ).first()
@@ -756,6 +760,7 @@ class RepositorySnapshotStore:
                     update(repository_snapshots)
                     .where(
                         repository_snapshots.c.id == row.id,
+                        repository_snapshots.c.organization_id == organization_id,
                         repository_snapshots.c.status == "available",
                     )
                     .values(status="deleted", deleted_at=now)

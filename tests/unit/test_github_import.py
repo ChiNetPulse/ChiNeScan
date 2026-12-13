@@ -773,7 +773,7 @@ def test_missing_operator_keeps_app_available_when_github_import_is_enabled(
     ) as client:
         assert client.get("/api/health").status_code == 200
         assert app_instance.state.github_import_worker_ready is False
-        assert app_instance.state.project_malware_job_manager._thread is None
+        assert app_instance.state.project_malware_job_manager._thread.is_alive()
         assert "github_import_worker_start_denied" in caplog.text
 
 

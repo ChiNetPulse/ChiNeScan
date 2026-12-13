@@ -658,9 +658,14 @@ def test_malware_worker_claims_only_personal_organization_jobs(tmp_path: Path) -
                 created_at=now,
             )
         )
-    with pytest.raises(StorageError, match="authorized organization context"):
+    with pytest.raises(StorageError, match="authenticated user and organization"):
         repository.claim_next_malware_job(now)
-    with repository.local_operator_context():
+    personal_org = app.state.organization_service.personal_organization_id(
+        app.state.local_operator_user_id
+    )
+    with repository.authorized_request_context(
+        personal_org, app.state.local_operator_user_id, write=True
+    ):
         assert repository.claim_next_malware_job(now) is None
     with repository.engine.connect() as connection:
         status = connection.execute(

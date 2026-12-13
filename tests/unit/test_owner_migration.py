@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from typer.testing import CliRunner
 
 from chinescan.cli.app import app
+from chinescan.core.errors import StorageError
 from chinescan.core.storage.owner_migration import (
     ADMIN_ORGANIZATION_NAME,
     owner_migration_report,
@@ -177,7 +178,7 @@ def test_owner_migration_adds_not_null_owner_to_tenant_tables_and_is_idempotent(
     finally:
         engine.dispose()
     command.upgrade(config, "0017_owner_user_id")
-    command.upgrade(config, "head")
+    command.upgrade(config, "0017_owner_user_id")
     engine = create_engine(f"sqlite:///{database.as_posix()}")
     try:
         present = set(inspect(engine).get_table_names())
@@ -225,6 +226,169 @@ def test_owner_migration_adds_not_null_owner_to_tenant_tables_and_is_idempotent(
         engine.dispose()
 
 
+def test_owner_default_removal_preserves_data_and_requires_explicit_writer_identity(
+    tmp_path: Path,
+) -> None:
+    from chinescan.core.storage.recovery import _verify_database
+
+    database, config = _legacy_database(tmp_path)
+    command.upgrade(config, "0017_owner_user_id")
+    command.upgrade(config, "0018_owner_defaults_removed")
+    repository = SQLiteRepository(database)
+    try:
+        with repository.authorized_request_context("org-1", "owner-1", write=True):
+            repository.save("scan", "scan-created-after-default-removal", {"value": "synthetic"})
+            assert repository.get("scan", "scan-created-after-default-removal") is not None
+        with repository.engine.connect() as connection:
+            record = connection.execute(
+                text(
+                    "SELECT owner_user_id, payload FROM records "
+                    "WHERE record_type='scan' AND record_id='scan-1'"
+                )
+            ).one()
+            inserted_owner = connection.execute(
+                text(
+                    "SELECT owner_user_id FROM records "
+                    "WHERE record_type='scan' AND record_id='scan-created-after-default-removal'"
+                )
+            ).scalar_one()
+            revision = connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+        assert record == ("owner-1", '{"created_by":"legacy-user"}')
+        assert inserted_owner == "owner-1"
+        assert revision == "0018_owner_defaults_removed"
+        with repository.engine.connect() as connection:
+            table_names = (
+                connection.execute(
+                    text(
+                        "SELECT name FROM sqlite_master WHERE type='table' "
+                        "AND name <> 'organizations'"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for table_name in table_names:
+                columns = inspect(connection).get_columns(table_name)
+                if any(column["name"] == "owner_user_id" for column in columns):
+                    owner_column = next(
+                        column for column in columns if column["name"] == "owner_user_id"
+                    )
+                    assert owner_column["default"] is None, table_name
+        # A cached owner ID alone is not authority for an insert or worker job.
+        repository._local_operator_user_id = "owner-1"
+        with pytest.raises(StorageError, match="authenticated user identity"):
+            with repository.engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO records (record_type,record_id,payload) "
+                        "VALUES ('scan','identity-omitted','{}')"
+                    )
+                )
+        structural, verified_revision, _issues, unsupported = _verify_database(database)
+        assert structural == ()
+        assert verified_revision == "0018_owner_defaults_removed", unsupported
+        assert unsupported is None
+    finally:
+        repository.close()
+
+
+def test_insert_owner_enforcement_covers_every_owner_column_table(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    database, config = _legacy_database(tmp_path)
+    command.upgrade(config, "0018_owner_defaults_removed")
+    repository = SQLiteRepository(database)
+    try:
+        context = SimpleNamespace(
+            dialect=SimpleNamespace(paramstyle="qmark"),
+            compiled=SimpleNamespace(positiontup=["id"]),
+        )
+        with repository.authorized_request_context("org-1", "owner-1", write=True):
+            for table_name in repository._owner_tables:
+                statement, parameters = repository._before_cursor_execute(
+                    None,
+                    None,
+                    f'INSERT INTO "{table_name}" ("id") VALUES (?)',
+                    ("synthetic-id",),
+                    context,
+                    False,
+                )
+                assert "owner_user_id" in statement, table_name
+                assert parameters == ("synthetic-id", "owner-1"), table_name
+    finally:
+        repository.close()
+
+
+def test_owner_default_downgrade_refuses_other_owner_without_changing_data(
+    tmp_path: Path,
+) -> None:
+    database, config = _legacy_database(tmp_path)
+    command.upgrade(config, "0017_owner_user_id")
+    command.upgrade(config, "0018_owner_defaults_removed")
+    engine = create_engine(f"sqlite:///{database.as_posix()}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO records (record_type,record_id,payload,owner_user_id) "
+                    "VALUES ('scan','partner-scan','{}','partner-user')"
+                )
+            )
+        before = engine.connect()
+        try:
+            before_rows = before.execute(
+                text("SELECT record_id,owner_user_id,payload FROM records ORDER BY record_id")
+            ).all()
+        finally:
+            before.close()
+        with pytest.raises(RuntimeError, match="outside the administration owner"):
+            command.downgrade(config, "0017_owner_user_id")
+        with engine.connect() as connection:
+            after_rows = connection.execute(
+                text("SELECT record_id,owner_user_id,payload FROM records ORDER BY record_id")
+            ).all()
+            revision = connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+        assert after_rows == before_rows
+        assert revision == "0018_owner_defaults_removed"
+    finally:
+        engine.dispose()
+
+
+def test_owner_default_downgrade_restores_default_without_changing_owner_rows(
+    tmp_path: Path,
+) -> None:
+    database, config = _legacy_database(tmp_path)
+    command.upgrade(config, "0018_owner_defaults_removed")
+    engine = create_engine(f"sqlite:///{database.as_posix()}")
+    try:
+        with engine.connect() as connection:
+            before = connection.execute(
+                text("SELECT record_type,record_id,payload,owner_user_id FROM records")
+            ).all()
+        command.downgrade(config, "0017_owner_user_id")
+        with engine.connect() as connection:
+            after = connection.execute(
+                text("SELECT record_type,record_id,payload,owner_user_id FROM records")
+            ).all()
+            owner_column = next(
+                column
+                for column in inspect(connection).get_columns("records")
+                if column["name"] == "owner_user_id"
+            )
+            revision = connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one()
+        assert after == before
+        assert owner_column["default"] == "'owner-1'"
+        assert revision == "0017_owner_user_id"
+    finally:
+        engine.dispose()
+
+
 def test_owner_access_and_worker_claim_are_bound_to_migrated_owner(tmp_path: Path) -> None:
     database, config = _legacy_database(tmp_path)
     command.upgrade(config, "0017_owner_user_id")
@@ -263,26 +427,35 @@ def test_owner_access_and_worker_claim_are_bound_to_migrated_owner(tmp_path: Pat
         }
         names = ",".join(job_values)
         bind_names = ",".join(f":{name}" for name in job_values)
-        with repository.engine.connect() as connection:
-            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
-            connection.commit()
-            connection.exec_driver_sql(
-                f"INSERT INTO execution_jobs ({names}) VALUES ({bind_names})", job_values
-            )
-            connection.commit()
+        with repository.authorized_request_context("org-1", "owner-1", write=True):
+            with repository.engine.connect() as connection:
+                connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                connection.commit()
+                connection.exec_driver_sql(
+                    f"INSERT INTO execution_jobs ({names}) VALUES ({bind_names})", job_values
+                )
+                connection.commit()
         with repository.authorized_request_context("org-1", "owner-1", write=True):
             assert repository.get("scan", "scan-1") == {"created_by": "legacy-user"}
             repository.save("scan", "scan-1", {"created_by": "legacy-user", "status": "updated"})
             repository.save(
                 "malware_job",
                 "job-owner-1",
-                {"status": "queued", "created_at": "2026-12-09T00:00:00+00:00"},
+                {
+                    "status": "queued",
+                    "created_at": "2026-12-09T00:00:00+00:00",
+                    "requesting_user_id": "owner-1",
+                    "requesting_organization_id": "org-1",
+                },
             )
         with repository.authorized_request_context("org-1", "other-1", write=True):
             assert repository.get("scan", "scan-1") is None
             with pytest.raises(IntegrityError):
                 repository.save("scan", "scan-1", {"status": "tampered"})
-            assert repository.claim_next_malware_job("2026-12-09T00:01:00+00:00") is None
+            assert (
+                repository.claim_next_malware_job("2026-12-09T00:01:00+00:00", "job-owner-1")
+                is None
+            )
             from types import SimpleNamespace
 
             from chinescan.core.execution_governance import ExecutionGovernanceService
@@ -299,7 +472,7 @@ def test_owner_access_and_worker_claim_are_bound_to_migrated_owner(tmp_path: Pat
                     == "queued"
                 )
         with repository.authorized_request_context("org-1", "owner-1", write=True):
-            claimed = repository.claim_next_malware_job("2026-12-09T00:02:00+00:00")
+            claimed = repository.claim_next_malware_job("2026-12-09T00:02:00+00:00", "job-owner-1")
             assert claimed is not None
             assert claimed["status"] == "running"
             assert claimed["started_at"] == "2026-12-09T00:02:00+00:00"

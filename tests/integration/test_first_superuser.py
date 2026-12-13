@@ -3,6 +3,7 @@
 import importlib.util
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -43,8 +44,8 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
 
     # The CI database starts at the same legacy baseline as a production
     # upgrade. Create the initial administrator through the existing bootstrap
-    # SQL, then apply the exact manual 1a migration before constructing any new
-    # application repository.
+    # SQL, then apply the reviewed owner migration and PR A default-removal SQL
+    # before constructing any application repository.
     admin_engine = create_engine(admin_url, pool_pre_ping=True)
     try:
         result = bootstrap_first_superuser(admin_engine)
@@ -58,10 +59,24 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
             / "manual"
             / "owner_user_id_migration.sql"
         ).read_text(encoding="utf-8")
+        ownership_defaults = (
+            Path(__file__).resolve().parents[2]
+            / "supabase"
+            / "manual"
+            / "owner_user_id_default_removal.sql"
+        ).read_text(encoding="utf-8")
+        verify_defaults = (
+            Path(__file__).resolve().parents[2]
+            / "supabase"
+            / "manual"
+            / "owner_user_id_default_removal_verify.sql"
+        ).read_text(encoding="utf-8")
         import psycopg
 
         with psycopg.connect(admin_url.replace("postgresql+psycopg://", "postgresql://")) as db:
             db.execute(migration)
+            db.execute(ownership_defaults)
+            db.execute(verify_defaults)
     finally:
         admin_engine.dispose()
 
@@ -99,7 +114,7 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
                     ),
                     {"user_id": result.user_id},
                 ).scalar_one()
-        with repository.member_context(str(organization_id), result.user_id):
+        with repository.member_context(str(organization_id), result.user_id, write=True):
             with repository.engine.connect() as connection:
                 membership = connection.execute(
                     text(
@@ -129,5 +144,20 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
                     "platform.superuser_bootstrap_started",
                     "platform.superuser_password_initialized",
                 ]
+
+            # The Postgres adapter must add the authenticated owner explicitly now
+            # that owner_user_id columns have no server default.
+            scan_id = f"synthetic-owner-hook-{uuid4()}"
+            repository.save("scan", scan_id, {"fixture": "synthetic"})
+            with repository.engine.connect() as connection:
+                stored_owner = connection.execute(
+                    text(
+                        "SELECT owner_user_id FROM public.records "
+                        "WHERE record_type='scan' AND record_id=:record_id"
+                    ),
+                    {"record_id": scan_id},
+                ).scalar_one()
+            assert stored_owner == result.user_id
+            repository.delete("scan", scan_id)
     finally:
         repository.close()

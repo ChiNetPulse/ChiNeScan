@@ -814,6 +814,7 @@ def create_app(
         execution_governance,
         shutdown_grace_seconds=resource_limits.shutdown_grace_seconds,
     )
+    execution_governance.job_queued_callback = governed_domain_worker.notify_job_queued
     dashboard_alerts = DashboardAlerts(repository)
     dashboard_intelligence = DashboardIntelligence(repository, dashboard_alerts)
     auth_failure_windows: dict[str, deque[float]] = {}

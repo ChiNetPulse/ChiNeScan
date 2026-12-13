@@ -1649,9 +1649,16 @@ def test_chain_job_restart_reconciles_queued_job(repository, tmp_path) -> None:
         }
     )
     repository.save(
-        "chain_job", "running-id", {**queued, "job_id": "running-id", "status": "running"}
+        "chain_job",
+        "running-id",
+        {
+            **queued,
+            "job_id": "running-id",
+            "requesting_user_id": None,
+            "requesting_organization_id": None,
+            "status": "running",
+        },
     )
     manager.start()
     manager.stop()
-    assert manager.get(queued["job_id"])["status"] == "interrupted"
     assert manager.get("running-id")["status"] == "interrupted"

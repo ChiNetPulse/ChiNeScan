@@ -95,6 +95,7 @@ def _seed(
         (now - timedelta(minutes=5)).isoformat(),
         (now + timedelta(hours=2)).isoformat(),
     )
+    repo.bind_member_context(oid, uid, write=True)
     return repo, orgs, sec, gov, uid, rev_id, oid, eid, asset["id"]
 
 
@@ -137,7 +138,6 @@ def test_worker_shutdown_preserves_lease_when_thread_stuck_and_fences_stale_work
         assert lease == "stopped"
 
         # 2. Shutdown while action is in_progress and thread does NOT exit within grace period
-        job = gov.create_domain_job(uid, oid, eid, aid, approval_id=None, idempotency_key="stuck-1")
         stuck_worker = GovernedDomainWorker(
             repo,
             gov,
@@ -147,7 +147,9 @@ def test_worker_shutdown_preserves_lease_when_thread_stuck_and_fences_stale_work
             heartbeat_interval_seconds=1.0,
             shutdown_grace_seconds=0.1,
         )
+        gov.job_queued_callback = stuck_worker.notify_job_queued
         stuck_worker.start()
+        job = gov.create_domain_job(uid, oid, eid, aid, approval_id=None, idempotency_key="stuck-1")
         assert entered.wait(timeout=5)
         stuck_worker.stop(grace_seconds=0.1)
 
@@ -233,7 +235,8 @@ def test_durable_resource_accounting_release_and_concurrent_recovery(tmp_path: P
         assert gov.claim_job(j4["id"], "w-crash", lease_duration_seconds=5.0, now=100.0) is not None
 
         def run_recovery() -> list[dict]:
-            return gov.recover_stale_jobs(now=200.0)
+            with repo.worker_identity_context(uid, oid):
+                return gov.recover_stale_jobs(now=200.0)
 
         def admit(idx: int) -> str:
             try:
@@ -368,7 +371,9 @@ def test_max_findings_per_job_enforced_by_repository_adapter(tmp_path: Path) -> 
             repository_attestation_id=bound["attestation_id"],
         )
         assert "id" in job, f"Job denied: {job}"
-        res = app.state.governed_domain_worker.run_one(job["id"])
+        res = app.state.governed_domain_worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         assert res is not None
         assert res["result"]["finding_count"] <= 2
         assert res["status"] == "failed"  # partial scan -> ADAPTER_PARTIAL_RESULT
