@@ -89,6 +89,10 @@ def _setup(tmp_path: Path):
     return app, owner_id, reviewer_id, org_id, engagement["id"], asset, published, auth
 
 
+def _run_governed_job(worker, job):
+    return worker.run_one_for_identity(job["id"], job["requester_user_id"], job["organization_id"])
+
+
 def _result_adapter(
     repository,
     *,
@@ -1057,7 +1061,8 @@ def test_governed_domain_job_revalidates_revoked_membership_before_claim(tmp_pat
     )
     assert job["status"] == "queued"
     app.state.organization_service.update_membership(owner, org, reviewer, status="suspended")
-    assert governance.claim_job(job["id"]) is None
+    with app.state.repository.authorized_request_context(org, reviewer, write=True):
+        assert governance.claim_job(job["id"]) is None
     with app.state.repository.engine.connect() as connection:
         blocked = (
             connection.execute(select(execution_jobs).where(execution_jobs.c.id == job["id"]))
@@ -1152,7 +1157,7 @@ def test_governed_worker_dispatches_only_with_bound_context_and_can_cancel(tmp_p
         approval_id=None,
         idempotency_key="adapter-dispatch-request-001",
     )
-    outcome = worker.run_one(job["id"])
+    outcome = _run_governed_job(worker, job)
     assert outcome == {
         "id": job["id"],
         "status": "completed",
@@ -1193,7 +1198,7 @@ def test_governed_worker_dispatches_only_with_bound_context_and_can_cancel(tmp_p
         approval_id=None,
         idempotency_key="adapter-cancel-request-001",
     )
-    cancelled = cancel_worker.run_one(cancel_job["id"])
+    cancelled = _run_governed_job(cancel_worker, cancel_job)
     assert cancelled == {"id": cancel_job["id"], "status": "cancelled"}
     stored_cancelled = governance.get_job(owner, org, cancel_job["id"])
     assert stored_cancelled and stored_cancelled["status"] == "cancelled"
@@ -1213,7 +1218,7 @@ def test_governed_worker_dispatches_only_with_bound_context_and_can_cancel(tmp_p
         approval_id=None,
         idempotency_key="adapter-failure-request-001",
     )
-    failed = failing_worker.run_one(failed_job["id"])
+    failed = _run_governed_job(failing_worker, failed_job)
     assert failed == {
         "id": failed_job["id"],
         "status": "failed",
@@ -1302,7 +1307,9 @@ def test_sensitive_approval_is_consumed_once_at_adapter_action_boundary(tmp_path
     )
     assert duplicate_binding["reason_code"] == "APPROVAL_ALREADY_BOUND"
 
-    outcome = GovernedDomainWorker(app.state.repository, governance, registry).run_one(job["id"])
+    outcome = _run_governed_job(
+        GovernedDomainWorker(app.state.repository, governance, registry), job
+    )
     assert outcome and outcome["status"] == "completed"
     with app.state.repository.engine.connect() as connection:
         approval = (
@@ -1391,7 +1398,9 @@ def test_sensitive_job_without_action_boundary_does_not_consume_approval(tmp_pat
         idempotency_key="sensitive-no-action-request-01",
     )
     assert job["status"] == "queued"
-    result = GovernedDomainWorker(app.state.repository, governance, registry).run_one(job["id"])
+    result = _run_governed_job(
+        GovernedDomainWorker(app.state.repository, governance, registry), job
+    )
     assert result == {"id": job["id"], "status": "blocked"}
     with app.state.repository.engine.connect() as connection:
         approval = connection.execute(
@@ -1501,7 +1510,9 @@ def test_sensitive_approval_remains_consumed_after_adapter_failure(tmp_path: Pat
         approval_id=request["id"],
         idempotency_key="sensitive-failure-request-01",
     )
-    result = GovernedDomainWorker(app.state.repository, governance, registry).run_one(job["id"])
+    result = _run_governed_job(
+        GovernedDomainWorker(app.state.repository, governance, registry), job
+    )
     # Phase 2D: once authorize_external_action() records the action as in_progress,
     # an AdapterFailure after dispatch leaves external outcome uncertain — the job
     # transitions to reconciliation_required rather than failed.
@@ -1636,7 +1647,7 @@ def test_concurrent_workers_claim_sensitive_job_and_consume_once(tmp_path: Path)
     def run_worker() -> dict | None:
         worker = GovernedDomainWorker(app.state.repository, governance, registry)
         worker_barrier.wait()
-        return worker.run_one(job["id"])
+        return _run_governed_job(worker, job)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _index: run_worker(), range(2)))
@@ -1729,7 +1740,7 @@ def test_sensitive_execution_is_blocked_after_requester_membership_revocation(
     )
     assert job["status"] == "queued"
     organizations.update_membership(owner, org, requester, status="revoked")
-    result = GovernedDomainWorker(repository, governance, registry).run_one(job["id"])
+    result = _run_governed_job(GovernedDomainWorker(repository, governance, registry), job)
     assert result == {"id": job["id"], "status": "blocked"}
     with repository.engine.connect() as connection:
         approval = connection.execute(
@@ -1813,7 +1824,9 @@ def test_sensitive_execution_is_blocked_after_authorization_context_changes(
         )
         assert revision
         assert service.publish_scope_revision(reviewer, org, engagement, revision["id"])
-    result = GovernedDomainWorker(app.state.repository, governance, registry).run_one(job["id"])
+    result = _run_governed_job(
+        GovernedDomainWorker(app.state.repository, governance, registry), job
+    )
     assert result == {"id": job["id"], "status": "blocked"}
     with app.state.repository.engine.connect() as connection:
         approval = connection.execute(
@@ -2077,7 +2090,12 @@ def test_durable_cancellation_stops_sensitive_adapter_and_preserves_approval_sta
         idempotency_key=f"durable-cancel-{consume_before_cancel}",
     )
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(worker.run_one, job["id"])
+        future = pool.submit(
+            worker.run_one_for_identity,
+            job["id"],
+            job["requester_user_id"],
+            job["organization_id"],
+        )
         assert entered.wait(timeout=5)
         requested = worker.request_cancellation(owner, org, engagement, job["id"])
         assert requested and requested["outcome"] == "requested"
@@ -2186,7 +2204,9 @@ def test_queued_sensitive_cancellation_leaves_approval_unused(tmp_path: Path) ->
     cancellation = governance.request_cancellation(owner, org, engagement, job["id"])
     assert cancellation and cancellation["outcome"] == "completed"
     assert cancellation["job"]["status"] == "cancelled"
-    result = GovernedDomainWorker(app.state.repository, governance, registry).run_one(job["id"])
+    result = _run_governed_job(
+        GovernedDomainWorker(app.state.repository, governance, registry), job
+    )
     assert result == {"id": job["id"], "status": "cancelled"}
     with app.state.repository.engine.connect() as connection:
         approval_state = connection.execute(
@@ -2244,7 +2264,12 @@ def test_cancellation_request_interrupted_by_adapter_failure_is_audited(tmp_path
         idempotency_key="cancel-failure-request-01",
     )
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(worker.run_one, job["id"])
+        future = pool.submit(
+            worker.run_one_for_identity,
+            job["id"],
+            job["requester_user_id"],
+            job["organization_id"],
+        )
         assert entered.wait(timeout=5)
         requested = worker.request_cancellation(owner, org, engagement, job["id"])
         assert requested and requested["outcome"] == "requested"
@@ -2296,7 +2321,7 @@ def test_governed_result_records_keep_immutable_job_provenance(
         idempotency_key=f"provenance-result-{result_status}-0001",
     )
     context_snapshot = dict(job["execution_context"])
-    outcome = GovernedDomainWorker(repository, governance, registry).run_one(job["id"])
+    outcome = _run_governed_job(GovernedDomainWorker(repository, governance, registry), job)
     assert outcome and outcome["status"] == job_status
 
     provenance = governance.get_job_provenance(owner, org, engagement, job["id"])
@@ -2401,7 +2426,12 @@ def test_cancelled_job_retains_partial_result_provenance(tmp_path: Path) -> None
         idempotency_key="provenance-cancelled-job-01",
     )
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(worker.run_one, job["id"])
+        future = pool.submit(
+            worker.run_one_for_identity,
+            job["id"],
+            job["requester_user_id"],
+            job["organization_id"],
+        )
         assert entered.wait(timeout=5)
         request = worker.request_cancellation(owner, org, engagement, job["id"])
         assert request and request["outcome"] == "requested"
@@ -2444,7 +2474,7 @@ def test_preexisting_finding_is_not_attributed_and_provenance_is_tenant_bound(
         approval_id=None,
         idempotency_key="provenance-imported-finding-01",
     )
-    assert GovernedDomainWorker(repository, governance, registry).run_one(job["id"])
+    assert _run_governed_job(GovernedDomainWorker(repository, governance, registry), job)
     provenance = governance.get_job_provenance(owner, org, engagement, job["id"])
     assert provenance is not None
     assert [(item["record_type"], item["record_id"]) for item in provenance["results"]] == [
@@ -2562,7 +2592,7 @@ def test_approval_consumption_outcome_is_exposed_as_job_provenance(tmp_path: Pat
         approval_id=approval["id"],
         idempotency_key="provenance-consumed-approval-01",
     )
-    assert GovernedDomainWorker(app.state.repository, governance, registry).run_one(job["id"])
+    assert _run_governed_job(GovernedDomainWorker(app.state.repository, governance, registry), job)
     provenance = governance.get_job_provenance(owner, org, engagement, job["id"])
     assert provenance is not None
     assert provenance["execution"]["approval_id"] == approval["id"]
@@ -2637,7 +2667,9 @@ def test_sensitive_job_rejects_invalidated_approval_before_action(
                 .where(approval_requests.c.id == request["id"])
                 .values(**changes)
             )
-    result = GovernedDomainWorker(app.state.repository, governance, registry).run_one(job["id"])
+    result = _run_governed_job(
+        GovernedDomainWorker(app.state.repository, governance, registry), job
+    )
     assert result == {"id": job["id"], "status": "blocked"}
     with app.state.repository.engine.connect() as connection:
         persisted = connection.execute(

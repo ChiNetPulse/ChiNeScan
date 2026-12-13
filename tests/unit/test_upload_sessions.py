@@ -2,10 +2,18 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
-from chinescan.core.upload_sessions import UploadSessionManager
+import pytest
+
+from chinescan.core.upload_sessions import (
+    SESSION_TTL_SECONDS,
+    STAGING_SWEEP_MARGIN_SECONDS,
+    UploadSessionManager,
+)
 
 
 class FakeProjects:
@@ -23,6 +31,52 @@ class FakeProjects:
 
 def _encoded(value: bytes) -> str:
     return base64.b64encode(value).decode("ascii")
+
+
+def test_start_sweeps_only_expired_manager_staging_directories(repository, tmp_path: Path) -> None:
+    projects = FakeProjects(tmp_path)
+    manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
+    expired_dir = manager.root / str(uuid4())
+    expired_dir.mkdir()
+    (expired_dir / "partial.bin").write_bytes(b"synthetic")
+    old = datetime.now(UTC).timestamp() - SESSION_TTL_SECONDS - STAGING_SWEEP_MARGIN_SECONDS - 1
+    os.utime(expired_dir, (old, old))
+    fresh_dir = manager.root / str(uuid4())
+    fresh_dir.mkdir()
+    unknown_dir = manager.root / "not-a-manager-session"
+    unknown_dir.mkdir()
+    os.utime(unknown_dir, (old, old))
+
+    manager.start()
+    try:
+        assert not expired_dir.exists()
+        assert fresh_dir.is_dir()
+        assert unknown_dir.is_dir()
+    finally:
+        manager.stop()
+
+
+def test_start_sweep_does_not_follow_staging_symlink(repository, tmp_path: Path) -> None:
+    projects = FakeProjects(tmp_path)
+    manager = UploadSessionManager(repository, projects)  # type: ignore[arg-type]
+    outside = tmp_path / "outside-target"
+    outside.mkdir()
+    sentinel = outside / "preserve.txt"
+    sentinel.write_text("synthetic", encoding="utf-8")
+    link = manager.root / str(uuid4())
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Directory symlinks are unavailable on this runner: {exc}")
+    old = datetime.now(UTC).timestamp() - SESSION_TTL_SECONDS - STAGING_SWEEP_MARGIN_SECONDS - 1
+    os.utime(outside, (old, old))
+
+    manager.start()
+    try:
+        assert link.is_symlink()
+        assert sentinel.read_text(encoding="utf-8") == "synthetic"
+    finally:
+        manager.stop()
 
 
 def test_upload_session_batches_are_reorderable_and_complete_is_idempotent(

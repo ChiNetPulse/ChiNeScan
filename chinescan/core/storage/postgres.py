@@ -78,6 +78,7 @@ class PostgresRepository(SQLiteRepository):
                 record_db_round_trip(time.monotonic() - started)
 
         vars(self.engine.dialect)["do_ping"] = measured_do_ping
+        self._refresh_owner_tables()
         self._initialize_context()
         event.listen(self.engine, "begin", self._apply_transaction_context)
 
@@ -290,7 +291,10 @@ class PostgresRepository(SQLiteRepository):
                         )
                     ).scalar_one()
                 )
-            if missing or revision != "0017_owner_user_id":
+            if missing or revision not in {
+                "0017_owner_user_id",
+                "0018_owner_defaults_removed",
+            }:
                 raise StorageError(
                     "PostgreSQL schema is not the reviewed owner-based ChineScan schema; "
                     "apply the owner migration to a verified copy and review it before startup."

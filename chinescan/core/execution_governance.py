@@ -11,6 +11,7 @@ import json
 import secrets
 import threading
 import time
+from collections import deque
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from threading import Event
@@ -30,6 +31,7 @@ from chinescan.core.engagement_security import (
     _utc,
     normalize_target,
 )
+from chinescan.core.errors import StorageError
 from chinescan.core.execution_adapters import (
     AdapterFailure,
     AdapterRegistry,
@@ -97,6 +99,12 @@ class ExecutionGovernanceService:
         self.resource_limits = resource_limits or ResourceLimits()
         self.nmap_target_cooldown_seconds = max(1, nmap_target_cooldown_seconds)
         self.nmap_blocked_networks = tuple(nmap_blocked_networks)
+        self.job_queued_callback: Any | None = None
+
+    def _notify_queued_job(self, item: dict[str, Any]) -> None:
+        callback = self.job_queued_callback
+        if callback is not None and item.get("status") == "queued":
+            callback(str(item["id"]), str(item["requester_user_id"]), str(item["organization_id"]))
 
     def create_domain_job(
         self,
@@ -185,6 +193,7 @@ class ExecutionGovernanceService:
                     ):
                         raise ValueError("Idempotency key was already used for another target.")
                     connection.commit()
+                    self._notify_queued_job(item)
                     return item
 
                 asset = connection.execute(
@@ -907,12 +916,14 @@ class ExecutionGovernanceService:
                     },
                 )
                 connection.commit()
+                self._notify_queued_job(item)
                 return item
             except Exception:
                 connection.rollback()
                 raise
 
     def get_job(self, user_id: str, organization_id: str, job_id: str) -> dict[str, Any] | None:
+        self.recover_stale_jobs()
         with self.engine.connect() as connection:
             item = connection.execute(
                 select(execution_jobs).where(
@@ -924,6 +935,7 @@ class ExecutionGovernanceService:
                 return None
             row = dict(item._mapping)
             if self.security._can_read(connection, user_id, organization_id, row["engagement_id"]):
+                self._notify_queued_job(row)
                 return row
             return None
 
@@ -1008,6 +1020,7 @@ class ExecutionGovernanceService:
     def list_jobs(
         self, user_id: str, organization_id: str, engagement_id: str, limit: int = 50
     ) -> list[dict[str, Any]] | None:
+        self.recover_stale_jobs()
         with self.engine.connect() as connection:
             if not self.security._can_read(connection, user_id, organization_id, engagement_id):
                 return None
@@ -1020,7 +1033,10 @@ class ExecutionGovernanceService:
                 .order_by(execution_jobs.c.created_at.desc())
                 .limit(max(1, min(limit, 100)))
             ).all()
-            return [dict(row._mapping) for row in rows]
+            items = [dict(row._mapping) for row in rows]
+            for item in items:
+                self._notify_queued_job(item)
+            return items
 
     def request_cancellation(
         self, user_id: str, organization_id: str, engagement_id: str, job_id: str
@@ -1678,7 +1694,7 @@ class ExecutionGovernanceService:
         stamp = now_iso()
         repository = self.security.repository
         owner_context = (
-            repository.local_operator_context()
+            repository.identity_context(getattr(repository, "_local_operator_user_id", None) or "")
             if getattr(repository, "_owner_migration_applied", False)
             else nullcontext()
         )
@@ -1713,7 +1729,7 @@ class ExecutionGovernanceService:
         ts = time.time() if now is None else float(now)
         repository = self.security.repository
         owner_context = (
-            repository.local_operator_context()
+            repository.identity_context(getattr(repository, "_local_operator_user_id", None) or "")
             if getattr(repository, "_owner_migration_applied", False)
             else nullcontext()
         )
@@ -1728,7 +1744,7 @@ class ExecutionGovernanceService:
         ts = time.time() if now is None else float(now)
         repository = self.security.repository
         owner_context = (
-            repository.local_operator_context()
+            repository.identity_context(getattr(repository, "_local_operator_user_id", None) or "")
             if getattr(repository, "_owner_migration_applied", False)
             else nullcontext()
         )
@@ -2188,10 +2204,9 @@ class ExecutionGovernanceService:
         now: float | None = None,
     ) -> dict[str, Any] | None:
         self._validate_lease_bounds(lease_duration_seconds)
-        if (
-            self.security.repository._owner_migration_applied
-            and self.security.repository._current_user_id() is None
-        ):
+        try:
+            self.security.repository.capture_worker_identity()
+        except StorageError:
             return None
         eff_worker_id = worker_id or f"worker-{secrets.token_hex(8)}"
         ts = time.time() if now is None else float(now)
@@ -2215,8 +2230,9 @@ class ExecutionGovernanceService:
         now: float | None = None,
     ) -> dict[str, Any] | None:
         self._validate_lease_bounds(lease_duration_seconds)
-        owner_user_id = self.security.repository._current_user_id()
-        if self.security.repository._owner_migration_applied and owner_user_id is None:
+        try:
+            owner_user_id, _organization_id = self.security.repository.capture_worker_identity()
+        except Exception:
             return None
         owner_conditions = (
             [
@@ -2692,6 +2708,19 @@ class ExecutionGovernanceService:
         ts = time.time() if now is None else float(now)
         stamp = now_iso()
         recovered: list[dict[str, Any]] = []
+        try:
+            user_id, _organization_id = self.security.repository.capture_worker_identity()
+        except Exception:
+            return recovered
+        owner_scope = (
+            [
+                text("execution_jobs.owner_user_id = :worker_user_id").bindparams(
+                    worker_user_id=user_id
+                )
+            ]
+            if self.security.repository._owner_migration_applied
+            else []
+        )
         with self.engine.connect() as connection:
             begin_immediate(connection)
             try:
@@ -2715,6 +2744,7 @@ class ExecutionGovernanceService:
                     select(execution_jobs).where(
                         execution_jobs.c.status.in_(["claimed", "running"]),
                         or_(*conditions),
+                        *owner_scope,
                     )
                 ).all()
                 for row in stale_rows:
@@ -3307,6 +3337,8 @@ class GovernedDomainWorker:
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
         self.shutdown_grace_seconds = float(shutdown_grace_seconds)
         self._condition = threading.Condition()
+        self._queue: deque[tuple[str, str, str]] = deque()
+        self._queued_job_ids: set[str] = set()
         self._stopping = False
         self._thread: threading.Thread | None = None
         self._active_lock = threading.Lock()
@@ -3325,11 +3357,19 @@ class GovernedDomainWorker:
                     signal.set()
         return result
 
+    def notify_job_queued(self, job_id: str, user_id: str, organization_id: str) -> None:
+        if not job_id or not user_id or not organization_id:
+            raise ValueError("Queued execution requires a job, user, and organization identity.")
+        with self._condition:
+            if job_id not in self._queued_job_ids:
+                self._queue.append((job_id, user_id, organization_id))
+                self._queued_job_ids.add(job_id)
+                self._condition.notify()
+
     def start(self) -> None:
         with self._condition:
             self._stopping = False
         self.governance.register_worker(self.worker_id)
-        self.governance.recover_stale_jobs()
         self._thread = threading.Thread(
             target=self._run, name="chinescan-governed-domain-jobs", daemon=True
         )
@@ -3353,16 +3393,59 @@ class GovernedDomainWorker:
             self.governance.unregister_worker(self.worker_id)
 
     def _next_job_id(self) -> str | None:
+        try:
+            user_id, _organization_id = self.repository.capture_worker_identity()
+        except Exception:
+            return None
         with self.repository.engine.connect() as connection:
+            query = select(execution_jobs.c.id).where(execution_jobs.c.status == "queued")
+            if self.repository._owner_migration_applied:
+                query = query.where(
+                    text("execution_jobs.owner_user_id = :worker_user_id").bindparams(
+                        worker_user_id=user_id
+                    )
+                )
             result = connection.execute(
-                select(execution_jobs.c.id)
-                .where(execution_jobs.c.status == "queued")
-                .order_by(execution_jobs.c.created_at)
-                .limit(1)
+                query.order_by(execution_jobs.c.created_at).limit(1)
             ).scalar_one_or_none()
             return result if isinstance(result, str) else None
 
     def run_one(self, requested_job_id: str | None = None) -> dict[str, Any] | None:
+        try:
+            user_id, organization_id = self.repository.capture_worker_identity()
+        except Exception:
+            return None
+        return self.run_one_for_identity(requested_job_id, user_id, organization_id)
+
+    def run_one_for_identity(
+        self, requested_job_id: str | None, user_id: str, organization_id: str
+    ) -> dict[str, Any] | None:
+        if not user_id or not organization_id:
+            return None
+        worker_context = self.repository.worker_identity_context(user_id, organization_id)
+        try:
+            worker_context.__enter__()
+        except StorageError:
+            # The saved requester can still access their own queued row through
+            # owner-scoped RLS so current authorization can mark it blocked. No
+            # adapter runs under this fallback path.
+            if requested_job_id is None:
+                return None
+            try:
+                with self.repository.authorized_request_context(
+                    organization_id, user_id, write=True
+                ):
+                    return self._run_one_scoped(requested_job_id)
+            except Exception:
+                return None
+        except Exception:
+            return None
+        try:
+            return self._run_one_scoped(requested_job_id)
+        finally:
+            worker_context.__exit__(None, None, None)
+
+    def _run_one_scoped(self, requested_job_id: str | None = None) -> dict[str, Any] | None:
         with self._condition:
             if self._stopping:
                 return None
@@ -3436,12 +3519,19 @@ class GovernedDomainWorker:
                     deadline_exceeded.set()
                     cancellation.set()
                     return
-                if not self.governance.heartbeat_job(
-                    job_id,
-                    self.worker_id,
-                    lease_generation,
-                    lease_duration_seconds=self.lease_duration_seconds,
-                ):
+                try:
+                    with self.repository.worker_identity_context(
+                        context.requester_user_id, context.organization_id
+                    ):
+                        heartbeat = self.governance.heartbeat_job(
+                            job_id,
+                            self.worker_id,
+                            lease_generation,
+                            lease_duration_seconds=self.lease_duration_seconds,
+                        )
+                except Exception:
+                    heartbeat = False
+                if not heartbeat:
                     lease_lost.set()
                     cancellation.set()
                     return
@@ -3765,17 +3855,15 @@ class GovernedDomainWorker:
                 self._active_cancellations.pop(job_id, None)
 
     def _run(self) -> None:
-        idle_ticks = 0
         while True:
             with self._condition:
                 if self._stopping:
                     return
-            if self.run_one() is None:
-                idle_ticks += 1
-                if idle_ticks >= 10:
-                    idle_ticks = 0
-                    self.governance.recover_stale_jobs(include_stopped_workers=False)
-                with self._condition:
-                    self._condition.wait(timeout=0.5)
-            else:
-                idle_ticks = 0
+                while not self._queue and not self._stopping:
+                    self._condition.wait()
+                if self._stopping:
+                    return
+                job_id, user_id, organization_id = self._queue.popleft()
+            self.run_one_for_identity(job_id, user_id, organization_id)
+            with self._condition:
+                self._queued_job_ids.discard(job_id)

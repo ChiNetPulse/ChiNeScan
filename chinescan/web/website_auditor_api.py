@@ -67,8 +67,7 @@ def create_website_auditor_router(
                     document=payload.authorization_document or {},
                 )
             )
-            with repository.local_operator_context():
-                result = WebsiteAuditService(repository).audit(payload.target, grant)
+            result = WebsiteAuditService(repository).audit(payload.target, grant)
         except AuthorizationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except OSError:

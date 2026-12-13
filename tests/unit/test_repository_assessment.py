@@ -165,7 +165,9 @@ def test_repository_binding_attestation_snapshot_and_governed_execution(tmp_path
         assert job["status"] == "queued"
         assert job["request_digest"] != job["policy_request_digest"]
         assert job["repository_snapshot_sha256"] == bound["snapshot_sha256"]
-        outcome = app.state.governed_domain_worker.run_one(job["id"])
+        outcome = app.state.governed_domain_worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         assert outcome is not None and outcome["status"] in {"completed", "failed"}
         assert outcome.get("scan_id")
         provenance = app.state.execution_governance.get_job_provenance(
@@ -440,7 +442,9 @@ def test_scope_revision_change_denies_existing_repository_binding(tmp_path: Path
                 select(users.c.id).where(users.c.email_normalized == "reviewer@example.test")
             ).scalar_one()
         security.publish_scope_revision(reviewer, org, engagement, replacement["id"])
-        outcome = app.state.governed_domain_worker.run_one(job["id"])
+        outcome = app.state.governed_domain_worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         assert outcome is not None and outcome["status"] == "blocked"
     finally:
         app.state.repository.close()

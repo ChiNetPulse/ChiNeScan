@@ -23,12 +23,14 @@ from sqlalchemy import create_engine, text
 
 from chinescan.core.config.settings import Settings
 from chinescan.core.storage.postgres import PostgresRepository, postgresql_driver_url
+from chinescan.core.upload_sessions import SESSION_TTL_SECONDS, STAGING_SWEEP_MARGIN_SECONDS
 from chinescan.web.app import create_app
 
 _PASSWORD_A = "Superuser-Postgres-Test-2026!a"
 _PASSWORD_B = "TenantB-Owner-Postgres-2026!b"
 _PASSWORD_VIEWER = "TenantB-Viewer-Postgres-2026!v"
 _PASSWORD_INACTIVE = "TenantB-Inactive-Postgres-2026!i"
+_PASSWORD_NO_WORKSPACE = "NoWorkspace-Postgres-Test-2026!n"
 _HASHER = PasswordHasher()
 
 
@@ -68,6 +70,9 @@ class TwoOrgFixture:
     inactive_b_id: str
     email_inactive_b: str
     password_inactive_b: str
+    no_workspace_user_id: str
+    no_workspace_email: str
+    no_workspace_password: str
     client_b_id: str
     engagement_b_id: str
     scan_b_id: str
@@ -98,6 +103,8 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
     email_viewer_b = f"viewer-b-{suffix}@example.test"
     inactive_b_id = str(uuid4())
     email_inactive_b = f"inactive-b-{suffix}@example.test"
+    no_workspace_user_id = str(uuid4())
+    no_workspace_email = f"no-workspace-{suffix}@example.test"
 
     client_a_id = str(uuid4())
     engagement_a_id = str(uuid4())
@@ -115,6 +122,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
     hash_b = _HASHER.hash(_PASSWORD_B)
     hash_viewer = _HASHER.hash(_PASSWORD_VIEWER)
     hash_inactive = _HASHER.hash(_PASSWORD_INACTIVE)
+    hash_no_workspace = _HASHER.hash(_PASSWORD_NO_WORKSPACE)
 
     try:
         with admin_engine.begin() as conn:
@@ -197,8 +205,9 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                     text(
                         """
                         INSERT INTO public.organization_memberships
-                            (id, organization_id, user_id, role, status, created_at, updated_at)
-                        VALUES (:id, :org_id, :uid, 'owner', 'active', :ts, :ts)
+                            (id, organization_id, user_id, role, status, created_at, updated_at,
+                             owner_user_id)
+                        VALUES (:id, :org_id, :uid, 'owner', 'active', :ts, :ts, :uid)
                         """
                     ),
                     {"id": str(uuid4()), "org_id": org_a_id, "uid": user_a_id, "ts": now},
@@ -208,6 +217,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 (user_b_id, email_b, "Owner B", hash_b),
                 (viewer_b_id, email_viewer_b, "Viewer B", hash_viewer),
                 (inactive_b_id, email_inactive_b, "Inactive B", hash_inactive),
+                (no_workspace_user_id, no_workspace_email, "No Workspace", hash_no_workspace),
             ):
                 conn.execute(
                     text(
@@ -263,14 +273,16 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                     text(
                         """
                         INSERT INTO public.organization_memberships
-                            (id, organization_id, user_id, role, status, created_at, updated_at)
-                        VALUES (:id, :org_id, :uid, :role, :status, :ts, :ts)
+                            (id, organization_id, user_id, role, status, created_at, updated_at,
+                             owner_user_id)
+                        VALUES (:id, :org_id, :uid, :role, :status, :ts, :ts, :owner)
                         """
                     ),
                     {
                         "id": str(uuid4()),
                         "org_id": org_b_id,
                         "uid": uid,
+                        "owner": user_b_id,
                         "role": role,
                         "status": status,
                         "ts": now,
@@ -281,46 +293,60 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 text(
                     """
                     INSERT INTO public.clients
-                        (id, organization_id, name, description, status, created_at, updated_at)
-                    VALUES (:id, :org_id, 'Client A', 'Org A client', 'active', :ts, :ts)
+                        (id, organization_id, name, description, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :org_id, 'Client A', 'Org A client', 'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": client_a_id, "org_id": org_a_id, "ts": now},
+                {"id": client_a_id, "org_id": org_a_id, "ts": now, "owner": user_a_id},
             )
             conn.execute(
                 text(
                     """
                     INSERT INTO public.engagements
                         (id, organization_id, client_id, name, description, status,
-                         created_at, updated_at)
+                         created_at, updated_at, owner_user_id)
                     VALUES (:id, :org_id, :cid, 'Engagement A', 'Org A engagement',
-                            'active', :ts, :ts)
+                            'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": engagement_a_id, "org_id": org_a_id, "cid": client_a_id, "ts": now},
+                {
+                    "id": engagement_a_id,
+                    "org_id": org_a_id,
+                    "cid": client_a_id,
+                    "ts": now,
+                    "owner": user_a_id,
+                },
             )
 
             conn.execute(
                 text(
                     """
                     INSERT INTO public.clients
-                        (id, organization_id, name, description, status, created_at, updated_at)
-                    VALUES (:id, :org_id, 'Client B', 'Org B client', 'active', :ts, :ts)
+                        (id, organization_id, name, description, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :org_id, 'Client B', 'Org B client', 'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": client_b_id, "org_id": org_b_id, "ts": now},
+                {"id": client_b_id, "org_id": org_b_id, "ts": now, "owner": user_b_id},
             )
             conn.execute(
                 text(
                     """
                     INSERT INTO public.engagements
                         (id, organization_id, client_id, name, description, status,
-                         created_at, updated_at)
+                         created_at, updated_at, owner_user_id)
                     VALUES (:id, :org_id, :cid, 'Engagement B', 'Org B engagement',
-                            'active', :ts, :ts)
+                            'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": engagement_b_id, "org_id": org_b_id, "cid": client_b_id, "ts": now},
+                {
+                    "id": engagement_b_id,
+                    "org_id": org_b_id,
+                    "cid": client_b_id,
+                    "ts": now,
+                    "owner": user_b_id,
+                },
             )
 
             scan_a_payload = {
@@ -394,32 +420,33 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 "created_at": now,
             }
 
-            for rtype, rid, payload, oid in (
-                ("scan", scan_a_id, scan_a_payload, org_a_id),
-                ("finding", finding_a_id, finding_a_payload, org_a_id),
-                ("scan", scan_b_id, scan_b_payload, org_b_id),
-                ("finding", finding_b_id, finding_b_payload, org_b_id),
-                ("case", case_b_id, case_b_payload, org_b_id),
-                ("report", report_b_id, report_b_payload, org_b_id),
+            for rtype, rid, payload, oid, owner_id in (
+                ("scan", scan_a_id, scan_a_payload, org_a_id, user_a_id),
+                ("finding", finding_a_id, finding_a_payload, org_a_id, user_a_id),
+                ("scan", scan_b_id, scan_b_payload, org_b_id, user_b_id),
+                ("finding", finding_b_id, finding_b_payload, org_b_id, user_b_id),
+                ("case", case_b_id, case_b_payload, org_b_id, user_b_id),
+                ("report", report_b_id, report_b_payload, org_b_id, user_b_id),
             ):
                 conn.execute(
                     text(
                         """
-                        INSERT INTO public.records (record_type, record_id, payload)
-                        VALUES (:rtype, :rid, CAST(:payload AS json))
+                        INSERT INTO public.records (record_type, record_id, payload, owner_user_id)
+                        VALUES (:rtype, :rid, CAST(:payload AS json), :owner)
                         """
                     ),
-                    {"rtype": rtype, "rid": rid, "payload": json.dumps(payload)},
+                    {"rtype": rtype, "rid": rid, "payload": json.dumps(payload), "owner": owner_id},
                 )
                 conn.execute(
                     text(
                         """
                         INSERT INTO public.record_ownership
-                            (record_type, record_id, organization_id, engagement_id, created_at)
-                        VALUES (:rtype, :rid, :org_id, NULL, :ts)
+                            (record_type, record_id, organization_id, engagement_id, created_at,
+                             owner_user_id)
+                        VALUES (:rtype, :rid, :org_id, NULL, :ts, :owner)
                         """
                     ),
-                    {"rtype": rtype, "rid": rid, "org_id": oid, "ts": now},
+                    {"rtype": rtype, "rid": rid, "org_id": oid, "ts": now, "owner": owner_id},
                 )
 
             # Prove through the admin connection that Organization B's data exists.
@@ -477,6 +504,9 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
             inactive_b_id=inactive_b_id,
             email_inactive_b=email_inactive_b,
             password_inactive_b=_PASSWORD_INACTIVE,
+            no_workspace_user_id=no_workspace_user_id,
+            no_workspace_email=no_workspace_email,
+            no_workspace_password=_PASSWORD_NO_WORKSPACE,
             client_b_id=client_b_id,
             engagement_b_id=engagement_b_id,
             scan_b_id=scan_b_id,
@@ -532,13 +562,24 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 {"ca": client_a_id, "cb": client_b_id},
             )
             conn.execute(
-                text("DELETE FROM public.user_sessions WHERE user_id IN (:ua, :ub, :uv, :ui)"),
+                text(
+                    "DELETE FROM public.user_sessions WHERE user_id IN (:ua, :ub, :uv, :ui, :unw)"
+                ),
                 {
                     "ua": user_a_id,
                     "ub": user_b_id,
                     "uv": viewer_b_id,
                     "ui": inactive_b_id,
+                    "unw": no_workspace_user_id,
                 },
+            )
+            conn.execute(
+                text("DELETE FROM public.user_credentials WHERE user_id = :uid"),
+                {"uid": no_workspace_user_id},
+            )
+            conn.execute(
+                text("DELETE FROM public.users WHERE id = :uid"),
+                {"uid": no_workspace_user_id},
             )
             if created_superuser:
                 conn.execute(
@@ -603,6 +644,44 @@ def _login_client(client: TestClient, email: str, password: str) -> str:
     assert response.status_code == 200, response.text
     assert response.cookies.get("chinescan_session")
     return str(response.json()["csrf_token"])
+
+
+def _assert_scan_page_belongs_to_user(
+    response: Any,
+    *,
+    admin_url: str,
+    user_id: str,
+    forbidden_scan_ids: set[str],
+) -> None:
+    assert response.status_code == 200
+    items = response.json()["items"]
+    scan_ids = {item["scan_id"] for item in items}
+    assert scan_ids.isdisjoint(forbidden_scan_ids)
+    admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
+    try:
+        with admin_engine.connect() as connection:
+            for scan_id in scan_ids:
+                owner = connection.execute(
+                    text(
+                        "SELECT owner_user_id FROM public.records "
+                        "WHERE record_type = 'scan' AND record_id = :scan_id"
+                    ),
+                    {"scan_id": scan_id},
+                ).scalar_one_or_none()
+                assert owner == user_id
+    finally:
+        admin_engine.dispose()
+
+
+def test_postgres_user_without_workspace_cannot_list_scans(tmp_path: Path) -> None:
+    backend_url, admin_url = _require_postgres_urls()
+    with _seeded_two_orgs(admin_url) as fx:
+        app = _build_postgres_app(tmp_path, backend_url)
+        with TestClient(
+            app, base_url="http://127.0.0.1", client=("127.0.0.1", 51014)
+        ) as no_workspace:
+            _login_client(no_workspace, fx.no_workspace_email, fx.no_workspace_password)
+            assert no_workspace.get("/api/scans").status_code in {403, 404}
 
 
 def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
@@ -753,14 +832,19 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             log_scan_id = log_job["scan_id"]
             assert client_a.get(f"/api/log/analyses/{log_scan_id}/events").status_code == 200
 
-            # Non-owner user B authenticates but has no workspace ownership.
+            # User B sees their own workspace, but none of A's records.
             orgs_b = client_b.get("/api/organizations")
             assert orgs_b.status_code == 200
-            assert orgs_b.json()["items"] == []
+            assert {item["id"] for item in orgs_b.json()["items"]} == {fx.org_b_id}
             assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
-            scans_b = client_b.get("/api/scans")
-            assert scans_b.status_code in {403, 404}
-            assert "items" not in scans_b.json()
+            _assert_scan_page_belongs_to_user(
+                client_b.get("/api/scans"),
+                admin_url=admin_url,
+                user_id=fx.user_b_id,
+                forbidden_scan_ids={fx.scan_a_id, code_job["scan_id"], log_scan_id},
+            )
+            assert client_b.get(f"/api/scans/{code_job['scan_id']}").status_code == 404
+            assert client_b.get(f"/api/scans/{log_scan_id}").status_code == 404
             assert client_b.get(f"/api/findings/{fx.finding_a_id}").status_code == 404
 
             # A cannot read or write B (forged header + direct object IDs).
@@ -898,7 +982,15 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
             assert {item["id"] for item in client_a.get("/api/organizations").json()["items"]} == {
                 fx.org_a_id
             }
-            assert client_b.get("/api/organizations").json()["items"] == []
+            assert {item["id"] for item in client_b.get("/api/organizations").json()["items"]} == {
+                fx.org_b_id
+            }
+            _assert_scan_page_belongs_to_user(
+                client_b.get("/api/scans"),
+                admin_url=admin_url,
+                user_id=fx.user_b_id,
+                forbidden_scan_ids={fx.scan_a_id},
+            )
             assert client_a.get(f"/api/organizations/{fx.org_b_id}").status_code == 404
             assert (
                 client_a.post(
@@ -908,9 +1000,6 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                 ).status_code
                 == 403
             )
-            scans_b = client_b.get("/api/scans")
-            assert scans_b.status_code in {403, 404}
-            assert "items" not in scans_b.json()
             assert client_anon.get("/api/scans").status_code == 401
             assert client_a.get("/api/overview").status_code == 200
 
@@ -941,10 +1030,13 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                     assert client_b.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
                 orgs = client_b.get("/api/organizations")
                 assert orgs.status_code == 200
-                assert orgs.json()["items"] == []
-                scans = client_b.get("/api/scans")
-                assert scans.status_code in {403, 404}
-                assert "items" not in scans.json()
+                assert {item["id"] for item in orgs.json()["items"]} == {fx.org_b_id}
+                _assert_scan_page_belongs_to_user(
+                    client_b.get("/api/scans"),
+                    admin_url=admin_url,
+                    user_id=fx.user_b_id,
+                    forbidden_scan_ids={fx.scan_a_id},
+                )
 
             with ThreadPoolExecutor(max_workers=6) as pool:
                 futures = [
@@ -966,9 +1058,14 @@ def test_postgres_startup_cleanup_operates_under_rls(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     with _seeded_two_orgs(admin_url) as fx:
         storage_root = tmp_path / "storage"
-        staging_dir = storage_root / "uploads" / ".staging" / "stale-upload-1"
+        stale_upload_id = str(uuid4())
+        staging_dir = storage_root / "uploads" / ".staging" / stale_upload_id
         staging_dir.mkdir(parents=True)
         (staging_dir / "temp.txt").write_text("stale", encoding="utf-8")
+        stale_mtime = (
+            datetime.now(UTC).timestamp() - SESSION_TTL_SECONDS - STAGING_SWEEP_MARGIN_SECONDS - 60
+        )
+        os.utime(staging_dir, (stale_mtime, stale_mtime))
 
         expired_project_dir = storage_root / "uploads" / "expired-proj-1"
         expired_project_dir.mkdir(parents=True)
@@ -1014,9 +1111,9 @@ def test_postgres_startup_cleanup_operates_under_rls(tmp_path: Path) -> None:
             ),
             (
                 "upload_session",
-                "stale-upload-1",
+                stale_upload_id,
                 {
-                    "upload_id": "stale-upload-1",
+                    "upload_id": stale_upload_id,
                     "name": "Stale Upload",
                     "expected_file_count": 1,
                     "expected_total_bytes": 5,
@@ -1051,21 +1148,34 @@ def test_postgres_startup_cleanup_operates_under_rls(tmp_path: Path) -> None:
                     conn.execute(
                         text(
                             """
-                            INSERT INTO public.records (record_type, record_id, payload)
-                            VALUES (:rtype, :rid, CAST(:payload AS json))
+                            INSERT INTO public.records
+                                (record_type, record_id, payload, owner_user_id)
+                            VALUES (:rtype, :rid, CAST(:payload AS json), :owner)
                             """
                         ),
-                        {"rtype": rtype, "rid": rid, "payload": json.dumps(payload)},
+                        {
+                            "rtype": rtype,
+                            "rid": rid,
+                            "payload": json.dumps(payload),
+                            "owner": fx.user_a_id,
+                        },
                     )
                     conn.execute(
                         text(
                             """
                             INSERT INTO public.record_ownership
-                                (record_type, record_id, organization_id, engagement_id, created_at)
-                            VALUES (:rtype, :rid, :org_id, NULL, :ts)
+                                (record_type, record_id, organization_id, engagement_id, created_at,
+                                 owner_user_id)
+                            VALUES (:rtype, :rid, :org_id, NULL, :ts, :owner)
                             """
                         ),
-                        {"rtype": rtype, "rid": rid, "org_id": fx.org_a_id, "ts": now},
+                        {
+                            "rtype": rtype,
+                            "rid": rid,
+                            "org_id": fx.org_a_id,
+                            "ts": now,
+                            "owner": fx.user_a_id,
+                        },
                     )
         finally:
             admin_engine.dispose()
@@ -1086,7 +1196,8 @@ def test_postgres_startup_cleanup_operates_under_rls(tmp_path: Path) -> None:
             assert project.json()["source_status"] == "expired"
 
             assert not staging_dir.exists()
-            assert not expired_project_dir.exists()
+            # Startup's filesystem-only sweep is limited to manager staging directories.
+            assert expired_project_dir.is_dir()
 
 
 def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
@@ -1107,10 +1218,15 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             assert owned_scans.status_code == 200
             assert fx.scan_a_id in {item["scan_id"] for item in owned_scans.json()["items"]}
 
-            assert second_user.get("/api/organizations").json()["items"] == []
-            scans = second_user.get("/api/scans")
-            assert scans.status_code in {403, 404}
-            assert "items" not in scans.json()
+            assert {
+                item["id"] for item in second_user.get("/api/organizations").json()["items"]
+            } == {fx.org_b_id}
+            _assert_scan_page_belongs_to_user(
+                second_user.get("/api/scans"),
+                admin_url=admin_url,
+                user_id=fx.user_b_id,
+                forbidden_scan_ids={fx.scan_a_id},
+            )
             assert second_user.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
             assert (
                 second_user.post(
@@ -1122,15 +1238,7 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "PostgreSQL RLS on organization_memberships (chinescan_is_org_member) blocks "
-        "inserting the initial owner membership for a newly created organization "
-        "without a SECURITY DEFINER function or policy change."
-    ),
-)
-def test_postgres_create_organization_requires_sql_support(tmp_path: Path) -> None:
+def test_postgres_create_organization_under_rls(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     with _seeded_two_orgs(admin_url) as fx:
         app = _build_postgres_app(tmp_path, backend_url)

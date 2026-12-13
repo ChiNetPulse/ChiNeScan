@@ -15,7 +15,7 @@ def authorize_test_operator(repository: SQLiteRepository) -> tuple[str, str]:
         f"test-auth-epoch-{identity_id}",
         identity_id,
     )
-    repository.bind_local_operator_context()
+    repository.bind_member_context(organization["id"], user["id"], write=True)
     return user["id"], organization["id"]
 
 
@@ -82,12 +82,12 @@ def authorize_local_repository(local_operator_credentials: Path):
     from chinescan.web.auth import operator_auth_epoch, operator_email, operator_identity_id
 
     def authorize(repository: SQLiteRepository) -> None:
-        OrganizationService(repository).ensure_operator(
+        user, organization = OrganizationService(repository).ensure_operator(
             operator_email(local_operator_credentials),
             operator_auth_epoch(local_operator_credentials),
             operator_identity_id(local_operator_credentials),
         )
-        repository.bind_local_operator_context()
+        repository.bind_member_context(organization["id"], user["id"], write=True)
 
     return authorize
 
@@ -101,12 +101,12 @@ def config_path(tmp_path: Path) -> Path:
 def repository(tmp_path: Path) -> SQLiteRepository:
     repo = SQLiteRepository(tmp_path / "records.sqlite3")
     identity_id = str(uuid4())
-    OrganizationService(repo).ensure_operator(
+    user, organization = OrganizationService(repo).ensure_operator(
         f"test-{identity_id[:8]}@example.test", "test-auth-epoch-0001", identity_id
     )
     # Test records use an explicit personal-organization principal. The production
     # repository still denies all generic access when no principal context is active.
-    repo.bind_local_operator_context()
+    repo.bind_member_context(organization["id"], user["id"], write=True)
     yield repo
     repo.close()
 

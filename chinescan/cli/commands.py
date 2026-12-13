@@ -191,7 +191,13 @@ def _local_cli_repository(database_path: Path | str) -> SQLiteRepository:
             )
         if operator is not None and operator.get("id") != identity_id:
             raise CredentialError("Local operator identity could not be verified.")
-        repository.bind_local_operator_context()
+        local_operator_user_id = repository._local_operator_user_id
+        local_operator_organization_id = repository._local_operator_organization_id
+        if not local_operator_user_id or not local_operator_organization_id:
+            raise CredentialError("Local operator organization is unavailable.")
+        repository.bind_member_context(
+            local_operator_organization_id, local_operator_user_id, write=True
+        )
         return repository
     except Exception as exc:
         repository.close()
@@ -2169,7 +2175,7 @@ def database_migrate_owner(
         for blocker in report["blockers"]:
             typer.echo(f"BLOCKER: {blocker}", err=True)
         raise typer.Exit(code=2)
-    if revision == "0017_owner_user_id":
+    if revision in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
         typer.echo("Owner migration is already applied; database left unchanged.")
         return
     if revision != "0016_phase6_governance":

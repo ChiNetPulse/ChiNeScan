@@ -66,10 +66,9 @@ def create_ssl_analyzer_router(
                     document=payload.authorization_document or {},
                 )
             )
-            with repository.local_operator_context():
-                result = SSLAnalyzerService(repository).analyze(
-                    payload.hostname, grant, port=payload.port
-                )
+            result = SSLAnalyzerService(repository).analyze(
+                payload.hostname, grant, port=payload.port
+            )
         except AuthorizationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:

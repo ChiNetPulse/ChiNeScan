@@ -5,13 +5,16 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import os
 import shutil
+import stat
 import threading
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from chinescan.core.projects import (
     ProjectError,
@@ -25,6 +28,7 @@ MAX_FILES = 2_000
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 25 * 1024 * 1024
 SESSION_TTL_SECONDS = 60 * 60
+STAGING_SWEEP_MARGIN_SECONDS = 60 * 60
 _LOGGER = logging.getLogger("chinescan.worker")
 
 
@@ -56,32 +60,86 @@ class UploadSessionManager:
         self.root = root / ".staging"
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._condition = threading.Condition(self._lock)
+        self._cleanup_scopes: deque[tuple[str | None, str | None]] = deque()
+        self._queued_cleanup_scopes: set[tuple[str, str]] = set()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        try:
-            with self.repository.local_operator_context():
-                self._run_cleanup_cycle()
-        except Exception:
-            _LOGGER.warning("upload_cleanup_failed", extra={"operation": "operator_context"})
+        self._cleanup_expired_staging_directories()
         self._thread = threading.Thread(
             target=self._run, name="chinescan-upload-cleanup", daemon=True
         )
         self._thread.start()
 
+    def _cleanup_expired_staging_directories(self) -> int:
+        """Remove only old, manager-named staging directories without database access."""
+        removed = 0
+        root = self.root.resolve(strict=False)
+        cutoff = datetime.now(UTC).timestamp() - SESSION_TTL_SECONDS - STAGING_SWEEP_MARGIN_SECONDS
+        try:
+            entries = list(os.scandir(root))
+        except OSError:
+            return removed
+        for entry in entries:
+            try:
+                identifier = UUID(entry.name)
+                if str(identifier) != entry.name:
+                    continue
+                metadata = entry.stat(follow_symlinks=False)
+            except (ValueError, OSError):
+                continue
+            if not stat.S_ISDIR(metadata.st_mode) or metadata.st_mtime > cutoff:
+                continue
+            candidate = Path(entry.path)
+            try:
+                if candidate.parent.resolve(strict=False) != root:
+                    continue
+                shutil.rmtree(candidate)
+            except OSError:
+                _LOGGER.warning("upload_staging_cleanup_failed", extra={"operation": "remove"})
+                continue
+            removed += 1
+        return removed
+
     def stop(self) -> None:
         self._stop.set()
+        with self._condition:
+            self._condition.notify_all()
         if self._thread:
             self._thread.join(timeout=2)
 
     def _run(self) -> None:
-        while not self._stop.wait(300):
+        while not self._stop.is_set():
+            with self._condition:
+                if not self._cleanup_scopes and not self._stop.is_set():
+                    self._condition.wait(timeout=300)
+                if self._stop.is_set():
+                    return
+                user_id, organization_id = (
+                    self._cleanup_scopes.popleft() if self._cleanup_scopes else (None, None)
+                )
+            if not user_id or not organization_id:
+                continue
             try:
-                with self.repository.local_operator_context():
+                with self.repository.worker_identity_context(user_id, organization_id):
                     self._run_cleanup_cycle()
             except Exception:
-                _LOGGER.warning("upload_cleanup_failed", extra={"operation": "operator_context"})
+                _LOGGER.warning("upload_cleanup_failed", extra={"operation": "identity_rejected"})
+            finally:
+                with self._condition:
+                    self._queued_cleanup_scopes.discard((user_id, organization_id))
+
+    def _schedule_cleanup_for_current_user(self) -> tuple[str, str]:
+        user_id, organization_id = self.repository.capture_worker_identity()
+        scope = (user_id, organization_id)
+        with self._condition:
+            if scope not in self._queued_cleanup_scopes:
+                self._queued_cleanup_scopes.add(scope)
+                self._cleanup_scopes.append(scope)
+                self._condition.notify()
+        return scope
 
     def _run_cleanup_cycle(self) -> None:
         operations: list[tuple[str, Callable[[], object]]] = [
@@ -99,6 +157,7 @@ class UploadSessionManager:
     def create(
         self, name: str, expected_file_count: int, expected_total_bytes: int
     ) -> dict[str, Any]:
+        user_id, organization_id = self.repository.capture_worker_identity()
         if not 1 <= expected_file_count <= MAX_FILES:
             raise UploadSessionError("too_many_files", "Folders are limited to 2,000 files.")
         if not 0 <= expected_total_bytes <= MAX_TOTAL_BYTES:
@@ -112,6 +171,8 @@ class UploadSessionManager:
         directory.mkdir(parents=True, exist_ok=False)
         record = {
             "upload_id": upload_id,
+            "requesting_user_id": user_id,
+            "requesting_organization_id": organization_id,
             "name": name,
             "expected_file_count": expected_file_count,
             "expected_total_bytes": expected_total_bytes,
@@ -124,6 +185,7 @@ class UploadSessionManager:
             "expires_at": (datetime.now(UTC) + timedelta(seconds=SESSION_TTL_SECONDS)).isoformat(),
         }
         self.repository.save("upload_session", upload_id, record)
+        self._schedule_cleanup_for_current_user()
         return {
             "upload_id": upload_id,
             "expires_at": record["expires_at"],
@@ -155,6 +217,7 @@ class UploadSessionManager:
         return path
 
     def put_batch(self, upload_id: str, index: int, files: list[dict[str, str]]) -> dict[str, Any]:
+        self._schedule_cleanup_for_current_user()
         if index < 0:
             raise UploadSessionError("invalid_batch", "Batch index must be non-negative.")
         with self._lock:
@@ -242,6 +305,7 @@ class UploadSessionManager:
         return count, total
 
     def complete(self, upload_id: str) -> dict[str, Any]:
+        self._schedule_cleanup_for_current_user()
         with self._lock:
             record = self._get(upload_id)
             if record.get("status") == "completed":
@@ -280,6 +344,7 @@ class UploadSessionManager:
             return project
 
     def cancel(self, upload_id: str) -> None:
+        self._schedule_cleanup_for_current_user()
         with self._lock:
             record = self.repository.get("upload_session", upload_id)
             if record:

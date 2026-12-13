@@ -554,7 +554,9 @@ def test_nmap_job_binds_parameters_and_persists_tenant_scoped_evidence(tmp_path:
         )
         assert duplicate["id"] == job["id"]
         worker = GovernedDomainWorker(repo, governance)
-        result = worker.run_one(job["id"])
+        result = worker.run_one_for_identity(
+            job["id"], job["requester_user_id"], job["organization_id"]
+        )
         assert result is not None and result["status"] == "completed"
         persisted = governance.get_job(user_id, organization_id, job["id"])
         assert persisted is not None

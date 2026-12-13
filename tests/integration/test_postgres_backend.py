@@ -31,7 +31,17 @@ def test_postgres_backend_connects_to_reviewed_baseline(tmp_path):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert revision == "0017_owner_user_id"
+            assert revision == "0018_owner_defaults_removed"
+            defaults = connection.execute(
+                text(
+                    "SELECT table_name, column_default, is_nullable "
+                    "FROM information_schema.columns "
+                    "WHERE table_schema='public' AND column_name='owner_user_id' "
+                    "AND table_name <> 'organizations' ORDER BY table_name"
+                )
+            ).all()
+            assert defaults
+            assert all(default is None and nullable == "NO" for _, default, nullable in defaults)
     finally:
         repository.close()
 
@@ -120,8 +130,10 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                 text(
                     """
                     INSERT INTO public.organization_memberships
-                        (id, organization_id, user_id, role, status, created_at, updated_at)
-                    VALUES (:id, :organization_id, :user_id, 'owner', 'active', :ts, :ts)
+                        (id, organization_id, user_id, role, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :organization_id, :user_id, 'owner', 'active', :ts, :ts,
+                            :user_id)
                     """
                 ),
                 {**cleanup_values, "id": str(uuid4()), "ts": now},
@@ -131,9 +143,9 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                     """
                     INSERT INTO public.engagements
                         (id, organization_id, client_id, name, description, status,
-                         created_at, updated_at)
+                         created_at, updated_at, owner_user_id)
                     VALUES (:engagement_id, :organization_id, NULL, 'SG Engagement',
-                            'test', 'active', :ts, :ts)
+                            'test', 'active', :ts, :ts, :user_id)
                     """
                 ),
                 {**cleanup_values, "ts": now},
@@ -143,10 +155,11 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                     """
                     INSERT INTO public.engagement_assets
                         (id, organization_id, engagement_id, client_id, asset_type,
-                         target, description, status, created_by, created_at, updated_at)
+                         target, description, status, created_by, created_at, updated_at,
+                         owner_user_id)
                     VALUES (:asset_id, :organization_id, :engagement_id, NULL,
                             'domain', 'scope-guard.example', 'test', 'active',
-                            :user_id, :ts, :ts)
+                            :user_id, :ts, :ts, :user_id)
                     """
                 ),
                 {**cleanup_values, "ts": now},
@@ -160,7 +173,12 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
     url, values = inputs
     repository = PostgresRepository(url, storage_root=tmp_path)
     try:
-        with repository.engine.connect() as connection:
+        with (
+            repository.authorized_request_context(
+                values["organization_id"], values["user_id"], write=True
+            ),
+            repository.engine.connect() as connection,
+        ):
             transaction = connection.begin()
             try:
                 for setting, value in (

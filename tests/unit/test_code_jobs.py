@@ -1,13 +1,22 @@
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+from alembic import command
 from conftest import authorize_test_operator
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
-from chinescan.core.storage.sqlite import SQLiteRepository
+from chinescan.core.storage.sqlite import (
+    SQLiteRepository,
+    organization_memberships,
+    organizations,
+    users,
+)
 from chinescan.web.app import create_app
 from chinescan.web.auth import create_operator
 from chinescan.web.code_jobs import (
@@ -26,6 +35,61 @@ def _registry(tmp_path: Path, root: Path) -> tuple[Path, Path]:
         encoding="utf-8",
     )
     return config, root
+
+
+def _two_user_owner_database(tmp_path: Path) -> tuple[SQLiteRepository, str, str, str, str]:
+    database = tmp_path / "two-users.sqlite3"
+    repository = SQLiteRepository(database)
+    owner_id, owner_org_id = authorize_test_operator(repository)
+    with repository.engine.begin() as connection:
+        connection.execute(
+            organizations.update()
+            .where(organizations.c.id == owner_org_id)
+            .values(name="ChiNeScan Administration")
+        )
+    repository.close()
+    database_url = f"sqlite:///{database.as_posix()}"
+    command.upgrade(SQLiteRepository._alembic_config(database_url), "0017_owner_user_id")
+    repository = SQLiteRepository(database)
+
+    partner_id, partner_org_id = str(uuid4()), str(uuid4())
+    stamp = "2026-12-10T00:00:00+00:00"
+    with repository.identity_context(partner_id), repository.engine.begin() as connection:
+        connection.execute(
+            users.insert().values(
+                id=partner_id,
+                email_normalized="partner@example.test",
+                display_name="Partner fixture",
+                status="active",
+                platform_role="user",
+                auth_epoch="synthetic-auth-epoch",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        connection.execute(
+            organizations.insert().values(
+                id=partner_org_id,
+                name="Partner workspace",
+                slug=f"personal-{partner_id.replace('-', '')[:20]}",
+                status="active",
+                owner_user_id=partner_id,
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        connection.execute(
+            organization_memberships.insert().values(
+                id=str(uuid4()),
+                organization_id=partner_org_id,
+                user_id=partner_id,
+                role="owner",
+                status="active",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+    return repository, owner_id, owner_org_id, partner_id, partner_org_id
 
 
 def test_registry_hides_invalid_roots_and_protected_data(tmp_path: Path) -> None:
@@ -188,6 +252,7 @@ def test_queue_bound_and_restart_interruption(tmp_path: Path) -> None:
     repo.save("code_job", "unfinished", old)
     manager.start()
     assert manager.get("unfinished")["status"] == "interrupted"
+    assert repo.get("code_job", "unfinished")["status"] == "running"
     manager.stop()
     repo.close()
 
@@ -222,6 +287,83 @@ def test_completed_code_job_saves_reports(tmp_path: Path) -> None:
     assert len(list(reports_dir.glob("*.md"))) == 1
     manager.stop()
     repository.close()
+
+
+def test_two_users_workers_write_scans_under_the_requesting_owner(tmp_path: Path) -> None:
+    repository, owner_id, owner_org_id, partner_id, partner_org_id = _two_user_owner_database(
+        tmp_path
+    )
+    owner_project = tmp_path / "owner-synthetic-project"
+    partner_project = tmp_path / "partner-synthetic-project"
+    for project in (owner_project, partner_project):
+        project.mkdir()
+        (project / "app.py").write_text("eval(user_input)\n", encoding="utf-8")
+    config = tmp_path / "projects.toml"
+    config.write_text(
+        "\n".join(
+            (
+                '[[projects]]\nid = "owner-fixture"\nname = "Owner fixture"',
+                f'root = "{owner_project.as_posix()}"',
+                '[[projects]]\nid = "partner-fixture"\nname = "Partner fixture"',
+                f'root = "{partner_project.as_posix()}"',
+            )
+        ),
+        encoding="utf-8",
+    )
+    manager = CodeJobManager(
+        repository,
+        threading.RLock(),
+        ProjectRegistry(config, []),
+    )
+    manager.start()
+    try:
+        with repository.authorized_request_context(owner_org_id, owner_id, write=True):
+            owner_job = manager.submit("owner-fixture")
+        with repository.authorized_request_context(partner_org_id, partner_id, write=True):
+            partner_job = manager.submit("partner-fixture")
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            with repository.authorized_request_context(owner_org_id, owner_id, write=True):
+                owner_result = manager.get(owner_job["job_id"])
+            with repository.authorized_request_context(partner_org_id, partner_id, write=True):
+                partner_result = manager.get(partner_job["job_id"])
+            if owner_result["status"] in {"succeeded", "failed"} and partner_result["status"] in {
+                "succeeded",
+                "failed",
+            }:
+                break
+            time.sleep(0.02)
+
+        assert owner_result["status"] == partner_result["status"] == "succeeded"
+        assert owner_result["requesting_user_id"] == owner_id
+        assert partner_result["requesting_user_id"] == partner_id
+        owner_scan_id = owner_result["scan_id"]
+        partner_scan_id = partner_result["scan_id"]
+
+        with repository.engine.connect() as connection:
+            stored_owners = dict(
+                connection.execute(
+                    text(
+                        "SELECT record_id, owner_user_id FROM records "
+                        "WHERE record_type = 'scan' AND record_id IN (:owner_scan, :partner_scan)"
+                    ),
+                    {"owner_scan": owner_scan_id, "partner_scan": partner_scan_id},
+                ).all()
+            )
+        assert stored_owners == {owner_scan_id: owner_id, partner_scan_id: partner_id}
+
+        with repository.authorized_request_context(owner_org_id, owner_id, write=True):
+            assert repository.get("scan", owner_scan_id) is not None
+            assert repository.get("scan", partner_scan_id) is None
+            assert manager.get(partner_job["job_id"]) is None
+        with repository.authorized_request_context(partner_org_id, partner_id, write=True):
+            assert repository.get("scan", partner_scan_id) is not None
+            assert repository.get("scan", owner_scan_id) is None
+            assert manager.get(owner_job["job_id"]) is None
+    finally:
+        manager.stop()
+        repository.close()
 
 
 def test_report_store_failure_warns_without_failing_completed_job(tmp_path: Path) -> None:

@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import re
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -1395,6 +1396,7 @@ class SQLiteRepository(Repository):
         self._owner_migration_applied = "owner_user_id" in {
             column["name"] for column in inspect(self.engine).get_columns("records")
         }
+        self._refresh_owner_tables()
         self._initialize_context()
 
     def _initialize_context(self) -> None:
@@ -1417,19 +1419,156 @@ class SQLiteRepository(Repository):
         self._local_operator_organization_id: str | None = None
         self._local_operator_user_id: str | None = None
         self._bound_authorizations: list[Any] = []
-        event.listen(self.engine, "before_cursor_execute", self._before_cursor_execute)
+        event.listen(self.engine, "before_cursor_execute", self._before_cursor_execute, retval=True)
         event.listen(self.engine, "after_cursor_execute", self._after_cursor_execute)
 
-    @staticmethod
+    def _refresh_owner_tables(self) -> None:
+        inspector = inspect(self.engine)
+        self._owner_tables = {
+            table_name
+            for table_name in inspector.get_table_names()
+            if "owner_user_id" in {column["name"] for column in inspector.get_columns(table_name)}
+        }
+
     def _before_cursor_execute(
+        self,
         _connection: Any,
         _cursor: Any,
-        _statement: str,
-        _parameters: Any,
+        statement: str,
+        parameters: Any,
         context: Any,
-        _executemany: bool,
-    ) -> None:
+        executemany: bool,
+    ) -> tuple[str, Any] | None:
         context._chinescan_query_started = time.monotonic()
+        if not self._owner_migration_applied or not self._owner_tables:
+            return statement, parameters
+        table_name = self._insert_target(statement)
+        if table_name not in self._owner_tables:
+            return statement, parameters
+        # Owner assignment for SQL inserts must come from a bound principal, not
+        # the repository's cached local-operator fallback used by legacy reads.
+        owner_user_id = (
+            self._organization_principal_id.get() or self._authenticated_principal_id.get()
+        )
+        if not owner_user_id:
+            raise StorageError("Owned-row inserts require an authenticated user identity.")
+        target_match = re.match(r'(?is)^\s*INSERT\s+INTO\s+(?:"?[\w]+"?\.)?"?[\w]+"?', statement)
+        if target_match is None:
+            raise StorageError("Owned-row insert shape could not be verified.")
+        columns_open = statement.find("(", target_match.end())
+        columns_close = self._matching_parenthesis(statement, columns_open)
+        if columns_open < 0 or columns_close < 0:
+            raise StorageError("Owned-row insert columns could not be verified.")
+        values_clause = re.match(r"(?is)\s*VALUES\s*\(", statement[columns_close + 1 :])
+        if values_clause is None:
+            raise StorageError("Owned-row insert values could not be verified.")
+        values_open = columns_close + 1 + values_clause.end() - 1
+        values_close = self._matching_parenthesis(statement, values_open)
+        if values_close < 0:
+            raise StorageError("Owned-row insert values could not be verified.")
+        column_names = statement[columns_open + 1 : columns_close]
+        value_expressions = statement[values_open + 1 : values_close]
+        columns = [
+            item.strip().strip('"').split(".")[-1].strip('"') for item in column_names.split(",")
+        ]
+        prefix = statement[: columns_open + 1]
+        between = statement[columns_close + 1 : values_open + 1]
+        suffix = statement[values_close:]
+        compiled = getattr(context, "compiled", None)
+        if "owner_user_id" not in columns:
+            dialect = getattr(context.dialect, "paramstyle", "qmark")
+            if isinstance(parameters, dict):
+                placeholder = "%(owner_user_id)s" if dialect == "pyformat" else ":owner_user_id"
+                statement = (
+                    prefix
+                    + column_names
+                    + ", owner_user_id)"
+                    + between
+                    + value_expressions
+                    + ", "
+                    + placeholder
+                    + suffix
+                )
+                if executemany:
+                    parameters = [
+                        {**values, "owner_user_id": owner_user_id} for values in parameters
+                    ]
+                else:
+                    parameters = {**parameters, "owner_user_id": owner_user_id}
+            else:
+                placeholder = "%s" if dialect in {"format", "pyformat"} else "?"
+                statement = (
+                    prefix
+                    + column_names
+                    + ", owner_user_id)"
+                    + between
+                    + value_expressions
+                    + ", "
+                    + placeholder
+                    + suffix
+                )
+                if executemany:
+                    parameters = [tuple(values) + (owner_user_id,) for values in parameters]
+                else:
+                    parameters = tuple(parameters) + (owner_user_id,)
+            return statement, parameters
+
+        owner_index = columns.index("owner_user_id")
+        position_names = getattr(compiled, "positiontup", None) or []
+        if isinstance(parameters, dict):
+            owner_key = next(
+                (name for name in position_names if name.startswith("owner_user_id")),
+                "owner_user_id",
+            )
+            if executemany:
+                parameters = [{**values, owner_key: owner_user_id} for values in parameters]
+            else:
+                parameters = {**parameters, owner_key: owner_user_id}
+        elif executemany:
+            parameters = [
+                tuple(
+                    owner_user_id if index == owner_index else value
+                    for index, value in enumerate(values)
+                )
+                for values in parameters
+            ]
+        else:
+            parameters = tuple(
+                owner_user_id if index == owner_index else value
+                for index, value in enumerate(parameters)
+            )
+        return statement, parameters
+
+    @staticmethod
+    def _insert_target(statement: str) -> str | None:
+        match = re.match(r'(?is)^\s*INSERT\s+INTO\s+(?:"?[\w]+"?\.)?"?([\w]+)"?', statement)
+        return match.group(1) if match else None
+
+    @staticmethod
+    def _matching_parenthesis(statement: str, opening_index: int) -> int:
+        if opening_index < 0 or opening_index >= len(statement) or statement[opening_index] != "(":
+            return -1
+        depth = 0
+        quote: str | None = None
+        index = opening_index
+        while index < len(statement):
+            character = statement[index]
+            if quote is not None:
+                if character == quote:
+                    if index + 1 < len(statement) and statement[index + 1] == quote:
+                        index += 2
+                        continue
+                    quote = None
+            elif character in {"'", '"'}:
+                quote = character
+            elif character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    return index
+            index += 1
+        return -1
 
     @staticmethod
     def _after_cursor_execute(
@@ -1459,6 +1598,26 @@ class SQLiteRepository(Repository):
             yield
         finally:
             self._authenticated_principal_id.reset(token)
+
+    def capture_worker_identity(self) -> tuple[str, str]:
+        """Capture an explicitly authenticated web principal for a queued job.
+
+        This intentionally does not use the cached local-operator fallback. A
+        worker job without both values cannot be assigned to an account safely.
+        """
+        user_id = self._organization_principal_id.get() or self._authenticated_principal_id.get()
+        organization_id = self._current_organization_id()
+        if not user_id or not organization_id:
+            raise StorageError("Queued work requires an authenticated user and organization.")
+        return user_id, organization_id
+
+    @contextmanager
+    def worker_identity_context(self, user_id: str, organization_id: str) -> Iterator[None]:
+        """Restore and revalidate the submitting user's write membership in a worker."""
+        if not user_id or not organization_id:
+            raise StorageError("Queued work has no authenticated user and organization.")
+        with self.member_context(organization_id, user_id, write=True):
+            yield
 
     @contextmanager
     def organization_context(self, organization_id: str) -> Iterator[None]:
@@ -1554,12 +1713,17 @@ class SQLiteRepository(Repository):
         organization_id = self._local_operator_organization_id
         if not organization_id:
             raise StorageError("Local operator authorization is unavailable.")
+        user_id = self._local_operator_user_id
+        if not user_id:
+            raise StorageError("Local operator identity is unavailable.")
         with self.organization_context(organization_id):
+            principal_token = self._organization_principal_id.set(user_id)
             write_token = self._organization_write_access.set(True)
             try:
                 yield
             finally:
                 self._organization_write_access.reset(write_token)
+                self._organization_principal_id.reset(principal_token)
 
     def bind_local_operator_context(self) -> None:
         """Bind one repository instance for a single local CLI operation."""
@@ -1807,7 +1971,7 @@ class SQLiteRepository(Repository):
                 revision = MigrationContext.configure(connection).get_current_revision()
             if engine.dialect.name != "sqlite":
                 config = self._alembic_config(url)
-                if revision not in {"0017_owner_user_id"}:
+                if revision not in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
                     command.upgrade(config, "0016_phase6_governance")
             elif revision is None and tables:
                 if tables != {"records"} or not self._is_initial_records_schema(inspector):
@@ -1819,7 +1983,7 @@ class SQLiteRepository(Repository):
                 command.stamp(config, "0001_initial")
                 command.upgrade(config, "0016_phase6_governance")
             else:
-                if revision != "0017_owner_user_id":
+                if revision not in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
                     config = self._alembic_config(url)
                     command.upgrade(config, "0016_phase6_governance")
         except StorageError:
@@ -2076,8 +2240,16 @@ class SQLiteRepository(Repository):
                 connection.rollback()
                 raise
 
-    def claim_next_malware_job(self, started_at: str) -> dict[str, Any] | None:
-        """Claim the oldest queued job only when no other manager has a running job."""
+    def claim_next_malware_job(
+        self,
+        started_at: str,
+        job_id: str | None = None,
+        user_id: str | None = None,
+        organization_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Claim one caller-owned queued job only when no owned job is running."""
+        if not user_id or not organization_id:
+            user_id, organization_id = self.capture_worker_identity()
         with self.engine.connect() as connection:
             begin_immediate(connection)
             try:
@@ -2098,6 +2270,10 @@ class SQLiteRepository(Repository):
                     .where(
                         records.c.record_type == "malware_job",
                         records.c.payload["status"].as_string() == "queued",
+                        *([records.c.record_id == job_id] if job_id is not None else []),
+                        records.c.payload["requesting_user_id"].as_string() == user_id,
+                        records.c.payload["requesting_organization_id"].as_string()
+                        == organization_id,
                         self._owned_record(for_write=True),
                     )
                     .order_by(records.c.payload["created_at"].as_string().asc())

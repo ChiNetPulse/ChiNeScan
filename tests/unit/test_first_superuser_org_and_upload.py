@@ -356,6 +356,8 @@ def test_rls_gated_superuser_lookup_caches_ids_and_cleans_worker_context(
         pg_repo.engine = repo.engine
         pg_repo.path = tmp_path / "pg"
         pg_repo._initialize_context()
+        pg_repo._owner_migration_applied = repo._owner_migration_applied
+        pg_repo._owner_tables = repo._owner_tables
 
         # Simulate Supabase RLS: querying organization_memberships without
         # _organization_principal_id set returns None, while inside member_context it succeeds.
