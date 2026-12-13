@@ -47,5 +47,5 @@ def test_queue_limit_and_restart_reconciliation(repository, tmp_path):
     restart.stop()
     saved = repository.get("log_job", "abandoned")
     assert saved is not None
-    assert saved["status"] == "interrupted"
-    assert saved["error"] == "The job was not resumed because its worker identity was unavailable."
+    assert saved["status"] == "running"
+    assert "error" not in saved

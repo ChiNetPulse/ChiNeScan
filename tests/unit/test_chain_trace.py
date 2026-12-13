@@ -1662,3 +1662,4 @@ def test_chain_job_restart_reconciles_queued_job(repository, tmp_path) -> None:
     manager.start()
     manager.stop()
     assert manager.get("running-id")["status"] == "interrupted"
+    assert repository.get("chain_job", "running-id")["status"] == "running"

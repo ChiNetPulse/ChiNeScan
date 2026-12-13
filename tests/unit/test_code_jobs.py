@@ -252,6 +252,7 @@ def test_queue_bound_and_restart_interruption(tmp_path: Path) -> None:
     repo.save("code_job", "unfinished", old)
     manager.start()
     assert manager.get("unfinished")["status"] == "interrupted"
+    assert repo.get("code_job", "unfinished")["status"] == "running"
     manager.stop()
     repo.close()
 

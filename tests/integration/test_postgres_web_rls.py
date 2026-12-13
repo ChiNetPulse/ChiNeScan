@@ -771,10 +771,10 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             log_scan_id = log_job["scan_id"]
             assert client_a.get(f"/api/log/analyses/{log_scan_id}/events").status_code == 200
 
-            # Non-owner user B authenticates but has no workspace ownership.
+            # User B sees their own workspace, but none of A's records.
             orgs_b = client_b.get("/api/organizations")
             assert orgs_b.status_code == 200
-            assert orgs_b.json()["items"] == []
+            assert {item["id"] for item in orgs_b.json()["items"]} == {fx.org_b_id}
             assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
             scans_b = client_b.get("/api/scans")
             assert scans_b.status_code in {403, 404}
@@ -916,7 +916,9 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
             assert {item["id"] for item in client_a.get("/api/organizations").json()["items"]} == {
                 fx.org_a_id
             }
-            assert client_b.get("/api/organizations").json()["items"] == []
+            assert {item["id"] for item in client_b.get("/api/organizations").json()["items"]} == {
+                fx.org_b_id
+            }
             assert client_a.get(f"/api/organizations/{fx.org_b_id}").status_code == 404
             assert (
                 client_a.post(
@@ -959,7 +961,7 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                     assert client_b.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
                 orgs = client_b.get("/api/organizations")
                 assert orgs.status_code == 200
-                assert orgs.json()["items"] == []
+                assert {item["id"] for item in orgs.json()["items"]} == {fx.org_b_id}
                 scans = client_b.get("/api/scans")
                 assert scans.status_code in {403, 404}
                 assert "items" not in scans.json()
@@ -1138,7 +1140,9 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             assert owned_scans.status_code == 200
             assert fx.scan_a_id in {item["scan_id"] for item in owned_scans.json()["items"]}
 
-            assert second_user.get("/api/organizations").json()["items"] == []
+            assert {
+                item["id"] for item in second_user.get("/api/organizations").json()["items"]
+            } == {fx.org_b_id}
             scans = second_user.get("/api/scans")
             assert scans.status_code in {403, 404}
             assert "items" not in scans.json()
@@ -1153,15 +1157,7 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "PostgreSQL RLS on organization_memberships (chinescan_is_org_member) blocks "
-        "inserting the initial owner membership for a newly created organization "
-        "without a SECURITY DEFINER function or policy change."
-    ),
-)
-def test_postgres_create_organization_requires_sql_support(tmp_path: Path) -> None:
+def test_postgres_create_organization_under_rls(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     with _seeded_two_orgs(admin_url) as fx:
         app = _build_postgres_app(tmp_path, backend_url)

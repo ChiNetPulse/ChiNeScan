@@ -527,7 +527,16 @@ class GitHubImportService:
                         else "The import was not resumed after the service restarted."
                     ),
                 )
-                self.repository.save("github_import_job", job_id, stored)
+                if (
+                    not identity_missing
+                    and stored.get("requesting_user_id") == user_id
+                    and stored.get("requesting_organization_id") == organization_id
+                ):
+                    with self.repository.worker_identity_context(
+                        str(stored["requesting_user_id"]),
+                        str(stored["requesting_organization_id"]),
+                    ):
+                        self.repository.save("github_import_job", job_id, stored)
             return {
                 key: stored.get(key)
                 for key in (

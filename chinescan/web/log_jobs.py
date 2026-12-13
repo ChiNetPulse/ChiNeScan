@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+from chinescan.core.errors import StorageError
 from chinescan.core.log_locations import LogLocationService
 from chinescan.core.projects import ProjectError
 from chinescan.core.storage.sqlite import SQLiteRepository
@@ -366,13 +367,26 @@ class LogJobManager:
         job_id = str(job.get("job_id", ""))
         if job_id in self._known_job_ids:
             return job
+        raw_user_id = job.get("requesting_user_id")
+        raw_organization_id = job.get("requesting_organization_id")
+        user_id = raw_user_id.strip() if isinstance(raw_user_id, str) else ""
+        organization_id = (
+            raw_organization_id.strip() if isinstance(raw_organization_id, str) else ""
+        )
         job.update(
             status="interrupted",
             finished_at=_now(),
             error="The job was not resumed because its worker identity was unavailable.",
         )
-        if job_id:
-            self.repository.save("log_job", job_id, job)
+        if job_id and user_id and organization_id:
+            try:
+                current_user_id, current_organization_id = self.repository.capture_worker_identity()
+                if (user_id, organization_id) != (current_user_id, current_organization_id):
+                    return job
+                with self.repository.worker_identity_context(user_id, organization_id):
+                    self.repository.save("log_job", job_id, job)
+            except StorageError:
+                logger.info("log_job_recovery_identity_unavailable", extra={"job_id": job_id})
         return job
 
     def _run(self) -> None:

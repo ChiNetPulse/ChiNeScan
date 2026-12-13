@@ -173,7 +173,12 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
     url, values = inputs
     repository = PostgresRepository(url, storage_root=tmp_path)
     try:
-        with repository.engine.connect() as connection:
+        with (
+            repository.authorized_request_context(
+                values["organization_id"], values["user_id"], write=True
+            ),
+            repository.engine.connect() as connection,
+        ):
             transaction = connection.begin()
             try:
                 for setting, value in (

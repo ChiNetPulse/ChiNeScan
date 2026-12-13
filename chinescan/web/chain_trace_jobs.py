@@ -15,6 +15,7 @@ from chinescan.chain_trace.providers.evm import EvmProvider, stdlib_http_get
 from chinescan.chain_trace.providers.offline import OfflineProvider
 from chinescan.chain_trace.registry import load_registry, normalize_address
 from chinescan.chain_trace.service import ChainTraceService
+from chinescan.core.errors import StorageError
 from chinescan.core.storage.sqlite import SQLiteRepository
 
 
@@ -73,11 +74,25 @@ class ChainTraceJobManager:
         job = self.repository.get("chain_job", job_id)
         if job is not None and job.get("status") in {"queued", "running"}:
             if job_id not in self._known_job_ids:
+                raw_user_id = job.get("requesting_user_id")
+                raw_organization_id = job.get("requesting_organization_id")
+                user_id = raw_user_id.strip() if isinstance(raw_user_id, str) else ""
+                organization_id = (
+                    raw_organization_id.strip() if isinstance(raw_organization_id, str) else ""
+                )
                 job.update(
                     status="interrupted",
                     error="The job was not resumed because its worker identity was unavailable.",
                 )
-                self.repository.save("chain_job", job_id, job)
+                if user_id and organization_id:
+                    try:
+                        current_identity = self.repository.capture_worker_identity()
+                        if current_identity != (user_id, organization_id):
+                            return job
+                        with self.repository.worker_identity_context(user_id, organization_id):
+                            self.repository.save("chain_job", job_id, job)
+                    except StorageError:
+                        pass
         return job
 
     def list(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
