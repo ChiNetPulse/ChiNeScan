@@ -6,6 +6,10 @@ matching manual Supabase SQL. It extends the platform role check to `user`,
 superuser. It does not add invitations, plans, quotas, or payments. Vercel
 production remains paused throughout this procedure.
 
+Deploy PR B together with or after PR C: before invitations exist, the owner
+cannot create a partner account, and PR B's role endpoint only changes an
+existing account.
+
 The PR B backend must not run against the old schema before the migration, and
 the old backend must not run against the schema after the migration. Keep the
 service stopped until the new code is checked out and dependencies are synced.
@@ -157,7 +161,9 @@ enable either scanner: both remain disabled by default, and target
 authorization, Nmap target hardening/cooldown, readiness, and isolation checks
 remain required. Do not run an active scan without authorization for its target.
 
-Invitations and public-user plans are not in PR B. Do not invite partners or
+After PR C is deployed, sign in as the owner and confirm the Users page and
+owner administration pages are visible. Invitations and public-user plans are
+not in PR B. Do not invite partners or
 public users through legacy organization invitation endpoints; partner
 invitations are deferred to PR C and the legacy flow remains owner-only.
 

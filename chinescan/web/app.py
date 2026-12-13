@@ -3731,6 +3731,24 @@ def create_app(
             "assessment_report": assessment_report,
         }
 
+    @application.delete("/api/scans/{scan_id}", status_code=204)
+    def delete_scan(
+        scan_id: str,
+        _session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> Response:
+        if len(scan_id) > 255:
+            raise HTTPException(status_code=404, detail="Scan not found.")
+        with db_lock:
+            raw = repository.get("scan", scan_id)
+            if raw is None:
+                raise HTTPException(status_code=404, detail="Scan not found.")
+            scan = Scan.model_validate(raw)
+            for finding_id in scan.finding_ids:
+                if repository.get("finding", finding_id) is not None:
+                    repository.delete("finding", finding_id)
+            repository.delete("scan", scan_id)
+        return Response(status_code=204)
+
     @application.get("/api/scans/{scan_id}/assessment-report.md")
     def scan_assessment_report_markdown(
         scan_id: str,

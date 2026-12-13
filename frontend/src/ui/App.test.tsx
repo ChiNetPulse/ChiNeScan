@@ -17,6 +17,37 @@ function json(body: unknown, status = 200) {
 describe('workspace graph shell and module workspaces', () => {
   beforeEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear(); window.history.replaceState({}, '', '/'); });
 
+  it.each(['partner', 'user'] as const)('loads the dashboard and Code Assessment for a %s without owner-route 403s', async (platformRole) => {
+    const ownerOnly = new Set(['/api/ready', '/api/diagnostics', '/api/integrations/nmap/status', '/api/integrations/artex/status', '/api/github/status', '/api/fs/picker-roots', '/api/fs/picker-list', '/api/fs/picker-preview', '/api/projects/approve-folder']);
+    const called: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input);
+      called.push(path);
+      if (path === '/api/auth/session') return json({ authenticated: true, email_masked: 'a***@example.test', signup_available: false });
+      if (path === '/api/auth/csrf') return json({ csrf_token: 'csrf-value' });
+      if (path === '/api/auth/me') return json({ id: 'user-1', email_normalized: 'analyst@example.test', display_name: 'Analyst', status: 'active', created_at: '2026-01-01T00:00:00Z', platform_role: platformRole });
+      if (path === '/api/overview') return json({ scan_count: 0, finding_count: 0, findings_by_severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, recent_scans: [] });
+      if (path.startsWith('/api/findings?') || path.startsWith('/api/scans?')) return json({ items: [], total: 0, limit: 20, offset: 0 });
+      if (path === '/api/dashboard/scores') return json([]);
+      if (path.startsWith('/api/alerts?')) return json([]);
+      if (path.startsWith('/api/cases?')) return json({ items: [], total: 0, limit: 100, offset: 0 });
+      if (path === '/api/code/projects') return json([]);
+      if (path.startsWith('/api/code/jobs?')) return json({ items: [], total: 0, limit: 50, offset: 0 });
+      if (ownerOnly.has(path)) return json({ detail: 'forbidden' }, 403);
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+    render(<App/>);
+    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    await waitFor(() => expect(called).toContain('/api/dashboard/scores'));
+    fireEvent.click(screen.getByRole('button', { name: 'Code Assessment' }));
+    expect(await screen.findByRole('heading', { name: 'Local code assessments' })).toBeInTheDocument();
+    expect(called.some((path) => ownerOnly.has(path))).toBe(false);
+    expect(screen.queryByRole('button', { name: 'System status' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Select folder' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Import from GitHub' })).not.toBeInTheDocument();
+    expect(screen.getByText(platformRole)).toBeInTheDocument();
+  });
+
   it('shows sign in after an unauthorized session check and loads stored metrics after login', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const path = String(input);

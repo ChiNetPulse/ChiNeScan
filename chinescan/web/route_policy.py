@@ -24,7 +24,8 @@ def _policy(
     return RoutePolicy(frozenset(methods.split()), path_pattern, classification, allowed_roles)
 
 
-# More specific patterns override broader module families. `None` is public;
+# More specific patterns override broader module families. Python fnmatch's `*`
+# matches `/` too, so path wildcards may span nested segments. `None` is public;
 # an absent match is denied by middleware and caught by the route coverage test.
 ROUTE_POLICY: tuple[RoutePolicy, ...] = (
     _policy("GET", "/api/health", "public", None),
@@ -53,32 +54,11 @@ ROUTE_POLICY: tuple[RoutePolicy, ...] = (
     _policy("GET", "/api/organization-migration-report", "owner-only", OWNER_ROLES),
     _policy("GET", "/api/organization-bootstrap-report", "owner-only", OWNER_ROLES),
     _policy("GET", "/api/auth/users", "owner-only", OWNER_ROLES),
-    _policy("GET", "/api/auth/users/usage", "owner-only", OWNER_ROLES),
-    _policy("POST", "/api/organizations", "owner-only", OWNER_ROLES),
-    _policy("PATCH", "/api/organizations/*", "owner-only", OWNER_ROLES),
-    _policy("*", "/api/organizations/*/members*", "owner-only", OWNER_ROLES),
-    # The legacy invitations join the invitee to the inviter's workspace. Keep
-    # them owner-only until platform invitations create a personal workspace.
-    _policy("*", "/api/organizations/*/invitations*", "owner-only", OWNER_ROLES),
-    _policy("*", "/api/organizations/*/engagements/*/assignments*", "owner-only", OWNER_ROLES),
-    _policy("*", "/api/organizations/*/engagements/*/approvals*", "owner-only", OWNER_ROLES),
-    _policy("*", "/api/organizations/*/engagements/*/authorizations*", "owner-only", OWNER_ROLES),
-    _policy("*", "/api/organizations/*/engagements/*/scope*", "owner-only", OWNER_ROLES),
-    _policy("*", "/api/organizations/*/phase6/*", "owner-only", OWNER_ROLES),
+    # All organization-scoped administration, including legacy invitations,
+    # stays owner-only until the personal-workspace platform invitation flow.
+    _policy("GET POST PATCH PUT DELETE", "/api/organizations*", "owner-only", OWNER_ROLES),
     _policy("POST", "/api/projects/approve-folder", "owner-only", OWNER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/projects/*/log-locations*", "owner-only", OWNER_ROLES),
-    _policy("GET", "/api/integrations/*", "owner-only", OWNER_ROLES),
-    # Organization membership, engagement, and quota APIs remain platform
-    # administration surfaces; platform work is isolated by owner_user_id.
-    _policy("GET POST PATCH DELETE", "/api/organizations/*", "owner-only", OWNER_ROLES),
-    _policy("GET", "/api/organizations", "owner-only", OWNER_ROLES),
-    _policy("GET POST PATCH DELETE", "/api/organizations/*/*", "owner-only", OWNER_ROLES),
-    _policy(
-        "GET POST PATCH PUT DELETE",
-        "/api/organizations/*/engagements/*/*",
-        "owner-only",
-        OWNER_ROLES,
-    ),
     _policy("GET POST PATCH DELETE", "/api/nmap/*", "partner-allowed", PARTNER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/nuclei/*", "partner-allowed", PARTNER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/projects/*/log-*", "partner-allowed", PARTNER_ROLES),

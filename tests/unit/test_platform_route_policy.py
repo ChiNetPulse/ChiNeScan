@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 from uuid import uuid4
 
@@ -83,6 +84,7 @@ def test_every_registered_api_route_has_an_explicit_policy(tmp_path: Path) -> No
             "user-allowed": frozenset({"superuser", "partner", "user"}),
         }
         uncovered: list[tuple[str, str]] = []
+        conflicting_ties: list[tuple[str, str, str]] = []
         for route in app.routes:
             if not isinstance(route, APIRoute) or not route.path.startswith("/api/"):
                 continue
@@ -92,7 +94,29 @@ def test_every_registered_api_route_has_an_explicit_policy(tmp_path: Path) -> No
                     uncovered.append((method, route.path))
                 else:
                     assert policy.allowed_roles == expected_roles[policy.classification]
+                    matches = [
+                        candidate
+                        for candidate in ROUTE_POLICY
+                        if (method in candidate.methods or "*" in candidate.methods)
+                        and fnmatchcase(route.path, candidate.path_pattern)
+                    ]
+                    specificity = max(len(item.path_pattern.replace("*", "")) for item in matches)
+                    tied_classes = {
+                        item.classification
+                        for item in matches
+                        if len(item.path_pattern.replace("*", "")) == specificity
+                    }
+                    if len(tied_classes) > 1:
+                        conflicting_ties.append(
+                            (method, route.path, ",".join(sorted(tied_classes)))
+                        )
         assert uncovered == []
+        assert conflicting_ties == []
+        policy_keys = [
+            (item.methods, item.path_pattern, item.classification, item.allowed_roles)
+            for item in ROUTE_POLICY
+        ]
+        assert len(policy_keys) == len(set(policy_keys))
         assert route_policy("GET", "/api/unclassified") is None
         assert ROUTE_POLICY
         app.add_api_route(
@@ -127,6 +151,12 @@ def test_route_policy_role_matrix_and_partner_invites_are_deferred() -> None:
         assert policy is not None
         assert policy.classification == "owner-only"
         assert policy.allowed_roles == frozenset({"superuser"})
+    assert route_policy("GET", "/api/dashboard/scores").allowed_roles == frozenset(
+        {"user", "partner", "superuser"}
+    )
+    assert route_policy("GET", "/api/dashboard/future-route").allowed_roles == frozenset(
+        {"partner", "superuser"}
+    )
 
 
 def test_sqlite_startup_preserves_revision_0019_and_partner_account(tmp_path: Path) -> None:
@@ -162,6 +192,11 @@ def test_partner_and_user_only_read_their_own_scans_and_cannot_reach_admin(tmp_p
     assert owner_org is not None
     partner_id, partner_org = _register_user(app, "partner")
     user_id, user_org = _register_user(app, "user")
+    app.add_api_route(
+        "/api/dashboard/partner-only",
+        lambda: {"ok": True},
+        methods=["GET"],
+    )
 
     scan_ids = {"owner-scan": (owner_id, owner_org), "partner-scan": (partner_id, partner_org)}
     for scan_id, (user_id_for_scan, organization_id) in scan_ids.items():
@@ -217,6 +252,25 @@ def test_partner_and_user_only_read_their_own_scans_and_cannot_reach_admin(tmp_p
             )
         assert partner_client.get("/api/nmap/profiles", headers=partner_headers).status_code == 200
         assert user_client.get("/api/nmap/profiles", headers=user_headers).status_code == 403
+        assert (
+            partner_client.get("/api/dashboard/scores", headers=partner_headers).status_code == 200
+        )
+        assert user_client.get("/api/dashboard/scores", headers=user_headers).status_code == 200
+        assert (
+            partner_client.get("/api/dashboard/partner-only", headers=partner_headers).status_code
+            == 200
+        )
+        assert (
+            user_client.get("/api/dashboard/partner-only", headers=user_headers).status_code == 403
+        )
+        assert (
+            partner_client.delete("/api/scans/partner-scan", headers=partner_headers).status_code
+            == 204
+        )
+        assert (
+            partner_client.get("/api/scans/partner-scan", headers=partner_headers).status_code
+            == 404
+        )
 
         owner_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50003))
         try:

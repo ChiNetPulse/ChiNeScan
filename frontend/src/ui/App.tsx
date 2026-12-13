@@ -117,6 +117,7 @@ function dateOf(value: string | null) {
 export function App() {
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState('');
+  const [platformRole, setPlatformRole] = useState<'superuser' | 'partner' | 'user' | null>(null);
   const [signupAvailable, setSignupAvailable] = useState(true);
   const [error, setError] = useState('');
   const [section, setSection] = useState<Section>(() => sectionFromPath());
@@ -178,7 +179,7 @@ export function App() {
   }, []);
 
   const signOut = useCallback(() => {
-    setCsrfToken(''); setEmail(''); setOverview(null); setScanPage(null); setFindingPage(null);
+    setCsrfToken(''); setEmail(''); setPlatformRole(null); setOverview(null); setScanPage(null); setFindingPage(null);
     setDetail(null); setDetailData(null); setGraphScans([]); setGraphFindings([]); setGraphCases([]); setGraphScores([]); setGraphAlerts([]);
     setAuthPage('login'); window.history.replaceState({}, '', '/');
   }, []);
@@ -190,6 +191,8 @@ export function App() {
         setEmail(session.email_masked ?? 'Operator');
         const csrf = await api.csrf();
         setCsrfToken(csrf.csrf_token);
+        const user = await api.currentUser().catch(() => null);
+        setPlatformRole(user?.platform_role ?? 'user');
       }
     }).catch((reason: unknown) => {
       if (!(reason instanceof UnauthorizedError)) setError(messageOf(reason));
@@ -314,7 +317,10 @@ export function App() {
     try {
       const session = await api.login(String(form.get('email')), String(form.get('password')), totp || undefined);
       setMfaRequired(false);
-      setCsrfToken(session.csrf_token); setEmail(session.email); setLoginTransition(true);
+      setCsrfToken(session.csrf_token); setEmail(session.email);
+      const user = await api.currentUser().catch(() => null);
+      setPlatformRole(user?.platform_role ?? 'user');
+      setLoginTransition(true);
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === 'mfa_required') setMfaRequired(true);
       setError(messageOf(reason));
@@ -335,13 +341,17 @@ export function App() {
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (platformRole && platformRole !== 'superuser' && section === 'status') navigateSection('overview');
+  }, [platformRole, section, navigateSection]);
+
   if (!ready) return <CenteredState title="Connecting to ChiNeScan" detail="Checking your local session…" />;
   if (!email) return authPage === 'signup'
     ? !signupAvailable
       ? <SignupDisabled onBack={() => navigateAuth('login', setAuthPage)}/>
       : <Signup busy={busy} error={error} onBack={() => navigateAuth('login', setAuthPage)} onSubmit={async (operatorEmail, password) => {
       setBusy(true); setError('');
-      try { const session = await api.signup(operatorEmail, password); setCsrfToken(session.csrf_token); setEmail(session.email); window.history.replaceState({}, '', '/'); }
+      try { const session = await api.signup(operatorEmail, password); setCsrfToken(session.csrf_token); setEmail(session.email); setPlatformRole('user'); window.history.replaceState({}, '', '/'); }
       catch (reason) { setError(messageOf(reason)); }
       finally { setBusy(false); }
     }}/>
@@ -360,7 +370,7 @@ export function App() {
   if (loginTransition) return <LoginTransition motionMode={isPhone ? 'off' : 'full'} />;
 
   if (isPhone) return section === 'account'
-    ? <MobileAccountShell email={email} busy={busy} menuOpen={mobileMenuOpen} setMenuOpen={setMobileMenuOpen} onBack={() => navigateSection('overview')} onLogout={logout} onNavigate={() => { setMobileMenuOpen(false); setMobileGateOpen(true); }}>
+    ? <MobileAccountShell email={email} platformRole={platformRole} busy={busy} menuOpen={mobileMenuOpen} setMenuOpen={setMobileMenuOpen} onBack={() => navigateSection('overview')} onLogout={logout} onNavigate={() => { setMobileMenuOpen(false); setMobileGateOpen(true); }}>
       <Suspense fallback={<div className="skeleton-card"/>}><AccountSecurityWorkspace onUnauthorized={signOut}/></Suspense>
       {mobileGateOpen && <MobileDesktopNotice onClose={() => setMobileGateOpen(false)}/>}
     </MobileAccountShell>
@@ -387,7 +397,7 @@ export function App() {
   const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
   const visibleNavGroups = NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter((item) => item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase())),
+    items: group.items.filter((item) => (item.section !== 'status' || platformRole === 'superuser') && item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase())),
   })).filter((group) => group.items.length > 0);
   const countForNavItem = (target: Section): number | null => {
     if (target === 'scans' || target === 'overview') return overview?.scan_count ?? null;
@@ -424,7 +434,7 @@ export function App() {
       <div className="liquid-sidebar-footer">
         <button type="button" className="sidebar-user-block" aria-label={`Account security for ${email}`} title={sidebarExpanded ? undefined : `Account security · ${email}`} onClick={() => navigateSection('account')}>
           <span className="sidebar-user-avatar" aria-hidden="true">{email.slice(0, 1).toUpperCase()}</span>
-          {sidebarExpanded && <span><strong>{email}</strong><small>Account security</small></span>}
+          {sidebarExpanded && <span><strong>{email}</strong><small>{platformRole ?? 'Account'}</small></span>}
         </button>
       </div>
     </nav></LiquidGlass>
@@ -472,7 +482,7 @@ export function App() {
               onNavigateModule={(target) => navigateSection(target)}
             />
           )}
-          {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} />}
+          {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} />}
           {section === 'account' && (
             <AccountSecurityWorkspace
               onUnauthorized={signOut}
@@ -480,13 +490,13 @@ export function App() {
           )}
           {section === 'scans' && <ScanTable data={scanPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
           {section === 'findings' && <FindingTable data={findingPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'finding', id })} />}
-          {section === 'jobs' && <CodeJobsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
+          {section === 'jobs' && <CodeJobsWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
           {section === 'chain' && <ChainTraceWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
-          {section === 'projects' && <ProjectsWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
-          {section === 'logs' && <LogJobsWorkspace onUnauthorized={signOut} />}
+          {section === 'projects' && <ProjectsWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
+          {section === 'logs' && <LogJobsWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} />}
           {section === 'malware' && <MalwareWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
           {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId} initialCaseId={initialCaseId}/>}
-          {section === 'status' && <SystemStatus onUnauthorized={signOut} />}
+          {section === 'status' && platformRole === 'superuser' && <SystemStatus onUnauthorized={signOut} />}
           {section === 'modules' && <ModulesWorkspace modules={modules} onLoad={loadModules} onUnauthorized={signOut} />}
           {section === 'website-auditor' && <WebsiteAuditorWorkspace onUnauthorized={signOut} />}
           {section === 'ssl-analyzer' && <SSLAnalyzerWorkspace onUnauthorized={signOut} />}
@@ -638,8 +648,8 @@ function MobileOverviewLite({
   </div>;
 }
 
-function MobileAccountShell({ email, busy, menuOpen, setMenuOpen, onBack, onLogout, onNavigate, children }: { email: string; busy: boolean; menuOpen: boolean; setMenuOpen: (open: boolean) => void; onBack: () => void; onLogout: () => void; onNavigate: () => void; children: React.ReactNode }) {
-  return <div className="mobile-overview-lite mobile-account-shell"><header className="mobile-lite-header"><button type="button" className="mobile-menu-trigger" aria-label="Open navigation menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button><button className="mobile-lite-brand" type="button" onClick={onBack}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button><button type="button" className="mobile-user-avatar" aria-label="Account security for current user">{email.slice(0, 1).toUpperCase()}</button></header>{menuOpen && <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">{NAV_GROUPS.flatMap((group) => group.items).map(({ section: target, glyph, label }) => <button type="button" key={target} onClick={target === 'account' ? () => setMenuOpen(false) : target === 'overview' ? onBack : onNavigate}><span aria-hidden="true">{glyph}</span>{label}</button>)}<button type="button" onClick={onLogout} disabled={busy}>Sign out</button></nav>}<main className="mobile-lite-content mobile-account-content">{children}<button type="button" className="mobile-account-link" onClick={onBack}>Back to overview</button></main></div>;
+function MobileAccountShell({ email, platformRole, busy, menuOpen, setMenuOpen, onBack, onLogout, onNavigate, children }: { email: string; platformRole: 'superuser' | 'partner' | 'user' | null; busy: boolean; menuOpen: boolean; setMenuOpen: (open: boolean) => void; onBack: () => void; onLogout: () => void; onNavigate: () => void; children: React.ReactNode }) {
+  return <div className="mobile-overview-lite mobile-account-shell"><header className="mobile-lite-header"><button type="button" className="mobile-menu-trigger" aria-label="Open navigation menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button><button className="mobile-lite-brand" type="button" onClick={onBack}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button><button type="button" className="mobile-user-avatar" aria-label="Account security for current user">{email.slice(0, 1).toUpperCase()}</button></header>{menuOpen && <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">{NAV_GROUPS.flatMap((group) => group.items).filter((item) => item.section !== 'status' || platformRole === 'superuser').map(({ section: target, glyph, label }) => <button type="button" key={target} onClick={target === 'account' ? () => setMenuOpen(false) : target === 'overview' ? onBack : onNavigate}><span aria-hidden="true">{glyph}</span>{label}</button>)}<p>Signed in as {platformRole ?? 'user'}</p><button type="button" onClick={onLogout} disabled={busy}>Sign out</button></nav>}<main className="mobile-lite-content mobile-account-content">{children}<button type="button" className="mobile-account-link" onClick={onBack}>Back to overview</button></main></div>;
 }
 
 function MobileDesktopNotice({ onClose }: { onClose: () => void }) {

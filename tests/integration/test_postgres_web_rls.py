@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -685,7 +686,7 @@ def test_postgres_user_without_workspace_cannot_list_scans(tmp_path: Path) -> No
 
 
 def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A partner may use analysis routes but cannot read owner data or admin routes."""
     backend_url, admin_url = _require_postgres_urls()
@@ -710,10 +711,20 @@ def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
                 )
 
             app = _build_postgres_app(tmp_path, backend_url)
+            from chinescan.web.website_auditor_api import WebsiteAuditService
+
+            monkeypatch.setattr(
+                WebsiteAuditService,
+                "audit",
+                lambda _self, _target, _grant: SimpleNamespace(
+                    summary=lambda: {"target": "example.test", "status": "complete"}
+                ),
+            )
             with TestClient(
                 app, base_url="http://127.0.0.1", client=("127.0.0.1", 51061)
             ) as partner:
                 csrf = _login_client(partner, fx.email_b, fx.password_b)
+                partner_session_token = partner.cookies.get("chinescan_session")
                 headers = {"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf}
                 _assert_scan_page_belongs_to_user(
                     partner.get("/api/scans"),
@@ -725,12 +736,108 @@ def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
                 assert partner.get("/api/nmap/profiles").status_code == 200
                 assert partner.get("/api/fs/roots").status_code == 403
                 assert partner.get("/api/diagnostics").status_code == 403
+                assert partner.get("/api/integrations/artex/status").status_code == 403
+                assert partner.get("/api/github/status").status_code == 403
+                assert partner.get("/api/auth/users").status_code == 403
+                assert partner.get("/api/organizations").status_code == 403
+                assert (
+                    partner.post(
+                        "/api/projects/approve-folder", json={}, headers=headers
+                    ).status_code
+                    == 403
+                )
+                assert partner.get("/api/code/projects").status_code == 200
+                own_export = partner.get(f"/api/reports/{fx.scan_b_id}/json")
+                assert own_export.status_code == 200, own_export.text
+                assert partner.get(f"/api/reports/{fx.scan_a_id}/json").status_code == 404
+                assert (
+                    partner.delete(f"/api/scans/{fx.scan_a_id}", headers=headers).status_code == 404
+                )
+                own_delete_id = f"partner-delete-{uuid4().hex}"
+                with app.state.repository.worker_identity_context(fx.user_b_id, fx.org_b_id):
+                    app.state.repository.save(
+                        "scan",
+                        own_delete_id,
+                        {
+                            "scan_id": own_delete_id,
+                            "target_id": "synthetic-target",
+                            "scanner": "integration-test",
+                            "started_at": datetime.now(UTC).isoformat(),
+                            "status": "complete",
+                            "finding_ids": [],
+                        },
+                    )
+                own_delete = partner.delete(f"/api/scans/{own_delete_id}", headers=headers)
+                assert own_delete.status_code == 204, own_delete.text
+                assert partner.get(f"/api/scans/{own_delete_id}").status_code == 404
+                website = partner.post(
+                    "/api/website-auditor/scans",
+                    json={
+                        "target": "example.test",
+                        "operator": "CI partner",
+                        "assert_ownership": True,
+                    },
+                    headers=headers,
+                )
+                assert website.status_code == 201, website.text
                 escalation = partner.patch(
                     f"/api/auth/users/{fx.user_b_id}/role",
                     json={"platform_role": "superuser"},
-                    headers=headers,
+                    headers={**headers, "X-Platform-Role": "superuser"},
                 )
                 assert escalation.status_code == 403
+                assert (
+                    partner.get(
+                        "/api/auth/me", headers={**headers, "X-Platform-Role": "superuser"}
+                    ).json()["platform_role"]
+                    == "partner"
+                )
+
+            with TestClient(
+                app, base_url="http://127.0.0.1", client=("127.0.0.1", 51062)
+            ) as public_user:
+                user_csrf = _login_client(public_user, fx.email_viewer_b, fx.password_viewer_b)
+                user_headers = {
+                    "Origin": "http://127.0.0.1",
+                    "X-CSRF-Token": user_csrf,
+                    "X-Platform-Role": "superuser",
+                }
+                assert (
+                    public_user.get("/api/code/projects", headers=user_headers).status_code == 200
+                )
+                for path, method in (
+                    ("/api/log/jobs", "GET"),
+                    ("/api/malware/capability", "GET"),
+                    ("/api/chain/jobs", "GET"),
+                    ("/api/nmap/profiles", "GET"),
+                    ("/api/nuclei/scans", "GET"),
+                    ("/api/ssl-analyzer/scans", "POST"),
+                    ("/api/website-auditor/scans", "POST"),
+                    ("/api/github/previews", "POST"),
+                ):
+                    response = public_user.request(
+                        method, path, json={} if method == "POST" else None, headers=user_headers
+                    )
+                    assert response.status_code == 403, (
+                        method,
+                        path,
+                        response.status_code,
+                        response.text,
+                    )
+
+            with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51063)) as owner:
+                owner_csrf = _login_client(owner, fx.email_a, fx.password_a)
+                demoted = owner.patch(
+                    f"/api/auth/users/{fx.user_b_id}/role",
+                    json={"platform_role": "user"},
+                    headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": owner_csrf},
+                )
+                assert demoted.status_code == 200, demoted.text
+                with TestClient(
+                    app, base_url="http://127.0.0.1", client=("127.0.0.1", 51064)
+                ) as demoted_partner:
+                    demoted_partner.cookies.set("chinescan_session", partner_session_token)
+                    assert demoted_partner.get("/api/auth/me").status_code == 401
             app.state.repository.close()
         finally:
             if expanded_role_check:

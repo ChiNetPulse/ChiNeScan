@@ -91,7 +91,7 @@ export const api = {
   chainGraph: (id: string) => request<ChainGraph>(`/api/chain/traces/${encodeURIComponent(id)}/graph`),
   chainExportUrl: (id: string, fmt: string) => `/api/chain/traces/${encodeURIComponent(id)}/export/${encodeURIComponent(fmt)}`,
   session: () => request<{ authenticated: boolean; email_masked: string | null; signup_available: boolean }>('/api/auth/session'),
-  currentUser: () => request<{ id: string; email_normalized: string; display_name: string; status: string; created_at: string }>('/api/auth/me'),
+  currentUser: () => request<{ id: string; email_normalized: string; display_name: string; status: string; created_at: string; platform_role: 'superuser' | 'partner' | 'user' }>('/api/auth/me'),
   csrf: () => request<{ csrf_token: string }>('/api/auth/csrf'),
   login: (email: string, password: string, totp_code?: string) => request<{ email: string; csrf_token: string }>('/api/auth/login', {
     method: 'POST', body: JSON.stringify(totp_code ? { email, password, totp_code } : { email, password }),

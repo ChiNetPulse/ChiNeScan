@@ -24,15 +24,28 @@ describe('Network Scanner workspace', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => String(input).endsWith('/nmap/status')
       ? response({ ...readiness, enabled: false, configuration_ready: false, readiness_reasons: ['nmap_disabled'] })
       : response({ profiles: [profile] }));
-    render(<ScannerWorkspace onUnauthorized={vi.fn()} />);
+    render(<ScannerWorkspace onUnauthorized={vi.fn()} isOwner />);
     expect(await screen.findByText('Disabled by administrator')).toBeInTheDocument();
     expect(screen.getByText('nmap_disabled')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Run Nmap scan' })).not.toBeInTheDocument();
   });
 
+  it('does not request owner-only readiness for a partner scanner view', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const path = String(input);
+      if (path.endsWith('/nmap/profiles')) return response({ profiles: [profile] });
+      if (path.endsWith('/nmap/status')) return response({ detail: 'forbidden' }, 403);
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+    render(<ScannerWorkspace onUnauthorized={vi.fn()} />);
+    expect(await screen.findByText(/Scanner readiness is controlled by the owner/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run Nmap scan' })).toBeInTheDocument();
+    expect(fetch.mock.calls.some(([input]) => String(input).endsWith('/nmap/status'))).toBe(false);
+  });
+
   it('requires confirmation and submits a per-scan authorization acknowledgement', async () => {
     const fetch = mockBase();
-    render(<ScannerWorkspace onUnauthorized={vi.fn()} />);
+    render(<ScannerWorkspace onUnauthorized={vi.fn()} isOwner />);
     fireEvent.change(await screen.findByLabelText('Authorized public IP or CIDR'), { target: { value: '8.8.8.8' } });
     expect(screen.getByRole('button', { name: 'Run Nmap scan' })).toBeDisabled();
     fireEvent.click(screen.getByLabelText('I am authorized to scan this exact target.'));
@@ -53,7 +66,7 @@ describe('Network Scanner workspace', () => {
       : String(input).endsWith('/nmap/profiles')
         ? response({ profiles: [profile] })
         : response({ detail: { code: 'target_authorization_required', message: 'Confirm authorization for this exact target before scanning.' } }, 422));
-    render(<ScannerWorkspace onUnauthorized={vi.fn()} />);
+    render(<ScannerWorkspace onUnauthorized={vi.fn()} isOwner />);
     fireEvent.change(await screen.findByLabelText('Authorized public IP or CIDR'), { target: { value: '8.8.8.8' } });
     fireEvent.click(screen.getByLabelText('I am authorized to scan this exact target.'));
     fireEvent.click(screen.getByRole('button', { name: 'Run Nmap scan' }));
