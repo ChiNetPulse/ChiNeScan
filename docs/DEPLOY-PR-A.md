@@ -27,9 +27,10 @@ Record and verify the full tag commit SHA before continuing.
 
 ## Prepare and back up
 
-Fetch `origin/main`, verify the PR A merge commit, and create a new immutable tag
-named `pr-a-deploy` at that commit. Do not move an existing tag. Keep the service
-stopped throughout backup, preflight, and migration.
+Follow this order: stop the service, back up the database, verify the backup,
+run preflight, migrate, verify the migration, deploy the code, start the service,
+check health, and run the smoke test. Keep the service stopped through migration
+verification.
 
 On the Oracle VM, record the running commit and stop the service:
 
@@ -94,13 +95,17 @@ if ($LASTEXITCODE -ne 0) { throw 'PR A read-only verification failed.' }
 Review the verifier output. It must show revision
 `0018_owner_defaults_removed`, NOT NULL owner fields with no defaults,
 forced row-level security using `chinescan.user_id`, and explicit owner ids in
-both first-superuser bootstrap functions.
+both first-superuser bootstrap functions. If the migration verification does not
+show revision `0018_owner_defaults_removed`, do not start the service; follow the
+rollback procedure.
 
 ## Deploy from the immutable tag
 
-On the Oracle VM, fetch and check out `pr-a-deploy` directly. Keep the service
-stopped while syncing dependencies. Verify the checked-out commit equals the
-tagged merge commit before starting the service:
+`update.sh` deploys branches; this procedure checks out the immutable tag directly,
+so do not also run `update.sh`. On the Oracle VM, fetch and check out
+`pr-a-deploy` directly. Keep the service stopped while syncing dependencies.
+Verify the checked-out commit equals the tagged merge commit before starting the
+service:
 
 ```bash
 sudo -u chinescan git -C /opt/chinescan fetch origin refs/tags/pr-a-deploy:refs/tags/pr-a-deploy
@@ -126,7 +131,21 @@ analysis, static malware triage, and on-chain tracing. Do not execute malware
 samples. Confirm Network Scanner remains disabled by default and that existing
 target-authorization, Nmap hardening/cooldown, readiness, and isolation checks
 remain in place. Do not run an active scan as a smoke test without specific
-target authorization.
+target authorization. Then create one new scan as the owner and verify that at
+least one scan row is owned by the owner's user id. Run this read-only SQL in
+`psql`, replacing the value with the owner's user id:
+
+```sql
+BEGIN READ ONLY;
+SELECT count(*) AS owner_scan_count
+  FROM public.records
+ WHERE record_type = 'scan'
+   AND owner_user_id = :'owner_user_id';
+COMMIT;
+```
+
+Pass the id with `psql --set owner_user_id='<owner-user-id>'`; the query returns
+only a count and reads no scan content.
 
 ## Rollback
 

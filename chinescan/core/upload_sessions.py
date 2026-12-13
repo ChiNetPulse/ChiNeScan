@@ -5,14 +5,16 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import os
 import shutil
+import stat
 import threading
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from chinescan.core.projects import (
     ProjectError,
@@ -26,6 +28,7 @@ MAX_FILES = 2_000
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 25 * 1024 * 1024
 SESSION_TTL_SECONDS = 60 * 60
+STAGING_SWEEP_MARGIN_SECONDS = 60 * 60
 _LOGGER = logging.getLogger("chinescan.worker")
 
 
@@ -64,13 +67,46 @@ class UploadSessionManager:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        self._cleanup_expired_staging_directories()
         self._thread = threading.Thread(
             target=self._run, name="chinescan-upload-cleanup", daemon=True
         )
         self._thread.start()
 
+    def _cleanup_expired_staging_directories(self) -> int:
+        """Remove only old, manager-named staging directories without database access."""
+        removed = 0
+        root = self.root.resolve(strict=False)
+        cutoff = datetime.now(UTC).timestamp() - SESSION_TTL_SECONDS - STAGING_SWEEP_MARGIN_SECONDS
+        try:
+            entries = list(os.scandir(root))
+        except OSError:
+            return removed
+        for entry in entries:
+            try:
+                identifier = UUID(entry.name)
+                if str(identifier) != entry.name:
+                    continue
+                metadata = entry.stat(follow_symlinks=False)
+            except (ValueError, OSError):
+                continue
+            if not stat.S_ISDIR(metadata.st_mode) or metadata.st_mtime > cutoff:
+                continue
+            candidate = Path(entry.path)
+            try:
+                if candidate.parent.resolve(strict=False) != root:
+                    continue
+                shutil.rmtree(candidate)
+            except OSError:
+                _LOGGER.warning("upload_staging_cleanup_failed", extra={"operation": "remove"})
+                continue
+            removed += 1
+        return removed
+
     def stop(self) -> None:
         self._stop.set()
+        with self._condition:
+            self._condition.notify_all()
         if self._thread:
             self._thread.join(timeout=2)
 
