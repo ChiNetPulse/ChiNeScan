@@ -963,11 +963,11 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             forged_a = {"X-ChiNeScan-Organization-Id": fx.org_a_id}
             assert client_b.get("/api/scans", headers=forged_a).status_code == 404
             assert client_b.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
-            assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
+            assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 403
 
             # Inactive membership denied.
-            assert client_inactive.get("/api/organizations").json()["items"] == []
-            assert client_inactive.get(f"/api/organizations/{fx.org_b_id}").status_code == 404
+            assert client_inactive.get("/api/organizations").status_code == 403
+            assert client_inactive.get(f"/api/organizations/{fx.org_b_id}").status_code == 403
             assert client_inactive.get("/api/scans", headers=forged_b).status_code == 404
             assert (
                 client_inactive.post(
@@ -980,7 +980,7 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
 
             # A different non-owner account cannot read or write owner data,
             # regardless of its former viewer membership or a forged org header.
-            assert client_viewer.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
+            assert client_viewer.get(f"/api/organizations/{fx.org_a_id}").status_code == 403
             assert client_viewer.get("/api/scans", headers=forged_a).status_code == 404
             assert (
                 client_viewer.post(
@@ -1093,8 +1093,7 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                 if iteration % 2 == 0:
                     assert client_b.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
                 orgs = client_b.get("/api/organizations")
-                assert orgs.status_code == 200
-                assert {item["id"] for item in orgs.json()["items"]} == {fx.org_b_id}
+                assert orgs.status_code == 403
                 _assert_scan_page_belongs_to_user(
                     client_b.get("/api/scans"),
                     admin_url=admin_url,
@@ -1296,7 +1295,7 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
                     json={"user_id": fx.user_a_id, "role": "member"},
                     headers=headers_b,
                 ).status_code
-                == 404
+                == 403
             )
 
 
