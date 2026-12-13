@@ -1196,7 +1196,8 @@ def test_postgres_startup_cleanup_operates_under_rls(tmp_path: Path) -> None:
             assert project.json()["source_status"] == "expired"
 
             assert not staging_dir.exists()
-            assert not expired_project_dir.exists()
+            # Startup's filesystem-only sweep is limited to manager staging directories.
+            assert expired_project_dir.is_dir()
 
 
 def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
