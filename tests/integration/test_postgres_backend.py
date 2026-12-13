@@ -130,8 +130,10 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                 text(
                     """
                     INSERT INTO public.organization_memberships
-                        (id, organization_id, user_id, role, status, created_at, updated_at)
-                    VALUES (:id, :organization_id, :user_id, 'owner', 'active', :ts, :ts)
+                        (id, organization_id, user_id, role, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :organization_id, :user_id, 'owner', 'active', :ts, :ts,
+                            :user_id)
                     """
                 ),
                 {**cleanup_values, "id": str(uuid4()), "ts": now},

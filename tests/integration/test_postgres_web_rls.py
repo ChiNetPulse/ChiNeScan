@@ -197,8 +197,9 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                     text(
                         """
                         INSERT INTO public.organization_memberships
-                            (id, organization_id, user_id, role, status, created_at, updated_at)
-                        VALUES (:id, :org_id, :uid, 'owner', 'active', :ts, :ts)
+                            (id, organization_id, user_id, role, status, created_at, updated_at,
+                             owner_user_id)
+                        VALUES (:id, :org_id, :uid, 'owner', 'active', :ts, :ts, :uid)
                         """
                     ),
                     {"id": str(uuid4()), "org_id": org_a_id, "uid": user_a_id, "ts": now},
@@ -263,14 +264,16 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                     text(
                         """
                         INSERT INTO public.organization_memberships
-                            (id, organization_id, user_id, role, status, created_at, updated_at)
-                        VALUES (:id, :org_id, :uid, :role, :status, :ts, :ts)
+                            (id, organization_id, user_id, role, status, created_at, updated_at,
+                             owner_user_id)
+                        VALUES (:id, :org_id, :uid, :role, :status, :ts, :ts, :owner)
                         """
                     ),
                     {
                         "id": str(uuid4()),
                         "org_id": org_b_id,
                         "uid": uid,
+                        "owner": user_b_id,
                         "role": role,
                         "status": status,
                         "ts": now,

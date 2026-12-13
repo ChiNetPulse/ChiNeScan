@@ -78,8 +78,8 @@ class PostgresRepository(SQLiteRepository):
                 record_db_round_trip(time.monotonic() - started)
 
         vars(self.engine.dialect)["do_ping"] = measured_do_ping
-        self._initialize_context()
         self._refresh_owner_tables()
+        self._initialize_context()
         event.listen(self.engine, "begin", self._apply_transaction_context)
 
     def _apply_transaction_context(self, connection: Connection) -> None:

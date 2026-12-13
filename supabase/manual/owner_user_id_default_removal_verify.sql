@@ -10,11 +10,23 @@ DECLARE
   rls_enabled boolean;
   rls_forced boolean;
   expected_role name;
+  bootstrap_definition text;
+  setup_definition text;
 BEGIN
   SELECT version_num INTO schema_revision FROM public.alembic_version;
   IF schema_revision IS DISTINCT FROM '0018_owner_defaults_removed' THEN
     RAISE EXCEPTION 'expected revision 0018_owner_defaults_removed; found %',
       coalesce(schema_revision, 'none');
+  END IF;
+  SELECT pg_get_functiondef(
+    'public.chinescan_bootstrap_first_superuser(text,text,text,text,double precision)'::regprocedure
+  ) INTO bootstrap_definition;
+  SELECT pg_get_functiondef(
+    'public.chinescan_complete_first_superuser_setup(text,text,text)'::regprocedure
+  ) INTO setup_definition;
+  IF position('owner_user_id' IN bootstrap_definition) = 0
+     OR position('owner_user_id' IN setup_definition) = 0 THEN
+    RAISE EXCEPTION 'first-superuser bootstrap writers do not set owner_user_id explicitly';
   END IF;
   expected_role := CASE
     WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'chinescan_backend')

@@ -3,7 +3,9 @@
 This release carries SQLite/Alembic revision `0018_owner_defaults_removed`
 and the matching manual Supabase SQL. It removes the fixed owner fallback only
 after all application inserts derive `owner_user_id` from the authenticated
-requester. No organization, engagement, or governance table is dropped.
+requester. It also updates the first-superuser bootstrap functions to provide
+explicit owner ids before defaults are removed. No organization, engagement,
+or governance table is dropped.
 
 Do not run this guide against a production database from this repository session.
 The commands below are for the owner to use during an approved deployment.
@@ -78,9 +80,9 @@ if ($LASTEXITCODE -ne 0) { throw 'PR A preflight failed.' }
 ## Migrate and verify
 
 The manual SQL contains its own transaction. Do not wrap it in another
-single-transaction option. It removes defaults only from non-organization
-`owner_user_id` columns and advances the recorded revision. The organization
-owner field is not changed.
+single-transaction option. It updates first-superuser bootstrap writers, removes
+defaults only from non-organization `owner_user_id` columns, and advances the
+recorded revision. The organization owner field is not changed.
 
 ```powershell
 & $psql --set ON_ERROR_STOP=1 --dbname $env:SUPABASE_DB_URL --file supabase/manual/owner_user_id_default_removal.sql
@@ -91,7 +93,8 @@ if ($LASTEXITCODE -ne 0) { throw 'PR A read-only verification failed.' }
 
 Review the verifier output. It must show revision
 `0018_owner_defaults_removed`, NOT NULL owner fields with no defaults,
-and forced row-level security using `chinescan.user_id`.
+forced row-level security using `chinescan.user_id`, and explicit owner ids in
+both first-superuser bootstrap functions.
 
 ## Deploy from the immutable tag
 
