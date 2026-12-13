@@ -1045,7 +1045,9 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
             _login_client(client_b, fx.email_b, fx.password_b)
 
             # Interleaved sequence including errors (404, 403, 422).
-            assert client_a.get("/api/organizations").status_code == 403
+            owner_orgs = client_a.get("/api/organizations")
+            assert owner_orgs.status_code == 200
+            assert {item["id"] for item in owner_orgs.json()["items"]} == {fx.org_a_id}
             assert client_b.get("/api/organizations").status_code == 403
             _assert_scan_page_belongs_to_user(
                 client_b.get("/api/scans"),
