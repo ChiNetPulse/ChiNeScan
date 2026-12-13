@@ -321,6 +321,34 @@ def test_insert_owner_enforcement_covers_every_owner_column_table(tmp_path: Path
         repository.close()
 
 
+def test_insert_owner_enforcement_parses_pyformat_placeholders(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    database, config = _legacy_database(tmp_path)
+    command.upgrade(config, "0018_owner_defaults_removed")
+    repository = SQLiteRepository(database)
+    try:
+        context = SimpleNamespace(
+            dialect=SimpleNamespace(paramstyle="pyformat"),
+            compiled=None,
+        )
+        with repository.authorized_request_context("org-1", "owner-1", write=True):
+            statement, parameters = repository._before_cursor_execute(
+                None,
+                None,
+                "INSERT INTO records (record_type, record_id, payload) "
+                "VALUES (%(record_type)s, %(record_id)s, CAST(%(payload)s AS json))",
+                {"record_type": "scan", "record_id": "scan-1", "payload": "{}"},
+                context,
+                False,
+            )
+        assert "record_type, record_id, payload, owner_user_id" in statement
+        assert "CAST(%(payload)s AS json), %(owner_user_id)s" in statement
+        assert parameters["owner_user_id"] == "owner-1"
+    finally:
+        repository.close()
+
+
 def test_owner_default_downgrade_refuses_other_owner_without_changing_data(
     tmp_path: Path,
 ) -> None:

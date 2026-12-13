@@ -1452,31 +1452,42 @@ class SQLiteRepository(Repository):
         )
         if not owner_user_id:
             raise StorageError("Owned-row inserts require an authenticated user identity.")
-        match = re.match(
-            r'(?is)^(\s*INSERT\s+INTO\s+(?:"?[\w]+"?\.)?"?[\w]+"?\s*)'
-            r"\(([^)]*)\)(\s*VALUES\s*\()([^)]*)(\).*)$",
-            statement,
-        )
-        if match is None:
+        target_match = re.match(r'(?is)^\s*INSERT\s+INTO\s+(?:"?[\w]+"?\.)?"?[\w]+"?', statement)
+        if target_match is None:
             raise StorageError("Owned-row insert shape could not be verified.")
+        columns_open = statement.find("(", target_match.end())
+        columns_close = self._matching_parenthesis(statement, columns_open)
+        if columns_open < 0 or columns_close < 0:
+            raise StorageError("Owned-row insert columns could not be verified.")
+        values_clause = re.match(r"(?is)\s*VALUES\s*\(", statement[columns_close + 1 :])
+        if values_clause is None:
+            raise StorageError("Owned-row insert values could not be verified.")
+        values_open = columns_close + 1 + values_clause.end() - 1
+        values_close = self._matching_parenthesis(statement, values_open)
+        if values_close < 0:
+            raise StorageError("Owned-row insert values could not be verified.")
+        column_names = statement[columns_open + 1 : columns_close]
+        value_expressions = statement[values_open + 1 : values_close]
         columns = [
-            item.strip().strip('"').split(".")[-1].strip('"') for item in match.group(2).split(",")
+            item.strip().strip('"').split(".")[-1].strip('"') for item in column_names.split(",")
         ]
+        prefix = statement[: columns_open + 1]
+        between = statement[columns_close + 1 : values_open + 1]
+        suffix = statement[values_close:]
         compiled = getattr(context, "compiled", None)
         if "owner_user_id" not in columns:
             dialect = getattr(context.dialect, "paramstyle", "qmark")
             if isinstance(parameters, dict):
                 placeholder = "%(owner_user_id)s" if dialect == "pyformat" else ":owner_user_id"
                 statement = (
-                    match.group(1)
-                    + "("
-                    + match.group(2)
+                    prefix
+                    + column_names
                     + ", owner_user_id)"
-                    + match.group(3)
-                    + match.group(4)
+                    + between
+                    + value_expressions
                     + ", "
                     + placeholder
-                    + match.group(5)
+                    + suffix
                 )
                 if executemany:
                     parameters = [
@@ -1487,15 +1498,14 @@ class SQLiteRepository(Repository):
             else:
                 placeholder = "%s" if dialect in {"format", "pyformat"} else "?"
                 statement = (
-                    match.group(1)
-                    + "("
-                    + match.group(2)
+                    prefix
+                    + column_names
                     + ", owner_user_id)"
-                    + match.group(3)
-                    + match.group(4)
+                    + between
+                    + value_expressions
                     + ", "
                     + placeholder
-                    + match.group(5)
+                    + suffix
                 )
                 if executemany:
                     parameters = [tuple(values) + (owner_user_id,) for values in parameters]
@@ -1533,6 +1543,32 @@ class SQLiteRepository(Repository):
     def _insert_target(statement: str) -> str | None:
         match = re.match(r'(?is)^\s*INSERT\s+INTO\s+(?:"?[\w]+"?\.)?"?([\w]+)"?', statement)
         return match.group(1) if match else None
+
+    @staticmethod
+    def _matching_parenthesis(statement: str, opening_index: int) -> int:
+        if opening_index < 0 or opening_index >= len(statement) or statement[opening_index] != "(":
+            return -1
+        depth = 0
+        quote: str | None = None
+        index = opening_index
+        while index < len(statement):
+            character = statement[index]
+            if quote is not None:
+                if character == quote:
+                    if index + 1 < len(statement) and statement[index + 1] == quote:
+                        index += 2
+                        continue
+                    quote = None
+            elif character in {"'", '"'}:
+                quote = character
+            elif character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    return index
+            index += 1
+        return -1
 
     @staticmethod
     def _after_cursor_execute(

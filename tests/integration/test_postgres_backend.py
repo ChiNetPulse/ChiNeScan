@@ -143,9 +143,9 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                     """
                     INSERT INTO public.engagements
                         (id, organization_id, client_id, name, description, status,
-                         created_at, updated_at)
+                         created_at, updated_at, owner_user_id)
                     VALUES (:engagement_id, :organization_id, NULL, 'SG Engagement',
-                            'test', 'active', :ts, :ts)
+                            'test', 'active', :ts, :ts, :user_id)
                     """
                 ),
                 {**cleanup_values, "ts": now},
@@ -155,10 +155,11 @@ def test_postgres_scope_guards_cover_draft_and_published_operations(tmp_path):
                     """
                     INSERT INTO public.engagement_assets
                         (id, organization_id, engagement_id, client_id, asset_type,
-                         target, description, status, created_by, created_at, updated_at)
+                         target, description, status, created_by, created_at, updated_at,
+                         owner_user_id)
                     VALUES (:asset_id, :organization_id, :engagement_id, NULL,
                             'domain', 'scope-guard.example', 'test', 'active',
-                            :user_id, :ts, :ts)
+                            :user_id, :ts, :ts, :user_id)
                     """
                 ),
                 {**cleanup_values, "ts": now},

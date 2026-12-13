@@ -284,46 +284,60 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 text(
                     """
                     INSERT INTO public.clients
-                        (id, organization_id, name, description, status, created_at, updated_at)
-                    VALUES (:id, :org_id, 'Client A', 'Org A client', 'active', :ts, :ts)
+                        (id, organization_id, name, description, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :org_id, 'Client A', 'Org A client', 'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": client_a_id, "org_id": org_a_id, "ts": now},
+                {"id": client_a_id, "org_id": org_a_id, "ts": now, "owner": user_a_id},
             )
             conn.execute(
                 text(
                     """
                     INSERT INTO public.engagements
                         (id, organization_id, client_id, name, description, status,
-                         created_at, updated_at)
+                         created_at, updated_at, owner_user_id)
                     VALUES (:id, :org_id, :cid, 'Engagement A', 'Org A engagement',
-                            'active', :ts, :ts)
+                            'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": engagement_a_id, "org_id": org_a_id, "cid": client_a_id, "ts": now},
+                {
+                    "id": engagement_a_id,
+                    "org_id": org_a_id,
+                    "cid": client_a_id,
+                    "ts": now,
+                    "owner": user_a_id,
+                },
             )
 
             conn.execute(
                 text(
                     """
                     INSERT INTO public.clients
-                        (id, organization_id, name, description, status, created_at, updated_at)
-                    VALUES (:id, :org_id, 'Client B', 'Org B client', 'active', :ts, :ts)
+                        (id, organization_id, name, description, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :org_id, 'Client B', 'Org B client', 'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": client_b_id, "org_id": org_b_id, "ts": now},
+                {"id": client_b_id, "org_id": org_b_id, "ts": now, "owner": user_b_id},
             )
             conn.execute(
                 text(
                     """
                     INSERT INTO public.engagements
                         (id, organization_id, client_id, name, description, status,
-                         created_at, updated_at)
+                         created_at, updated_at, owner_user_id)
                     VALUES (:id, :org_id, :cid, 'Engagement B', 'Org B engagement',
-                            'active', :ts, :ts)
+                            'active', :ts, :ts, :owner)
                     """
                 ),
-                {"id": engagement_b_id, "org_id": org_b_id, "cid": client_b_id, "ts": now},
+                {
+                    "id": engagement_b_id,
+                    "org_id": org_b_id,
+                    "cid": client_b_id,
+                    "ts": now,
+                    "owner": user_b_id,
+                },
             )
 
             scan_a_payload = {
@@ -397,32 +411,33 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 "created_at": now,
             }
 
-            for rtype, rid, payload, oid in (
-                ("scan", scan_a_id, scan_a_payload, org_a_id),
-                ("finding", finding_a_id, finding_a_payload, org_a_id),
-                ("scan", scan_b_id, scan_b_payload, org_b_id),
-                ("finding", finding_b_id, finding_b_payload, org_b_id),
-                ("case", case_b_id, case_b_payload, org_b_id),
-                ("report", report_b_id, report_b_payload, org_b_id),
+            for rtype, rid, payload, oid, owner_id in (
+                ("scan", scan_a_id, scan_a_payload, org_a_id, user_a_id),
+                ("finding", finding_a_id, finding_a_payload, org_a_id, user_a_id),
+                ("scan", scan_b_id, scan_b_payload, org_b_id, user_b_id),
+                ("finding", finding_b_id, finding_b_payload, org_b_id, user_b_id),
+                ("case", case_b_id, case_b_payload, org_b_id, user_b_id),
+                ("report", report_b_id, report_b_payload, org_b_id, user_b_id),
             ):
                 conn.execute(
                     text(
                         """
-                        INSERT INTO public.records (record_type, record_id, payload)
-                        VALUES (:rtype, :rid, CAST(:payload AS json))
+                        INSERT INTO public.records (record_type, record_id, payload, owner_user_id)
+                        VALUES (:rtype, :rid, CAST(:payload AS json), :owner)
                         """
                     ),
-                    {"rtype": rtype, "rid": rid, "payload": json.dumps(payload)},
+                    {"rtype": rtype, "rid": rid, "payload": json.dumps(payload), "owner": owner_id},
                 )
                 conn.execute(
                     text(
                         """
                         INSERT INTO public.record_ownership
-                            (record_type, record_id, organization_id, engagement_id, created_at)
-                        VALUES (:rtype, :rid, :org_id, NULL, :ts)
+                            (record_type, record_id, organization_id, engagement_id, created_at,
+                             owner_user_id)
+                        VALUES (:rtype, :rid, :org_id, NULL, :ts, :owner)
                         """
                     ),
-                    {"rtype": rtype, "rid": rid, "org_id": oid, "ts": now},
+                    {"rtype": rtype, "rid": rid, "org_id": oid, "ts": now, "owner": owner_id},
                 )
 
             # Prove through the admin connection that Organization B's data exists.
@@ -1054,21 +1069,34 @@ def test_postgres_startup_cleanup_operates_under_rls(tmp_path: Path) -> None:
                     conn.execute(
                         text(
                             """
-                            INSERT INTO public.records (record_type, record_id, payload)
-                            VALUES (:rtype, :rid, CAST(:payload AS json))
+                            INSERT INTO public.records
+                                (record_type, record_id, payload, owner_user_id)
+                            VALUES (:rtype, :rid, CAST(:payload AS json), :owner)
                             """
                         ),
-                        {"rtype": rtype, "rid": rid, "payload": json.dumps(payload)},
+                        {
+                            "rtype": rtype,
+                            "rid": rid,
+                            "payload": json.dumps(payload),
+                            "owner": fx.user_a_id,
+                        },
                     )
                     conn.execute(
                         text(
                             """
                             INSERT INTO public.record_ownership
-                                (record_type, record_id, organization_id, engagement_id, created_at)
-                            VALUES (:rtype, :rid, :org_id, NULL, :ts)
+                                (record_type, record_id, organization_id, engagement_id, created_at,
+                                 owner_user_id)
+                            VALUES (:rtype, :rid, :org_id, NULL, :ts, :owner)
                             """
                         ),
-                        {"rtype": rtype, "rid": rid, "org_id": fx.org_a_id, "ts": now},
+                        {
+                            "rtype": rtype,
+                            "rid": rid,
+                            "org_id": fx.org_a_id,
+                            "ts": now,
+                            "owner": fx.user_a_id,
+                        },
                     )
         finally:
             admin_engine.dispose()
