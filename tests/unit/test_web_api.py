@@ -963,7 +963,9 @@ def test_signup_creates_hashed_operator_and_allows_login(tmp_path):
     assert "a-strong-synthetic-password" not in stored
     assert '"password_hash":"$argon2id$' in stored
     assert response.json()["email"] == "new.operator@example.test"
-    assert client.get("/api/auth/session").status_code == 200
+    session_status = client.get("/api/auth/session")
+    assert session_status.status_code == 200
+    assert session_status.json()["authenticated"] is True
     client.post(
         "/api/auth/logout",
         headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": response.json()["csrf_token"]},
@@ -974,6 +976,7 @@ def test_signup_creates_hashed_operator_and_allows_login(tmp_path):
         headers={"Origin": "http://127.0.0.1"},
     )
     assert login.status_code == 200
+    assert client.get("/api/auth/session").json()["authenticated"] is True
 
 
 def test_signup_rejects_duplicate_weak_and_invalid_payload(tmp_path):

@@ -1499,7 +1499,7 @@ def create_app(
             path.startswith("/api/")
             and has_matching_api_route
             and not unsupported_version_alias
-            and not public_route
+            and (not public_route or path == "/api/auth/session")
         )
         metrics = RequestMetrics()
         metrics_token = set_current_request_metrics(metrics)

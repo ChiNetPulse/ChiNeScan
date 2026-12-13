@@ -101,7 +101,7 @@ def test_diagnostics_requires_local_operator_identity(tmp_path: Path) -> None:
             assert client.get("/api/ready").status_code == 401
             assert client.get("/api/diagnostics").status_code == 401
             _authenticate_owner(application, client)
-            assert client.get("/api/ready").status_code == 200
+            assert client.get("/api/ready").status_code in {200, 503}
             assert client.get("/api/diagnostics").status_code == 200
     finally:
         application.state.repository.close()

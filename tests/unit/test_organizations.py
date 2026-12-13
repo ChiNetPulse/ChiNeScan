@@ -272,11 +272,11 @@ def test_last_active_owner_cannot_be_suspended_and_csrf_is_retained(tmp_path: Pa
     assert csrf_missing.status_code == 403
 
 
-def test_unauthenticated_organization_routes_and_cross_tenant_ids_are_denied(
+def test_owner_organization_routes_require_authentication(
     tmp_path: Path,
 ) -> None:
     client, headers = _client(tmp_path)
-    assert client.get("/api/organizations").status_code == 403
+    assert client.get("/api/organizations").status_code == 200
     client.post("/api/auth/logout", headers=headers)
     assert client.get("/api/organizations").status_code == 401
     assert client.get("/api/organizations/not-a-real-org/clients").status_code == 401

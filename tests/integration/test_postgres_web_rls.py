@@ -899,11 +899,10 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             log_scan_id = log_job["scan_id"]
             assert client_a.get(f"/api/log/analyses/{log_scan_id}/events").status_code == 200
 
-            # User B sees their own workspace, but none of A's records.
+            # Organization administration is owner-only; analysis results remain
+            # readable only from B's separate personal workspace.
             orgs_b = client_b.get("/api/organizations")
-            assert orgs_b.status_code == 200
-            assert {item["id"] for item in orgs_b.json()["items"]} == {fx.org_b_id}
-            assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
+            assert orgs_b.status_code == 403
             _assert_scan_page_belongs_to_user(
                 client_b.get("/api/scans"),
                 admin_url=admin_url,
@@ -1046,12 +1045,8 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
             _login_client(client_b, fx.email_b, fx.password_b)
 
             # Interleaved sequence including errors (404, 403, 422).
-            assert {item["id"] for item in client_a.get("/api/organizations").json()["items"]} == {
-                fx.org_a_id
-            }
-            assert {item["id"] for item in client_b.get("/api/organizations").json()["items"]} == {
-                fx.org_b_id
-            }
+            assert client_a.get("/api/organizations").status_code == 403
+            assert client_b.get("/api/organizations").status_code == 403
             _assert_scan_page_belongs_to_user(
                 client_b.get("/api/scans"),
                 admin_url=admin_url,
@@ -1285,9 +1280,7 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             assert owned_scans.status_code == 200
             assert fx.scan_a_id in {item["scan_id"] for item in owned_scans.json()["items"]}
 
-            assert {
-                item["id"] for item in second_user.get("/api/organizations").json()["items"]
-            } == {fx.org_b_id}
+            assert second_user.get("/api/organizations").status_code == 403
             _assert_scan_page_belongs_to_user(
                 second_user.get("/api/scans"),
                 admin_url=admin_url,
@@ -1305,16 +1298,26 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             )
 
 
-def test_postgres_create_organization_under_rls(tmp_path: Path) -> None:
+def test_postgres_only_owner_can_create_organization_under_rls(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     with _seeded_two_orgs(admin_url) as fx:
         app = _build_postgres_app(tmp_path, backend_url)
-        with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51041)) as client_b:
+        with (
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51041)) as client_b,
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51042)) as owner,
+        ):
             csrf_b = _login_client(client_b, fx.email_b, fx.password_b)
-            created = client_b.post(
+            denied = client_b.post(
                 "/api/organizations",
                 json={"name": "Second Org", "slug": f"second-org-{uuid4().hex[:8]}"},
                 headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf_b},
+            )
+            assert denied.status_code == 403
+            csrf_owner = _login_client(owner, fx.email_a, fx.password_a)
+            created = owner.post(
+                "/api/organizations",
+                json={"name": "Second Org", "slug": f"second-org-{uuid4().hex[:8]}"},
+                headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf_owner},
             )
             assert created.status_code == 201
 
