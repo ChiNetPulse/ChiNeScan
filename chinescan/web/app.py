@@ -184,6 +184,7 @@ from chinescan.web.phase6_api import create_phase6_router
 from chinescan.web.rate_limit import InProcessRateLimiter
 from chinescan.web.repository_execution_api import create_repository_router
 from chinescan.web.request_auth import RequestAuthorizationCache
+from chinescan.web.route_policy import route_policy
 from chinescan.web.ssl_analyzer_api import create_ssl_analyzer_router
 from chinescan.web.website_auditor_api import create_website_auditor_router
 
@@ -252,6 +253,11 @@ class TotpCodeRequest(BaseModel):
 class AccountStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["active", "disabled", "revoked", "suspended"]
+
+
+class PlatformRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    platform_role: Literal["user", "partner"]
 
 
 class SignupRequest(BaseModel):
@@ -1465,59 +1471,35 @@ def create_app(
             }
             or path.startswith("/api/auth/users/")
         )
-        public_auth_api = path in {
-            "/api/auth/login",
-            "/api/auth/signup",
-            "/api/auth/forgot-password",
-            "/api/auth/reset-password",
-            "/api/auth/invitations/accept",
-        } or (path == "/api/auth/first-superuser/setup" and request.method == "POST")
         unsupported_version_alias = path.startswith("/api/v") and not path.startswith("/api/v1/")
-        organization_member_resource = path in {
-            "/api/scans",
-            "/api/cases",
-            "/api/findings",
-            "/api/reports",
-        } or any(
-            path.startswith(prefix)
-            for prefix in ("/api/scans/", "/api/cases/", "/api/findings/", "/api/reports/")
+        matched_route = next(
+            (
+                route
+                for route in application.router.routes
+                if getattr(route, "name", None) != "frontend"
+                and route.matches(request.scope)[0] is not Match.NONE
+            ),
+            None,
         )
-        operator_only_prefixes = (
-            "/api/projects",
-            "/api/code",
-            "/api/log",
-            "/api/malware",
-            "/api/nmap",
-            "/api/chain",
-            "/api/alerts",
-            "/api/dashboard",
-            "/api/github",
-            "/api/fs",
-            "/api/organization-migration-report",
-            "/api/organization-bootstrap-report",
+        has_matching_api_route = matched_route is not None
+        matched_route_path = getattr(matched_route, "path", None)
+        policy = (
+            route_policy(request.method, matched_route_path)
+            if isinstance(matched_route_path, str) and matched_route_path.startswith("/api/")
+            else None
         )
-        authorization_kind = (
-            "identity"
-            if identity_api
-            else "organization"
-            if organization_api
-            else "member"
-            if organization_member_resource
-            else "operator"
-            if path.startswith(operator_only_prefixes)
-            else "local"
-        )
-        has_matching_api_route = any(
-            getattr(route, "name", None) != "frontend"
-            and route.matches(request.scope)[0] is not Match.NONE
-            for route in application.router.routes
-        )
+        if path.startswith("/api/") and has_matching_api_route and policy is None:
+            denied = JSONResponse(status_code=403, content={"detail": "Route is not authorized."})
+            denied.headers["X-Request-ID"] = request_id
+            denied.headers["X-API-Version"] = "1"
+            return denied
+        public_route = policy is not None and policy.allowed_roles is None
+        authorization_kind = policy.classification if policy else "unmatched"
         requires_middleware_session = (
             path.startswith("/api/")
             and has_matching_api_route
-            and path != "/api/health"
             and not unsupported_version_alias
-            and not public_auth_api
+            and not public_route
         )
         metrics = RequestMetrics()
         metrics_token = set_current_request_metrics(metrics)
@@ -1544,9 +1526,11 @@ def create_app(
         organization_checked = (
             path.startswith("/api/")
             and has_matching_api_route
-            and path != "/api/health"
             and not unsupported_version_alias
-            and not (organization_api or identity_api or public_auth_api)
+            and not (organization_api or identity_api or public_route)
+        )
+        platform_role = (
+            cached_authorization.platform_role if cached_authorization is not None else None
         )
         if session is not None and session.user_id and cached_authorization is None:
             authorization_started = time.monotonic()
@@ -1563,6 +1547,7 @@ def create_app(
                     )
             if organization_checked:
                 request_authorization = persistent_user
+            platform_role = persistent_user.get("platform_role") if persistent_user else None
             if not persistent_user or not secrets.compare_digest(
                 persistent_user["auth_epoch"], session.auth_epoch
             ):
@@ -1573,6 +1558,31 @@ def create_app(
                     time.monotonic() - authorization_started
                 ) * 1000
         request.state.authenticated_session = session
+        request.state.platform_role = platform_role
+        if (
+            path.startswith("/api/")
+            and has_matching_api_route
+            and not unsupported_version_alias
+            and policy is not None
+            and policy.allowed_roles is not None
+        ):
+            if session is None or not session.user_id:
+                denied = JSONResponse(
+                    status_code=401, content={"detail": "Authentication required."}
+                )
+                denied.headers["X-Request-ID"] = request_id
+                denied.headers["X-API-Version"] = "1"
+                reset_current_request_metrics(metrics_token)
+                return denied
+            if platform_role not in policy.allowed_roles:
+                denied = JSONResponse(
+                    status_code=403,
+                    content={"detail": "Platform role does not allow this action."},
+                )
+                denied.headers["X-Request-ID"] = request_id
+                denied.headers["X-API-Version"] = "1"
+                reset_current_request_metrics(metrics_token)
+                return denied
         identity_scope = (
             repository.identity_context(session.user_id)
             if session is not None and session.user_id
@@ -1602,32 +1612,12 @@ def create_app(
             elif (
                 path.startswith("/api/")
                 and has_matching_api_route
-                and path != "/api/health"
                 and not unsupported_version_alias
-                and not (organization_api or identity_api or public_auth_api)
+                and not (organization_api or identity_api or public_route)
             ):
-                if session is None:
+                if session is None or not session.user_id:
                     denied = JSONResponse(
                         status_code=401, content={"detail": "Authentication required."}
-                    )
-                    denied.headers["X-Request-ID"] = request_id
-                    denied.headers["X-API-Version"] = "1"
-                    reset_current_request_metrics(metrics_token)
-                    return denied
-                if not session.user_id:
-                    denied = JSONResponse(
-                        status_code=401, content={"detail": "Authentication required."}
-                    )
-                    denied.headers["X-Request-ID"] = request_id
-                    denied.headers["X-API-Version"] = "1"
-                    reset_current_request_metrics(metrics_token)
-                    return denied
-                if not organization_member_resource and (
-                    not organization_service.operator_user_id
-                    or session.user_id != organization_service.operator_user_id
-                ):
-                    denied = JSONResponse(
-                        status_code=403, content={"detail": "Local operator access required."}
                     )
                     denied.headers["X-Request-ID"] = request_id
                     denied.headers["X-API-Version"] = "1"
@@ -1650,41 +1640,14 @@ def create_app(
                     denied.headers["X-API-Version"] = "1"
                     reset_current_request_metrics(metrics_token)
                     return denied
-                if path.startswith(operator_only_prefixes):
-                    personal_id = request_authorization.get("personal_organization_id")
-                    if not personal_id or organization_id != personal_id:
-                        denied = JSONResponse(
-                            status_code=404, content={"detail": "Resource not found."}
-                        )
-                        denied.headers["X-Request-ID"] = request_id
-                        denied.headers["X-API-Version"] = "1"
-                        reset_current_request_metrics(metrics_token)
-                        return denied
                 request.state.organization_id = organization_id
-                organization_scoped_resource = organization_member_resource or path.startswith(
-                    operator_only_prefixes
+                authorization_cache.put(
+                    cache_key,
+                    session,
+                    organization_id,
+                    session.user_id,
+                    str(platform_role),
                 )
-                if organization_scoped_resource:
-                    membership_role = request_authorization.get("membership_role")
-                    if request.method in {
-                        "POST",
-                        "PUT",
-                        "PATCH",
-                        "DELETE",
-                    } and membership_role not in {
-                        "owner",
-                        "admin",
-                        "member",
-                    }:
-                        denied = JSONResponse(
-                            status_code=403,
-                            content={"detail": "Organization role does not allow this action."},
-                        )
-                        denied.headers["X-Request-ID"] = request_id
-                        denied.headers["X-API-Version"] = "1"
-                        reset_current_request_metrics(metrics_token)
-                        return denied
-                authorization_cache.put(cache_key, session, organization_id, session.user_id)
                 with repository.authorized_request_context(
                     organization_id,
                     session.user_id,
@@ -2722,6 +2685,26 @@ def create_app(
             key: updated[key]
             for key in ("id", "email_normalized", "display_name", "status", "updated_at")
         }
+
+    @application.patch("/api/auth/users/{user_id}/role")
+    def update_user_platform_role(
+        user_id: str,
+        payload: PlatformRoleRequest,
+        session: Session = Depends(current_session),  # noqa: B008
+        _csrf: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        try:
+            updated = identity_service.set_platform_role(
+                session.user_id, user_id, payload.platform_role
+            )
+        except IdentityError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Resource not found.")
+        invalidate_user_sessions(user_id)
+        return {key: updated[key] for key in ("id", "previous_role", "platform_role", "updated_at")}
 
     @application.get("/api/overview", response_model=OverviewResponse)
     def overview(_session: Session = Depends(current_session)) -> dict[str, Any]:  # noqa: B008

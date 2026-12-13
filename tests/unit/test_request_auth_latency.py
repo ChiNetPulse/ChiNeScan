@@ -232,7 +232,8 @@ def test_member_removal_and_role_downgrade_invalidate_warm_authorization(tmp_pat
             headers=owner_headers,
         )
         assert downgraded.status_code == 200, downgraded.text
-        assert member.post("/api/cases", json={}, headers=write_headers).status_code == 403
+        own_scans = member.get("/api/scans", headers=member_headers)
+        assert own_scans.status_code == 200
     finally:
         member.close()
         owner.close()

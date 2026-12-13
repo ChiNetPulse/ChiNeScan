@@ -684,6 +684,73 @@ def test_postgres_user_without_workspace_cannot_list_scans(tmp_path: Path) -> No
             assert no_workspace.get("/api/scans").status_code in {403, 404}
 
 
+def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
+    tmp_path: Path,
+) -> None:
+    """A partner may use analysis routes but cannot read owner data or admin routes."""
+    backend_url, admin_url = _require_postgres_urls()
+    with _seeded_two_orgs(admin_url) as fx:
+        admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
+        expanded_role_check = False
+        try:
+            with admin_engine.begin() as connection:
+                connection.execute(
+                    text("ALTER TABLE public.users DROP CONSTRAINT ck_users_platform_role")
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE public.users ADD CONSTRAINT ck_users_platform_role "
+                        "CHECK (platform_role IN ('user', 'partner', 'superuser'))"
+                    )
+                )
+                expanded_role_check = True
+                connection.execute(
+                    text("UPDATE public.users SET platform_role = 'partner' WHERE id = :user_id"),
+                    {"user_id": fx.user_b_id},
+                )
+
+            app = _build_postgres_app(tmp_path, backend_url)
+            with TestClient(
+                app, base_url="http://127.0.0.1", client=("127.0.0.1", 51061)
+            ) as partner:
+                csrf = _login_client(partner, fx.email_b, fx.password_b)
+                headers = {"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf}
+                _assert_scan_page_belongs_to_user(
+                    partner.get("/api/scans"),
+                    admin_url=admin_url,
+                    user_id=fx.user_b_id,
+                    forbidden_scan_ids={fx.scan_a_id},
+                )
+                assert partner.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
+                assert partner.get("/api/nmap/profiles").status_code == 200
+                assert partner.get("/api/fs/roots").status_code == 403
+                assert partner.get("/api/diagnostics").status_code == 403
+                escalation = partner.patch(
+                    f"/api/auth/users/{fx.user_b_id}/role",
+                    json={"platform_role": "superuser"},
+                    headers=headers,
+                )
+                assert escalation.status_code == 403
+            app.state.repository.close()
+        finally:
+            if expanded_role_check:
+                with admin_engine.begin() as connection:
+                    connection.execute(
+                        text("UPDATE public.users SET platform_role = 'user' WHERE id = :user_id"),
+                        {"user_id": fx.user_b_id},
+                    )
+                    connection.execute(
+                        text("ALTER TABLE public.users DROP CONSTRAINT ck_users_platform_role")
+                    )
+                    connection.execute(
+                        text(
+                            "ALTER TABLE public.users ADD CONSTRAINT ck_users_platform_role "
+                            "CHECK (platform_role IN ('user', 'superuser'))"
+                        )
+                    )
+            admin_engine.dispose()
+
+
 def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
     tmp_path: Path,
 ) -> None:

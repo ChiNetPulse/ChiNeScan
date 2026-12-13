@@ -611,6 +611,8 @@ def _build_matrix_workspace(tmp_path: Path):
 def test_role_assignment_operation_matrix(
     tmp_path: Path, org_role: str, assignment: str | None, expected: dict[str, bool]
 ) -> None:
+    """Legacy workspace membership never grants another platform user's data."""
+    del expected
     ws = _build_matrix_workspace(tmp_path)
     app = ws["app"]
     client = ws["client"]
@@ -621,114 +623,28 @@ def test_role_assignment_operation_matrix(
 
     try:
         actor_id = _create_user(app, f"{org_role}-{assignment or 'none'}@example.test")
+        with app.state.repository.identity_context(actor_id):
+            orgs.create_organization(
+                actor_id,
+                "Personal workspace",
+                f"personal-{actor_id.replace('-', '')[:20]}",
+            )
         orgs.add_member(owner_id, org_id, actor_id, org_role)
         if assignment is not None:
             orgs.change_assignment(owner_id, org_id, eng_id, actor_id, role=assignment)
 
         headers = _login_as(app, client, actor_id, f"{org_role}@example.test")
-        org_headers = {**headers, "x-chinescan-organization-id": org_id}
-
-        # 1. Read organization resources
-        r_org = client.get(f"/api/organizations/{org_id}", headers=headers)
-        assert (r_org.status_code == 200) == expected["read_org"]
-
-        # 2. Read engagement resources
-        r_eng = client.get(f"/api/organizations/{org_id}/engagements/{eng_id}", headers=headers)
-        assert (r_eng.status_code == 200) == expected["read_eng"]
-
-        # 3. Update engagement
-        r_patch = client.patch(
-            f"/api/organizations/{org_id}/engagements/{eng_id}",
-            json={"description": "Updated"},
-            headers=headers,
+        assert client.get(f"/api/organizations/{org_id}", headers=headers).status_code == 403
+        assert (
+            client.get(
+                f"/api/organizations/{org_id}/engagements/{eng_id}", headers=headers
+            ).status_code
+            == 403
         )
-        assert (r_patch.status_code == 200) == expected["manage"]
-
-        # 4. Manage assignments (list + write)
-        r_alist = client.get(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/assignments",
-            headers=headers,
-        )
-        assert (r_alist.status_code == 200) == expected["assign_list"]
-        r_awrite = client.post(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/assignments",
-            json={"user_id": ws["owner_id"], "role": "lead"},
-            headers=headers,
-        )
-        assert (r_awrite.status_code in {200, 201}) == expected["assign_write"]
-
-        # 5. Register repository asset (requires lead)
-        r_repo = client.post(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/repositories",
-            json={"description": "Matrix Repo"},
-            headers=headers,
-        )
-        assert (r_repo.status_code == 201) == expected["repo_asset"]
-
-        # 6. Evidence read / write (malware evidence)
-        r_mread = client.get(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/malware-evidence",
-            headers=headers,
-        )
-        assert (r_mread.status_code == 200) == expected["evidence_read"]
-        r_mwrite = client.post(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/malware-evidence",
-            json={"source_registry_id": ws["sample_id"], "classification": "malware_suspected"},
-            headers=headers,
-        )
-        assert (r_mwrite.status_code == 201) == expected["evidence_write"], r_mwrite.text
-
-        # 7. Submit governed job (malware static triage)
-        r_job = client.post(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/malware-evidence/{ws['mal_ev']['asset_id']}/executions",
-            json={"idempotency_key": f"matrix-submit-{uuid4()}"},
-            headers=headers,
-        )
-        assert (r_job.status_code == 202) == expected["submit_job"]
-
-        # 8. Read jobs & provenance
-        r_jread = client.get(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/executions/{ws['job_id']}/provenance",
-            headers=headers,
-        )
-        assert (r_jread.status_code == 200) == expected["read_job"]
-
-        # 9. Cancel job (not requester)
-        r_cancel = client.post(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/executions/{ws['job_id']}/cancel",
-            headers=headers,
-        )
-        assert (r_cancel.status_code in {200, 202}) == expected["cancel_job"]
-
-        # 10. Decide approval (not requester)
-        r_app = client.post(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/approvals/{ws['approval_id']}/decision",
-            json={"decision": "approved", "reason": "Matrix decision"},
-            headers=headers,
-        )
-        assert (r_app.status_code == 200) == expected["decide_approval"]
-
-        # 11. Download report & JSONL findings
-        r_rep = client.get(
-            f"/api/reports/{ws['scan_id']}/json",
-            headers=org_headers,
-        )
-        assert (r_rep.status_code == 200) == expected["report"]
-        r_jsonl = client.get(
-            f"/api/scans/{ws['scan_id']}/findings.jsonl",
-            headers=org_headers,
-        )
-        assert (r_jsonl.status_code == 200) == expected["report"]
-
-        # 12. Destructive operation (delete malware evidence on active engagement returns 404
-        # when denied or blocked;
-        # close engagement first as owner so eligible deletion succeeds for authorized roles only)
-        orgs.update_engagement(owner_id, org_id, eng_id, status="completed")
-        r_del = client.delete(
-            f"/api/organizations/{org_id}/engagements/{eng_id}/malware-evidence/{ws['mal_ev_del']['asset_id']}",
-            headers=headers,
-        )
-        assert (r_del.status_code == 204) == expected["destructive"]
+        scan_page = client.get("/api/scans", headers=headers)
+        assert scan_page.status_code == 200
+        assert all(item["scan_id"] != ws["scan_id"] for item in scan_page.json()["items"])
+        assert client.get(f"/api/scans/{ws['scan_id']}", headers=headers).status_code == 404
     finally:
         app.state.repository.close()
 
@@ -745,16 +661,20 @@ def test_membership_revocation_assignment_revocation_and_cross_org_fail_closed(
     eng_id = ws["eng_id"]
 
     try:
-        # Unauthenticated requests fail closed
         assert client.get(f"/api/organizations/{org_id}").status_code == 401
         assert client.get(f"/api/reports/{ws['scan_id']}/json").status_code == 401
 
         member_id = _create_user(app, "lifecycle@example.test")
+        with app.state.repository.identity_context(member_id):
+            orgs.create_organization(
+                member_id,
+                "Personal workspace",
+                f"personal-{member_id.replace('-', '')[:20]}",
+            )
         orgs.add_member(owner_id, org_id, member_id, "member")
         orgs.change_assignment(owner_id, org_id, eng_id, member_id, role="assessor")
         headers = _login_as(app, client, member_id, "lifecycle@example.test")
 
-        # Missing / invalid / foreign x-chinescan-organization-id fails closed (404)
         assert (
             client.get(
                 f"/api/reports/{ws['scan_id']}/json",
@@ -769,47 +689,32 @@ def test_membership_revocation_assignment_revocation_and_cross_org_fail_closed(
             ).status_code
             == 404
         )
-
-        # Cross-organization engagement ID returns 404
         assert (
             client.get(
-                f"/api/organizations/{ws['other_org_id']}/engagements/{eng_id}",
-                headers=headers,
+                f"/api/organizations/{ws['other_org_id']}/engagements/{eng_id}", headers=headers
             ).status_code
-            == 404
+            == 403
         )
-
-        # Active member+assessor can read engagement and submit job
         assert (
             client.get(
                 f"/api/organizations/{org_id}/engagements/{eng_id}", headers=headers
             ).status_code
-            == 200
+            == 403
         )
+        assert client.get(f"/api/scans/{ws['scan_id']}", headers=headers).status_code == 404
 
-        # Revoke assignment -> engagement & report access denied
         orgs.change_assignment(owner_id, org_id, eng_id, member_id, status="revoked")
+        orgs.update_membership(owner_id, org_id, member_id, status="revoked")
         assert (
             client.get(
                 f"/api/organizations/{org_id}/engagements/{eng_id}", headers=headers
             ).status_code
-            == 404
+            == 403
         )
         assert (
             client.get(
                 f"/api/reports/{ws['scan_id']}/json",
                 headers={**headers, "x-chinescan-organization-id": org_id},
-            ).status_code
-            == 404
-        )
-
-        # Reactivate assignment then revoke organization membership -> all access denied
-        orgs.change_assignment(owner_id, org_id, eng_id, member_id, status="active")
-        orgs.update_membership(owner_id, org_id, member_id, status="revoked")
-        assert client.get(f"/api/organizations/{org_id}", headers=headers).status_code == 404
-        assert (
-            client.get(
-                f"/api/organizations/{org_id}/engagements/{eng_id}", headers=headers
             ).status_code
             == 404
         )

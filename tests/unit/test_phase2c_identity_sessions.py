@@ -288,11 +288,17 @@ def test_invitation_lifecycle_permissions_concurrency_and_account_disablement(
         inv_csrf = r_il.json()["csrf_token"]
         inv_headers = {"Origin": str(c_invited.base_url).rstrip("/"), "X-CSRF-Token": inv_csrf}
 
-        # Invited admin can invite into org_id, but NOT into second_org, nor manage user status
+        # Organization invitations are owner-only until the platform invitation flow is added.
         r_admin_inv = c_invited.post(
             f"/api/organizations/{org_id}/invitations",
             json={"email": "viewer@example.test", "role": "viewer"},
             headers=inv_headers,
+        )
+        assert r_admin_inv.status_code == 403
+        r_admin_inv = client.post(
+            f"/api/organizations/{org_id}/invitations",
+            json={"email": "viewer@example.test", "role": "viewer"},
+            headers=op_headers,
         )
         assert r_admin_inv.status_code == 201
         viewer_inv_id = r_admin_inv.json()["id"]
@@ -304,7 +310,7 @@ def test_invitation_lifecycle_permissions_concurrency_and_account_disablement(
                 json={"email": "x@example.test", "role": "viewer"},
                 headers=inv_headers,
             ).status_code
-            == 404
+            == 403
         )
         assert (
             c_invited.patch(
@@ -312,14 +318,14 @@ def test_invitation_lifecycle_permissions_concurrency_and_account_disablement(
                 json={"status": "disabled"},
                 headers=inv_headers,
             ).status_code
-            == 404
+            == 403
         )
 
-        # Revoke invitation prevents acceptance
+        # Only the owner can revoke an organization invitation.
         assert (
-            c_invited.post(
+            client.post(
                 f"/api/organizations/{org_id}/invitations/{viewer_inv_id}/revoke",
-                headers=inv_headers,
+                headers=op_headers,
             ).status_code
             == 200
         )

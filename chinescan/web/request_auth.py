@@ -14,6 +14,7 @@ class CachedAuthorization:
     organization_id: str | None
     user_id: str
     expires_at: float
+    platform_role: str = "user"
 
 
 class RequestAuthorizationCache:
@@ -44,6 +45,7 @@ class RequestAuthorizationCache:
         session: Any,
         organization_id: str | None,
         user_id: str,
+        platform_role: str = "user",
     ) -> None:
         now = self._clock()
         with self._lock:
@@ -58,6 +60,7 @@ class RequestAuthorizationCache:
                 organization_id=organization_id,
                 user_id=user_id,
                 expires_at=now + self.TTL_SECONDS,
+                platform_role=platform_role,
             )
 
     def invalidate_token_hash(self, token_hash: str) -> None:

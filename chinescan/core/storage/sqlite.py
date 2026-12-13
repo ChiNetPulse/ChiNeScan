@@ -81,7 +81,16 @@ users = Table(
     Column("auth_epoch", String(64), nullable=False),
     Column("created_at", String(40), nullable=False),
     Column("updated_at", String(40), nullable=False),
-    CheckConstraint("platform_role IN ('user', 'superuser')", name="ck_users_platform_role"),
+    CheckConstraint(
+        "platform_role IN ('user', 'partner', 'superuser')", name="ck_users_platform_role"
+    ),
+)
+Index(
+    "uq_users_single_platform_superuser",
+    users.c.platform_role,
+    unique=True,
+    sqlite_where=users.c.platform_role == "superuser",
+    postgresql_where=users.c.platform_role == "superuser",
 )
 organizations = Table(
     "organizations",
@@ -202,6 +211,7 @@ organization_audit_events = Table(
     Column("resource_type", String(40), nullable=False),
     Column("resource_id", String(36), nullable=False),
     Column("created_at", String(40), nullable=False),
+    Column("owner_user_id", String(36), nullable=False),
     ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
     ForeignKeyConstraint(["actor_user_id"], ["users.id"], ondelete="RESTRICT"),
 )
@@ -1971,7 +1981,11 @@ class SQLiteRepository(Repository):
                 revision = MigrationContext.configure(connection).get_current_revision()
             if engine.dialect.name != "sqlite":
                 config = self._alembic_config(url)
-                if revision not in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
+                if revision not in {
+                    "0017_owner_user_id",
+                    "0018_owner_defaults_removed",
+                    "0019_platform_partner_role",
+                }:
                     command.upgrade(config, "0016_phase6_governance")
             elif revision is None and tables:
                 if tables != {"records"} or not self._is_initial_records_schema(inspector):
@@ -1983,7 +1997,11 @@ class SQLiteRepository(Repository):
                 command.stamp(config, "0001_initial")
                 command.upgrade(config, "0016_phase6_governance")
             else:
-                if revision not in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
+                if revision not in {
+                    "0017_owner_user_id",
+                    "0018_owner_defaults_removed",
+                    "0019_platform_partner_role",
+                }:
                     config = self._alembic_config(url)
                     command.upgrade(config, "0016_phase6_governance")
         except StorageError:
