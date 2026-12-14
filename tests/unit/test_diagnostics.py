@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from typer.testing import CliRunner
 
 from chinescan.cli.app import app as cli_app
@@ -20,7 +21,7 @@ from chinescan.core.diagnostics import (
     build_report,
     health_report,
 )
-from chinescan.core.storage.sqlite import SQLiteRepository
+from chinescan.core.storage.sqlite import SQLiteRepository, users
 from chinescan.web import app as web_app_module
 from chinescan.web.app import create_app
 from chinescan.web.auth import create_operator
@@ -80,28 +81,28 @@ def _override_session(application: FastAPI, path: str) -> None:
     )
 
 
+def _authenticate_owner(application: FastAPI, client: TestClient) -> None:
+    owner_id = application.state.organization_service.operator_user_id
+    assert owner_id is not None
+    with application.state.repository.engine.connect() as connection:
+        email, auth_epoch = connection.execute(
+            select(users.c.email_normalized, users.c.auth_epoch).where(users.c.id == owner_id)
+        ).one()
+    token, _session = application.state.session_store.create(email, auth_epoch, user_id=owner_id)
+    client.cookies.set("chinescan_session", token)
+
+
 def test_diagnostics_requires_local_operator_identity(tmp_path: Path) -> None:
     application, _settings, _database, _credential = _app_fixture(tmp_path)
-    _override_session(application, "/api/ready")
-    _override_session(application, "/api/diagnostics")
-    for path in ("/api/ready", "/api/diagnostics"):
-        route = next(
-            item for item in application.routes if isinstance(item, APIRoute) and item.path == path
-        )
-        dependency = next(item.call for item in route.dependant.dependencies)
-        application.dependency_overrides[dependency] = lambda: Session(
-            email="other@example.test",
-            csrf_token="test-csrf-token",
-            expires_at=1_000_000_000_000.0,
-            auth_epoch="fixture-auth-epoch",
-            user_id="not-the-local-operator",
-        )
     try:
         with TestClient(
             application, base_url="http://127.0.0.1", client=("127.0.0.1", 49320)
         ) as client:
-            assert client.get("/api/ready").status_code == 404
-            assert client.get("/api/diagnostics").status_code == 404
+            assert client.get("/api/ready").status_code == 401
+            assert client.get("/api/diagnostics").status_code == 401
+            _authenticate_owner(application, client)
+            assert client.get("/api/ready").status_code in {200, 503}
+            assert client.get("/api/diagnostics").status_code == 200
     finally:
         application.state.repository.close()
 
@@ -357,6 +358,7 @@ def test_ready_healthy_returns_all_pass_and_diagnostics_matches_cli(
     with TestClient(
         application, base_url="http://127.0.0.1", client=("127.0.0.1", 49322)
     ) as client:
+        _authenticate_owner(application, client)
         ready_response = client.get("/api/ready")
         diagnostics_response = client.get("/api/diagnostics")
     cli_response = CliRunner().invoke(
@@ -464,6 +466,7 @@ def test_ready_degraded_for_invalid_allowed_root_and_missing_optional_storage(
     with TestClient(
         application, base_url="http://127.0.0.1", client=("127.0.0.1", 49323)
     ) as client:
+        _authenticate_owner(application, client)
         response = client.get("/api/ready")
 
     assert response.status_code == 200
@@ -489,9 +492,8 @@ def test_ready_fails_for_corrupt_credentials_unwritable_database_missing_dirs_an
         corrupt_app, base_url="http://127.0.0.1", client=("127.0.0.1", 49324)
     ) as client:
         corrupt_response = client.get("/api/ready")
-    # An invalid credential store cannot establish a local operator principal, even when the
-    # dependency is overridden for this readiness test.
-    assert corrupt_response.status_code == 404
+    # A corrupt credential store cannot establish an owner session.
+    assert corrupt_response.status_code == 401
     corrupt_report = build_report(
         settings=corrupt_settings,
         database_path=corrupt_database,
@@ -509,6 +511,7 @@ def test_ready_fails_for_corrupt_credentials_unwritable_database_missing_dirs_an
     with TestClient(
         missing_directories, base_url="http://127.0.0.1", client=("127.0.0.1", 49325)
     ) as client:
+        _authenticate_owner(missing_directories, client)
         directory_response = client.get("/api/ready")
     assert directory_response.status_code == 503
     assert any(
@@ -522,6 +525,7 @@ def test_ready_fails_for_corrupt_credentials_unwritable_database_missing_dirs_an
     with TestClient(
         missing_frontend, base_url="http://127.0.0.1", client=("127.0.0.1", 49326)
     ) as client:
+        _authenticate_owner(missing_frontend, client)
         frontend_response = client.get("/api/ready")
     assert frontend_response.status_code == 503
     assert any(
@@ -533,6 +537,7 @@ def test_ready_fails_for_corrupt_credentials_unwritable_database_missing_dirs_an
     _override_session(writable, "/api/ready")
     monkeypatch.setattr(diagnostics.os, "access", lambda _path, _mode: False)
     with TestClient(writable, base_url="http://127.0.0.1", client=("127.0.0.1", 49327)) as client:
+        _authenticate_owner(writable, client)
         database_response = client.get("/api/ready")
     assert database_response.status_code == 503
     assert any(
@@ -549,6 +554,7 @@ def test_diagnostics_error_ring_is_bounded_and_excludes_request_data(tmp_path: P
     with TestClient(
         application, base_url="http://127.0.0.1", client=("127.0.0.1", 49328)
     ) as client:
+        _authenticate_owner(application, client)
         for index in range(60):
             client.get(f"/api/not-a-route?token={canary}&request={index}")
         client.post(
@@ -582,6 +588,7 @@ def test_diagnostics_rate_limit_host_and_origin_guards(tmp_path: Path, monkeypat
     with TestClient(
         application, base_url="http://127.0.0.1", client=("127.0.0.1", 49329)
     ) as client:
+        _authenticate_owner(application, client)
         assert client.get("/api/health", headers={"Host": "outside.invalid"}).status_code == 400
         assert client.post("/api/auth/logout").status_code == 403
         responses = [client.get("/api/diagnostics") for _ in range(13)]
@@ -754,6 +761,7 @@ def test_canary_does_not_appear_in_api_or_cli_outputs_or_errors(
     with TestClient(
         application, base_url="http://127.0.0.1", client=("127.0.0.1", 49330)
     ) as client:
+        _authenticate_owner(application, client)
         health = client.get("/api/health")
         ready = client.get("/api/ready")
         diagnostic = client.get("/api/diagnostics")

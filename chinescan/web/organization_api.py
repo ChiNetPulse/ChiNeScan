@@ -110,7 +110,14 @@ def create_organization_router(
             raise HTTPException(status_code=403, detail="Account unavailable.")
         return {
             key: user[key]
-            for key in ("id", "email_normalized", "display_name", "status", "created_at")
+            for key in (
+                "id",
+                "email_normalized",
+                "display_name",
+                "status",
+                "created_at",
+                "platform_role",
+            )
         }
 
     @router.get("/organizations")

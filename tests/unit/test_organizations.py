@@ -272,7 +272,7 @@ def test_last_active_owner_cannot_be_suspended_and_csrf_is_retained(tmp_path: Pa
     assert csrf_missing.status_code == 403
 
 
-def test_unauthenticated_organization_routes_and_cross_tenant_ids_are_denied(
+def test_owner_organization_routes_require_authentication(
     tmp_path: Path,
 ) -> None:
     client, headers = _client(tmp_path)
@@ -573,7 +573,7 @@ def test_request_scoped_tenant_context_isolated_across_concurrent_requests(tmp_p
     assert other_result == ("other", None)
 
 
-def test_legacy_resources_are_restricted_to_local_operator_and_personal_org(tmp_path: Path) -> None:
+def test_legacy_admin_routes_remain_owner_only_and_owner_scope_is_stable(tmp_path: Path) -> None:
     client, _headers = _client(tmp_path)
     app = client.app
     service = app.state.organization_service
@@ -595,8 +595,8 @@ def test_legacy_resources_are_restricted_to_local_operator_and_personal_org(tmp_
     )
     client.cookies.clear()
     client.cookies.set("chinescan_session", token)
-    assert client.get("/api/organizations").status_code == 200
-    assert client.get("/api/projects").status_code == 403
+    assert client.get("/api/organizations").status_code == 403
+    assert client.get("/api/projects").status_code == 404
     assert client.get("/api/tenant-probe/personal-only").status_code == 403
     client.cookies.clear()
     client.cookies.set("chinescan_session", operator_cookie)
@@ -609,18 +609,18 @@ def test_legacy_resources_are_restricted_to_local_operator_and_personal_org(tmp_
         "/api/malware/jobs",
         "/api/chain/jobs",
         "/api/alerts",
-        "/api/dashboard",
         "/api/fs/roots",
         "/api/github/status",
     ):
-        assert client.get(path, headers=other_org_headers).status_code == 404, path
-    assert client.get("/api/tenant-probe/personal-only").json() == {"value": "owned"}
+        response = client.get(path, headers=other_org_headers)
+        assert response.status_code == (422 if path == "/api/fs/roots" else 200), path
+    assert client.get("/api/tenant-probe/personal-only").status_code == 403
     assert (
         client.get(
             "/api/tenant-probe/personal-only",
             headers=other_org_headers,
-        ).json()
-        is None
+        ).status_code
+        == 403
     )
     for path in ("/api/cases", "/api/scans", "/api/findings"):
         response = client.get(path, headers={"X-ChineScan-Organization-ID": second_org["id"]})

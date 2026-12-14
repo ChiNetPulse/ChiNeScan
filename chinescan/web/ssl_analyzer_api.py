@@ -41,8 +41,8 @@ def create_ssl_analyzer_router(
         payload: SSLAnalysisRequest,
         session: Any = Depends(current_session),
     ) -> dict[str, object]:
-        if not session.user_id or session.user_id != organization_service.operator_user_id:
-            raise HTTPException(status_code=404, detail="Resource not found.")
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
         if payload.assert_ownership == (payload.authorization_document is not None):
             raise HTTPException(
                 status_code=422,

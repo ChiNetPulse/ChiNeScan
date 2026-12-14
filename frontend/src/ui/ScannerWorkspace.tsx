@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { api, UnauthorizedError } from '../api';
 import type { NmapScanResult } from '../types';
 
-type Props = { onUnauthorized: () => void };
+type Props = { onUnauthorized: () => void; isOwner?: boolean };
 type Profile = { name: string; description: string; max_ports: number };
 
-export function ScannerWorkspace({ onUnauthorized }: Props) {
+export function ScannerWorkspace({ onUnauthorized, isOwner = false }: Props) {
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.nmapStatus>> | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [target, setTarget] = useState('');
@@ -18,7 +18,7 @@ export function ScannerWorkspace({ onUnauthorized }: Props) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.nmapStatus(), api.nmapProfiles()]).then(([readiness, profileList]) => {
+    Promise.all([isOwner ? api.nmapStatus() : Promise.resolve(null), api.nmapProfiles()]).then(([readiness, profileList]) => {
       if (!active) return;
       setStatus(readiness);
       setProfiles(profileList.profiles);
@@ -28,7 +28,7 @@ export function ScannerWorkspace({ onUnauthorized }: Props) {
       else if (active) setError(reason instanceof Error ? reason.message : 'Nmap readiness is unavailable.');
     });
     return () => { active = false; };
-  }, [onUnauthorized]);
+  }, [onUnauthorized, isOwner]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,10 +46,11 @@ export function ScannerWorkspace({ onUnauthorized }: Props) {
     } finally { setBusy(false); }
   }
 
-  const canRun = Boolean(status?.enabled && status.configuration_ready);
+  const canRun = isOwner ? Boolean(status?.enabled && status.configuration_ready) : profiles.length > 0;
   return <section className="panel" aria-label="Network Scanner">
     <div className="panel-heading"><div><h2>Network Scanner</h2><p>Run a bounded Nmap profile against an explicitly authorized public IP or CIDR target.</p></div></div>
     {status && <article className="panel-card" aria-label="Nmap readiness"><h3>Nmap readiness</h3><p>{!status.enabled ? 'Disabled by administrator' : canRun ? 'Ready' : 'Enabled but blocked'}</p>{!canRun && status.readiness_reasons.length > 0 && <ul>{status.readiness_reasons.map((reason) => <li key={reason}><code>{reason}</code></li>)}</ul>}</article>}
+    {!isOwner && <p role="status">Scanner readiness is controlled by the owner. The server checks enabled state, target authorization, and execution safeguards before each scan.</p>}
     {error && <div role="alert" className="alert-error">{error}</div>}
     {canRun && <form className="panel-card" onSubmit={(event) => void submit(event)}>
       <label htmlFor="nmap-target">Authorized public IP or CIDR</label><input id="nmap-target" required maxLength={2048} value={target} onChange={(event) => { setTarget(event.target.value); setConfirmed(false); }} placeholder="203.0.113.10" />

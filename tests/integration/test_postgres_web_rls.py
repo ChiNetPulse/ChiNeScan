@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -67,6 +68,7 @@ class TwoOrgFixture:
     viewer_b_id: str
     email_viewer_b: str
     password_viewer_b: str
+    viewer_org_id: str
     inactive_b_id: str
     email_inactive_b: str
     password_inactive_b: str
@@ -100,6 +102,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
     user_b_id = str(uuid4())
     email_b = f"owner-b-{suffix}@example.test"
     viewer_b_id = str(uuid4())
+    viewer_org_id = str(uuid4())
     email_viewer_b = f"viewer-b-{suffix}@example.test"
     inactive_b_id = str(uuid4())
     email_inactive_b = f"inactive-b-{suffix}@example.test"
@@ -288,6 +291,33 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                         "ts": now,
                     },
                 )
+
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.organizations
+                        (id, name, slug, status, owner_user_id, created_at, updated_at)
+                    VALUES (:id, 'Viewer B Personal Workspace', :slug, 'active', :owner, :ts, :ts)
+                    """
+                ),
+                {
+                    "id": viewer_org_id,
+                    "slug": f"personal-{viewer_b_id.replace('-', '')[:20]}",
+                    "owner": viewer_b_id,
+                    "ts": now,
+                },
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.organization_memberships
+                        (id, organization_id, user_id, role, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :org_id, :uid, 'owner', 'active', :ts, :ts, :uid)
+                    """
+                ),
+                {"id": str(uuid4()), "org_id": viewer_org_id, "uid": viewer_b_id, "ts": now},
+            )
 
             conn.execute(
                 text(
@@ -501,6 +531,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
             viewer_b_id=viewer_b_id,
             email_viewer_b=email_viewer_b,
             password_viewer_b=_PASSWORD_VIEWER,
+            viewer_org_id=viewer_org_id,
             inactive_b_id=inactive_b_id,
             email_inactive_b=email_inactive_b,
             password_inactive_b=_PASSWORD_INACTIVE,
@@ -560,6 +591,14 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
             conn.execute(
                 text("DELETE FROM public.clients WHERE id IN (:ca, :cb)"),
                 {"ca": client_a_id, "cb": client_b_id},
+            )
+            conn.execute(
+                text("DELETE FROM public.organization_memberships WHERE organization_id = :oid"),
+                {"oid": viewer_org_id},
+            )
+            conn.execute(
+                text("DELETE FROM public.organizations WHERE id = :oid"),
+                {"oid": viewer_org_id},
             )
             conn.execute(
                 text(
@@ -682,6 +721,180 @@ def test_postgres_user_without_workspace_cannot_list_scans(tmp_path: Path) -> No
         ) as no_workspace:
             _login_client(no_workspace, fx.no_workspace_email, fx.no_workspace_password)
             assert no_workspace.get("/api/scans").status_code in {403, 404}
+
+
+def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partner may use analysis routes but cannot read owner data or admin routes."""
+    backend_url, admin_url = _require_postgres_urls()
+    with _seeded_two_orgs(admin_url) as fx:
+        admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
+        expanded_role_check = False
+        try:
+            with admin_engine.begin() as connection:
+                connection.execute(
+                    text("ALTER TABLE public.users DROP CONSTRAINT ck_users_platform_role")
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE public.users ADD CONSTRAINT ck_users_platform_role "
+                        "CHECK (platform_role IN ('user', 'partner', 'superuser'))"
+                    )
+                )
+                expanded_role_check = True
+                connection.execute(
+                    text("UPDATE public.users SET platform_role = 'partner' WHERE id = :user_id"),
+                    {"user_id": fx.user_b_id},
+                )
+
+            app = _build_postgres_app(tmp_path, backend_url)
+            from chinescan.web.website_auditor_api import WebsiteAuditService
+
+            monkeypatch.setattr(
+                WebsiteAuditService,
+                "audit",
+                lambda _self, _target, _grant: SimpleNamespace(
+                    summary=lambda: {"target": "example.test", "status": "complete"}
+                ),
+            )
+            with TestClient(
+                app, base_url="http://127.0.0.1", client=("127.0.0.1", 51061)
+            ) as partner:
+                csrf = _login_client(partner, fx.email_b, fx.password_b)
+                partner_session_token = partner.cookies.get("chinescan_session")
+                headers = {"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf}
+                _assert_scan_page_belongs_to_user(
+                    partner.get("/api/scans"),
+                    admin_url=admin_url,
+                    user_id=fx.user_b_id,
+                    forbidden_scan_ids={fx.scan_a_id},
+                )
+                assert partner.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
+                assert partner.get("/api/nmap/profiles").status_code == 200
+                assert partner.get("/api/fs/roots").status_code == 403
+                assert partner.get("/api/diagnostics").status_code == 403
+                assert partner.get("/api/integrations/artex/status").status_code == 403
+                assert partner.get("/api/github/status").status_code == 403
+                assert partner.get("/api/auth/users").status_code == 403
+                assert partner.get("/api/organizations").status_code == 403
+                assert (
+                    partner.post(
+                        "/api/projects/approve-folder", json={}, headers=headers
+                    ).status_code
+                    == 403
+                )
+                assert partner.get("/api/code/projects").status_code == 200
+                own_export = partner.get(f"/api/reports/{fx.scan_b_id}/json")
+                assert own_export.status_code == 200, own_export.text
+                assert partner.get(f"/api/reports/{fx.scan_a_id}/json").status_code == 404
+                assert (
+                    partner.delete(f"/api/scans/{fx.scan_a_id}", headers=headers).status_code == 404
+                )
+                own_delete_id = f"partner-delete-{uuid4().hex}"
+                with app.state.repository.worker_identity_context(fx.user_b_id, fx.org_b_id):
+                    app.state.repository.save(
+                        "scan",
+                        own_delete_id,
+                        {
+                            "scan_id": own_delete_id,
+                            "target_id": "synthetic-target",
+                            "scanner": "integration-test",
+                            "started_at": datetime.now(UTC).isoformat(),
+                            "status": "complete",
+                            "finding_ids": [],
+                        },
+                    )
+                own_delete = partner.delete(f"/api/scans/{own_delete_id}", headers=headers)
+                assert own_delete.status_code == 204, own_delete.text
+                assert partner.get(f"/api/scans/{own_delete_id}").status_code == 404
+                website = partner.post(
+                    "/api/website-auditor/scans",
+                    json={
+                        "target": "example.test",
+                        "operator": "CI partner",
+                        "assert_ownership": True,
+                    },
+                    headers=headers,
+                )
+                assert website.status_code == 201, website.text
+                escalation = partner.patch(
+                    f"/api/auth/users/{fx.user_b_id}/role",
+                    json={"platform_role": "superuser"},
+                    headers={**headers, "X-Platform-Role": "superuser"},
+                )
+                assert escalation.status_code == 403
+                assert (
+                    partner.get(
+                        "/api/auth/me", headers={**headers, "X-Platform-Role": "superuser"}
+                    ).json()["platform_role"]
+                    == "partner"
+                )
+
+            with TestClient(
+                app, base_url="http://127.0.0.1", client=("127.0.0.1", 51062)
+            ) as public_user:
+                user_csrf = _login_client(public_user, fx.email_viewer_b, fx.password_viewer_b)
+                user_headers = {
+                    "Origin": "http://127.0.0.1",
+                    "X-CSRF-Token": user_csrf,
+                    "X-Platform-Role": "superuser",
+                    "X-Chinescan-Organization-ID": fx.viewer_org_id,
+                }
+                assert (
+                    public_user.get("/api/code/projects", headers=user_headers).status_code == 200
+                )
+                for path, method in (
+                    ("/api/log/jobs", "GET"),
+                    ("/api/malware/capability", "GET"),
+                    ("/api/chain/jobs", "GET"),
+                    ("/api/nmap/profiles", "GET"),
+                    ("/api/nuclei/scans", "GET"),
+                    ("/api/ssl-analyzer/scans", "POST"),
+                    ("/api/website-auditor/scans", "POST"),
+                    ("/api/github/previews", "POST"),
+                ):
+                    response = public_user.request(
+                        method, path, json={} if method == "POST" else None, headers=user_headers
+                    )
+                    assert response.status_code == 403, (
+                        method,
+                        path,
+                        response.status_code,
+                        response.text,
+                    )
+
+            with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51063)) as owner:
+                owner_csrf = _login_client(owner, fx.email_a, fx.password_a)
+                demoted = owner.patch(
+                    f"/api/auth/users/{fx.user_b_id}/role",
+                    json={"platform_role": "user"},
+                    headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": owner_csrf},
+                )
+                assert demoted.status_code == 200, demoted.text
+                with TestClient(
+                    app, base_url="http://127.0.0.1", client=("127.0.0.1", 51064)
+                ) as demoted_partner:
+                    demoted_partner.cookies.set("chinescan_session", partner_session_token)
+                    assert demoted_partner.get("/api/auth/me").status_code == 401
+            app.state.repository.close()
+        finally:
+            if expanded_role_check:
+                with admin_engine.begin() as connection:
+                    connection.execute(
+                        text("UPDATE public.users SET platform_role = 'user' WHERE id = :user_id"),
+                        {"user_id": fx.user_b_id},
+                    )
+                    connection.execute(
+                        text("ALTER TABLE public.users DROP CONSTRAINT ck_users_platform_role")
+                    )
+                    connection.execute(
+                        text(
+                            "ALTER TABLE public.users ADD CONSTRAINT ck_users_platform_role "
+                            "CHECK (platform_role IN ('user', 'superuser'))"
+                        )
+                    )
+            admin_engine.dispose()
 
 
 def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
@@ -832,11 +1045,10 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             log_scan_id = log_job["scan_id"]
             assert client_a.get(f"/api/log/analyses/{log_scan_id}/events").status_code == 200
 
-            # User B sees their own workspace, but none of A's records.
+            # Organization administration is owner-only; analysis results remain
+            # readable only from B's separate personal workspace.
             orgs_b = client_b.get("/api/organizations")
-            assert orgs_b.status_code == 200
-            assert {item["id"] for item in orgs_b.json()["items"]} == {fx.org_b_id}
-            assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
+            assert orgs_b.status_code == 403
             _assert_scan_page_belongs_to_user(
                 client_b.get("/api/scans"),
                 admin_url=admin_url,
@@ -897,11 +1109,11 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
             forged_a = {"X-ChiNeScan-Organization-Id": fx.org_a_id}
             assert client_b.get("/api/scans", headers=forged_a).status_code == 404
             assert client_b.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
-            assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
+            assert client_b.get(f"/api/organizations/{fx.org_a_id}").status_code == 403
 
             # Inactive membership denied.
-            assert client_inactive.get("/api/organizations").json()["items"] == []
-            assert client_inactive.get(f"/api/organizations/{fx.org_b_id}").status_code == 404
+            assert client_inactive.get("/api/organizations").status_code == 403
+            assert client_inactive.get(f"/api/organizations/{fx.org_b_id}").status_code == 403
             assert client_inactive.get("/api/scans", headers=forged_b).status_code == 404
             assert (
                 client_inactive.post(
@@ -914,7 +1126,7 @@ def test_postgres_http_main_flow_upload_assessment_log_and_cross_org_isolation(
 
             # A different non-owner account cannot read or write owner data,
             # regardless of its former viewer membership or a forged org header.
-            assert client_viewer.get(f"/api/organizations/{fx.org_a_id}").status_code == 404
+            assert client_viewer.get(f"/api/organizations/{fx.org_a_id}").status_code == 403
             assert client_viewer.get("/api/scans", headers=forged_a).status_code == 404
             assert (
                 client_viewer.post(
@@ -979,12 +1191,10 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
             _login_client(client_b, fx.email_b, fx.password_b)
 
             # Interleaved sequence including errors (404, 403, 422).
-            assert {item["id"] for item in client_a.get("/api/organizations").json()["items"]} == {
-                fx.org_a_id
-            }
-            assert {item["id"] for item in client_b.get("/api/organizations").json()["items"]} == {
-                fx.org_b_id
-            }
+            owner_orgs = client_a.get("/api/organizations")
+            assert owner_orgs.status_code == 200
+            assert {item["id"] for item in owner_orgs.json()["items"]} == {fx.org_a_id}
+            assert client_b.get("/api/organizations").status_code == 403
             _assert_scan_page_belongs_to_user(
                 client_b.get("/api/scans"),
                 admin_url=admin_url,
@@ -1029,8 +1239,7 @@ def test_postgres_concurrent_and_interleaved_requests_never_leak_identity(tmp_pa
                 if iteration % 2 == 0:
                     assert client_b.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
                 orgs = client_b.get("/api/organizations")
-                assert orgs.status_code == 200
-                assert {item["id"] for item in orgs.json()["items"]} == {fx.org_b_id}
+                assert orgs.status_code == 403
                 _assert_scan_page_belongs_to_user(
                     client_b.get("/api/scans"),
                     admin_url=admin_url,
@@ -1218,9 +1427,7 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
             assert owned_scans.status_code == 200
             assert fx.scan_a_id in {item["scan_id"] for item in owned_scans.json()["items"]}
 
-            assert {
-                item["id"] for item in second_user.get("/api/organizations").json()["items"]
-            } == {fx.org_b_id}
+            assert second_user.get("/api/organizations").status_code == 403
             _assert_scan_page_belongs_to_user(
                 second_user.get("/api/scans"),
                 admin_url=admin_url,
@@ -1234,20 +1441,30 @@ def test_postgres_member_management_works_under_rls(tmp_path: Path) -> None:
                     json={"user_id": fx.user_a_id, "role": "member"},
                     headers=headers_b,
                 ).status_code
-                == 404
+                == 403
             )
 
 
-def test_postgres_create_organization_under_rls(tmp_path: Path) -> None:
+def test_postgres_only_owner_can_create_organization_under_rls(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     with _seeded_two_orgs(admin_url) as fx:
         app = _build_postgres_app(tmp_path, backend_url)
-        with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51041)) as client_b:
+        with (
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51041)) as client_b,
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51042)) as owner,
+        ):
             csrf_b = _login_client(client_b, fx.email_b, fx.password_b)
-            created = client_b.post(
+            denied = client_b.post(
                 "/api/organizations",
                 json={"name": "Second Org", "slug": f"second-org-{uuid4().hex[:8]}"},
                 headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf_b},
+            )
+            assert denied.status_code == 403
+            csrf_owner = _login_client(owner, fx.email_a, fx.password_a)
+            created = owner.post(
+                "/api/organizations",
+                json={"name": "Second Org", "slug": f"second-org-{uuid4().hex[:8]}"},
+                headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf_owner},
             )
             assert created.status_code == 201
 

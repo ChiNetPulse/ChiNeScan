@@ -565,11 +565,10 @@ def test_quota_and_diagnostics_tenant_isolation_and_auth(tmp_path: Path) -> None
             resp_diag = client.get("/api/diagnostics/execution-resources")
             assert resp_diag.status_code == 403
 
-            # Org 1 member can read org 1 quota, but NOT org 2 quota
+            # Organization quota is owner-only; membership does not grant access.
             resp_q1 = client.get(f"/api/organizations/{o1}/engagements/{e1}/executions/quota")
-            assert resp_q1.status_code == 200
-            assert resp_q1.json()["organization_id"] == o1
+            assert resp_q1.status_code == 403
             resp_q2 = client.get(f"/api/organizations/{o2}/engagements/{e2}/executions/quota")
-            assert resp_q2.status_code == 404
+            assert resp_q2.status_code == 403
     finally:
         app.state.repository.close()

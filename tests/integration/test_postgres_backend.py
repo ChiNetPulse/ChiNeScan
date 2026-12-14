@@ -1,14 +1,18 @@
 import importlib.util
 import os
+import runpy
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from chinescan.core.organizations import OrganizationService
-from chinescan.core.storage.postgres import PostgresRepository
+from chinescan.core.storage.postgres import PostgresRepository, postgresql_driver_url
 
 
 def test_postgres_backend_connects_to_reviewed_baseline(tmp_path):
@@ -44,6 +48,62 @@ def test_postgres_backend_connects_to_reviewed_baseline(tmp_path):
             assert all(default is None and nullable == "NO" for _, default, nullable in defaults)
     finally:
         repository.close()
+
+
+def test_postgres_platform_role_migration_and_single_superuser_index():
+    """Exercise PR B's Alembic DDL on isolated PostgreSQL temporary tables."""
+    url = os.environ.get("CHINESCAN_TEST_POSTGRES_URL")
+    if not url:
+        if os.environ.get("CI"):
+            pytest.fail("CI must provide CHINESCAN_TEST_POSTGRES_URL for PostgreSQL acceptance.")
+        pytest.skip("Set CHINESCAN_TEST_POSTGRES_URL for PostgreSQL acceptance.")
+    if importlib.util.find_spec("psycopg") is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must install psycopg for PostgreSQL acceptance.")
+        pytest.skip("Install the optional postgres extra for PostgreSQL acceptance.")
+
+    engine = create_engine(postgresql_driver_url(url), pool_pre_ping=True)
+    migration_path = (
+        Path(__file__).resolve().parents[2]
+        / "migrations"
+        / "versions"
+        / "0019_platform_partner_role.py"
+    )
+    upgrade = runpy.run_path(str(migration_path))["upgrade"]
+    downgrade = runpy.run_path(str(migration_path))["downgrade"]
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TEMP TABLE users ("
+                "id text PRIMARY KEY, platform_role varchar(20) NOT NULL, "
+                "status varchar(20) NOT NULL, "
+                "CONSTRAINT ck_users_platform_role "
+                "CHECK (platform_role IN ('user', 'superuser'))) ON COMMIT DROP"
+            )
+            connection.execute(text("INSERT INTO users VALUES ('owner', 'superuser', 'active')"))
+            with Operations.context(MigrationContext.configure(connection)):
+                upgrade()
+
+            connection.execute(text("INSERT INTO users VALUES ('partner', 'partner', 'active')"))
+            with pytest.raises(IntegrityError):
+                with connection.begin_nested():
+                    connection.execute(
+                        text("INSERT INTO users VALUES ('second-owner', 'superuser', 'active')")
+                    )
+            with Operations.context(MigrationContext.configure(connection)):
+                with pytest.raises(RuntimeError, match="partner platform accounts"):
+                    downgrade()
+
+            connection.execute(text("DELETE FROM users WHERE id = 'partner'"))
+            with Operations.context(MigrationContext.configure(connection)):
+                downgrade()
+            with pytest.raises(IntegrityError):
+                with connection.begin_nested():
+                    connection.execute(
+                        text("INSERT INTO users VALUES ('late-partner', 'partner', 'active')")
+                    )
+    finally:
+        engine.dispose()
 
 
 def _acceptance_inputs() -> tuple[str, dict[str, str]] | None:

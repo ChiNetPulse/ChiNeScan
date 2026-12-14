@@ -1,0 +1,389 @@
+"""Platform-role route policy and identity isolation tests."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from fnmatch import fnmatchcase
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from alembic import command
+from alembic.migration import MigrationContext
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from sqlalchemy import insert, select, text, update
+from sqlalchemy.exc import IntegrityError
+
+from chinescan.core.models.investigation import Scan, ScanVerdict
+from chinescan.core.storage.sqlite import (
+    SQLiteRepository,
+    organization_audit_events,
+    organizations,
+    users,
+)
+from chinescan.web.app import COOKIE_NAME, create_app
+from chinescan.web.auth import create_operator
+from chinescan.web.route_policy import ROUTE_POLICY, route_policy
+
+
+def _register_user(app, role: str) -> tuple[str, str]:
+    user_id = str(uuid4())
+    email = f"{role}-{user_id[:8]}@example.test"
+    stamp = datetime.now(UTC).isoformat()
+    with app.state.repository.engine.begin() as connection:
+        connection.execute(
+            insert(users).values(
+                id=user_id,
+                email_normalized=email,
+                display_name=role,
+                status="active",
+                platform_role=role,
+                auth_epoch="synthetic-epoch",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+    with app.state.repository.identity_context(user_id):
+        organization = app.state.organization_service.create_organization(
+            user_id, "Personal workspace", f"personal-{user_id.replace('-', '')[:20]}"
+        )
+    return user_id, organization["id"]
+
+
+def _upgrade_to_platform_roles(app) -> None:
+    config = app.state.repository._alembic_config(
+        f"sqlite:///{app.state.repository.path.as_posix()}"
+    )
+    owner_id = app.state.organization_service.operator_user_id
+    assert owner_id is not None
+    with app.state.repository.identity_context(owner_id):
+        with app.state.repository.engine.begin() as connection:
+            connection.execute(text("UPDATE organizations SET name = 'ChiNeScan Administration'"))
+    command.upgrade(config, "0019_platform_partner_role")
+    app.state.repository._owner_migration_applied = True
+    app.state.repository._refresh_owner_tables()
+
+
+def _login(app, client: TestClient, user_id: str, email: str) -> dict[str, str]:
+    with app.state.repository.engine.connect() as connection:
+        auth_epoch = connection.execute(
+            select(users.c.auth_epoch).where(users.c.id == user_id)
+        ).scalar_one()
+    token, session = app.state.session_store.create(email, auth_epoch, user_id=user_id)
+    client.cookies.set(COOKIE_NAME, token)
+    return {"Origin": str(client.base_url).rstrip("/"), "X-CSRF-Token": session.csrf_token}
+
+
+def test_every_registered_api_route_has_an_explicit_policy(tmp_path: Path) -> None:
+    credential = tmp_path / "operator.json"
+    create_operator(credential, "owner@example.test", "Synthetic secure passphrase 71!")
+    app = create_app(tmp_path / "db.sqlite3", credential, serve_frontend=False)
+    _upgrade_to_platform_roles(app)
+    try:
+        expected_roles = {
+            "public": None,
+            "owner-only": frozenset({"superuser"}),
+            "partner-allowed": frozenset({"superuser", "partner"}),
+            "user-allowed": frozenset({"superuser", "partner", "user"}),
+        }
+        uncovered: list[tuple[str, str]] = []
+        conflicting_ties: list[tuple[str, str, str]] = []
+        for route in app.routes:
+            if not isinstance(route, APIRoute) or not route.path.startswith("/api/"):
+                continue
+            for method in route.methods or set():
+                policy = route_policy(method, route.path)
+                if policy is None:
+                    uncovered.append((method, route.path))
+                else:
+                    assert policy.allowed_roles == expected_roles[policy.classification]
+                    matches = [
+                        candidate
+                        for candidate in ROUTE_POLICY
+                        if (method in candidate.methods or "*" in candidate.methods)
+                        and fnmatchcase(route.path, candidate.path_pattern)
+                    ]
+                    specificity = max(len(item.path_pattern.replace("*", "")) for item in matches)
+                    tied_classes = {
+                        item.classification
+                        for item in matches
+                        if len(item.path_pattern.replace("*", "")) == specificity
+                    }
+                    if len(tied_classes) > 1:
+                        conflicting_ties.append(
+                            (method, route.path, ",".join(sorted(tied_classes)))
+                        )
+        assert uncovered == []
+        assert conflicting_ties == []
+        policy_keys = [
+            (item.methods, item.path_pattern, item.classification, item.allowed_roles)
+            for item in ROUTE_POLICY
+        ]
+        assert len(policy_keys) == len(set(policy_keys))
+        assert route_policy("GET", "/api/unclassified") is None
+        assert ROUTE_POLICY
+        app.add_api_route(
+            "/api/unclassified",
+            lambda: JSONResponse({"ok": True}),
+            methods=["GET"],
+        )
+        with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+            assert (
+                client.get("/api/unclassified", headers={"Origin": "http://127.0.0.1"}).status_code
+                == 403
+            )
+    finally:
+        app.state.repository.engine.dispose()
+
+
+def test_route_policy_role_matrix_and_partner_invites_are_deferred() -> None:
+    assert route_policy("GET", "/api/scans").allowed_roles == frozenset(
+        {"user", "partner", "superuser"}
+    )
+    assert route_policy("POST", "/api/nmap/scans").allowed_roles == frozenset(
+        {"partner", "superuser"}
+    )
+    for path in (
+        "/api/fs/list",
+        "/api/diagnostics",
+        "/api/auth/users",
+        "/api/organizations/acme/invitations",
+        "/api/projects/approve-folder",
+    ):
+        policy = route_policy("POST" if "invitations" in path or "approve" in path else "GET", path)
+        assert policy is not None
+        assert policy.classification == "owner-only"
+        assert policy.allowed_roles == frozenset({"superuser"})
+    assert route_policy("GET", "/api/dashboard/scores").allowed_roles == frozenset(
+        {"user", "partner", "superuser"}
+    )
+    assert route_policy("GET", "/api/dashboard/future-route").allowed_roles == frozenset(
+        {"partner", "superuser"}
+    )
+
+
+def test_sqlite_startup_preserves_revision_0019_and_partner_account(tmp_path: Path) -> None:
+    credential = tmp_path / "operator.json"
+    create_operator(credential, "owner@example.test", "Synthetic secure passphrase 71!")
+    path = tmp_path / "db.sqlite3"
+    app = create_app(path, credential, serve_frontend=False)
+    _upgrade_to_platform_roles(app)
+    partner_id, _ = _register_user(app, "partner")
+    app.state.repository.close()
+
+    reopened = SQLiteRepository(path)
+    try:
+        with reopened.engine.connect() as connection:
+            revision = MigrationContext.configure(connection).get_current_revision()
+            partner_role = connection.execute(
+                select(users.c.platform_role).where(users.c.id == partner_id)
+            ).scalar_one()
+        assert revision == "0019_platform_partner_role"
+        assert partner_role == "partner"
+    finally:
+        reopened.close()
+
+
+def test_partner_and_user_only_read_their_own_scans_and_cannot_reach_admin(tmp_path: Path) -> None:
+    credential = tmp_path / "operator.json"
+    create_operator(credential, "owner@example.test", "Synthetic secure passphrase 71!")
+    app = create_app(tmp_path / "db.sqlite3", credential, serve_frontend=False)
+    _upgrade_to_platform_roles(app)
+    owner_id = app.state.organization_service.operator_user_id
+    assert owner_id is not None
+    owner_org = app.state.organization_service.personal_organization_id(owner_id)
+    assert owner_org is not None
+    partner_id, partner_org = _register_user(app, "partner")
+    user_id, user_org = _register_user(app, "user")
+    app.add_api_route(
+        "/api/dashboard/partner-only",
+        lambda: {"ok": True},
+        methods=["GET"],
+    )
+
+    scan_ids = {"owner-scan": (owner_id, owner_org), "partner-scan": (partner_id, partner_org)}
+    for scan_id, (user_id_for_scan, organization_id) in scan_ids.items():
+        with app.state.repository.worker_identity_context(user_id_for_scan, organization_id):
+            app.state.repository.save(
+                "scan",
+                scan_id,
+                Scan(
+                    scan_id=scan_id,
+                    target_id="synthetic-target",
+                    scanner="unit",
+                    started_at=datetime.now(UTC),
+                    status="complete",
+                    finding_ids=[],
+                    verdict=ScanVerdict.NO_MATCHES_WITH_GAPS,
+                ).model_dump(mode="json"),
+            )
+
+    partner_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50001))
+    user_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50002))
+    try:
+        partner_email = f"partner-{partner_id[:8]}@example.test"
+        user_email = f"user-{user_id[:8]}@example.test"
+        partner_headers = _login(app, partner_client, partner_id, partner_email)
+        user_headers = _login(app, user_client, user_id, user_email)
+
+        for client, headers, own_id in (
+            (partner_client, partner_headers, "partner-scan"),
+            (user_client, user_headers, None),
+        ):
+            response = client.get("/api/scans", headers=headers)
+            assert response.status_code == 200
+            returned = {item.get("scan_id") or item.get("id") for item in response.json()["items"]}
+            assert "owner-scan" not in returned
+            if own_id is None:
+                assert returned == set()
+            else:
+                assert returned == {own_id}
+                assert client.get("/api/scans/owner-scan", headers=headers).status_code == 404
+
+        for client, headers in (
+            (partner_client, partner_headers),
+            (user_client, user_headers),
+        ):
+            assert client.get("/api/diagnostics", headers=headers).status_code == 403
+            # The collection handler is reserved for PR C, but its declared
+            # owner-only policy still denies partner and user callers now.
+            assert client.get("/api/auth/users", headers=headers).status_code == 403
+            assert (
+                client.post("/api/projects/approve-folder", json={}, headers=headers).status_code
+                == 403
+            )
+            assert (
+                client.get(
+                    "/api/fs/list",
+                    params={"directory_id": "root", "capability": "project_directory"},
+                    headers=headers,
+                ).status_code
+                == 403
+            )
+        assert partner_client.get("/api/nmap/profiles", headers=partner_headers).status_code == 200
+        assert user_client.get("/api/nmap/profiles", headers=user_headers).status_code == 403
+        assert (
+            partner_client.get("/api/dashboard/scores", headers=partner_headers).status_code == 200
+        )
+        assert user_client.get("/api/dashboard/scores", headers=user_headers).status_code == 200
+        assert (
+            partner_client.get("/api/dashboard/partner-only", headers=partner_headers).status_code
+            == 200
+        )
+        assert (
+            user_client.get("/api/dashboard/partner-only", headers=user_headers).status_code == 403
+        )
+        assert (
+            partner_client.delete("/api/scans/partner-scan", headers=partner_headers).status_code
+            == 204
+        )
+        assert (
+            partner_client.get("/api/scans/partner-scan", headers=partner_headers).status_code
+            == 404
+        )
+
+        owner_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50003))
+        try:
+            owner_headers = _login(app, owner_client, owner_id, "owner@example.test")
+            owner_response = owner_client.get("/api/scans", headers=owner_headers)
+            assert owner_response.status_code == 200
+            owner_items = {
+                item.get("scan_id") or item.get("id") for item in owner_response.json()["items"]
+            }
+            assert owner_items == {"owner-scan"}
+        finally:
+            owner_client.close()
+    finally:
+        partner_client.close()
+        user_client.close()
+        app.state.repository.engine.dispose()
+
+
+def test_role_change_is_owner_only_audited_and_invalidates_target_session(tmp_path: Path) -> None:
+    credential = tmp_path / "operator.json"
+    create_operator(credential, "owner@example.test", "Synthetic secure passphrase 71!")
+    app = create_app(tmp_path / "db.sqlite3", credential, serve_frontend=False)
+    _upgrade_to_platform_roles(app)
+    owner_id = app.state.organization_service.operator_user_id
+    assert owner_id is not None
+    with app.state.repository.engine.begin() as connection:
+        connection.execute(
+            update(organizations)
+            .where(organizations.c.owner_user_id == owner_id)
+            .values(slug="chinescan-administration")
+        )
+    user_id, _ = _register_user(app, "user")
+    owner_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50004))
+    user_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50005))
+    try:
+        owner_headers = _login(app, owner_client, owner_id, "owner@example.test")
+        user_headers = _login(app, user_client, user_id, f"user-{user_id[:8]}@example.test")
+        denied = user_client.patch(
+            f"/api/auth/users/{user_id}/role",
+            json={"platform_role": "partner"},
+            headers={**user_headers, "X-Platform-Role": "superuser"},
+        )
+        assert denied.status_code == 403
+        changed = owner_client.patch(
+            f"/api/auth/users/{user_id}/role",
+            json={"platform_role": "partner"},
+            headers=owner_headers,
+        )
+        assert changed.status_code == 200
+        assert changed.json()["platform_role"] == "partner"
+        assert user_client.get("/api/auth/me", headers=user_headers).status_code == 401
+        with app.state.repository.engine.connect() as connection:
+            refreshed_epoch = connection.execute(
+                select(users.c.auth_epoch).where(users.c.id == user_id)
+            ).scalar_one()
+        partner_token, partner_session = app.state.session_store.create(
+            f"user-{user_id[:8]}@example.test", refreshed_epoch, user_id=user_id
+        )
+        user_client.cookies.set(COOKIE_NAME, partner_token)
+        partner_headers = {
+            "Origin": str(user_client.base_url).rstrip("/"),
+            "X-CSRF-Token": partner_session.csrf_token,
+        }
+        escalation = user_client.patch(
+            f"/api/auth/users/{user_id}/role",
+            json={"platform_role": "superuser"},
+            headers=partner_headers,
+        )
+        assert escalation.status_code == 403
+        with app.state.repository.engine.connect() as connection:
+            audit = connection.execute(
+                select(organization_audit_events).where(
+                    organization_audit_events.c.resource_id == user_id
+                )
+            ).first()
+        assert audit is not None
+        assert audit.action == "platform.role_changed:user->partner"
+        second_owner_id = str(uuid4())
+        stamp = datetime.now(UTC).isoformat()
+        with pytest.raises(IntegrityError):
+            with app.state.repository.engine.begin() as connection:
+                connection.execute(
+                    insert(users).values(
+                        id=second_owner_id,
+                        email_normalized=f"second-{second_owner_id[:8]}@example.test",
+                        display_name="second owner",
+                        status="active",
+                        platform_role="superuser",
+                        auth_epoch="synthetic-second-owner-epoch",
+                        created_at=stamp,
+                        updated_at=stamp,
+                    )
+                )
+        with pytest.raises(RuntimeError, match="partner platform accounts"):
+            command.downgrade(
+                app.state.repository._alembic_config(
+                    f"sqlite:///{app.state.repository.path.as_posix()}"
+                ),
+                "0018_owner_defaults_removed",
+            )
+    finally:
+        owner_client.close()
+        user_client.close()
+        app.state.repository.engine.dispose()

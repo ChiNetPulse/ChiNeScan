@@ -12,7 +12,6 @@ from sqlalchemy.exc import IntegrityError
 from chinescan.core.accounts import create_operator
 from chinescan.core.config.settings import Settings
 from chinescan.core.errors import StorageError
-from chinescan.core.models.finding import Finding
 from chinescan.core.models.investigation import Scan
 from chinescan.core.organizations import OrganizationService
 from chinescan.core.storage.sqlite import SQLiteRepository, record_ownership
@@ -246,9 +245,7 @@ def test_member_access_is_assignment_scoped_and_writes_require_assignment_role(
         repository.close()
 
 
-def test_authenticated_members_access_assigned_scans_without_operator_identity(
-    tmp_path,
-) -> None:
+def test_authenticated_members_access_only_their_own_records(tmp_path) -> None:
     credential = tmp_path / "operator.json"
     create_operator(credential, "operator@example.test", "synthetic-operator-password-77!")
     database = tmp_path / "api-assignments.sqlite3"
@@ -262,271 +259,35 @@ def test_authenticated_members_access_assigned_scans_without_operator_identity(
     organizations = app.state.organization_service
     owner_id = operator_identity_id(credential)
     assert owner_id is not None
-    member_epoch = operator_auth_epoch(credential)
-    organization_id = organizations.personal_organization_id(owner_id)
-    assert organization_id
-
-    assessor_id = str(uuid4())
-    assessor, _assessor_org = organizations.ensure_operator(
-        "assessor@example.test", member_epoch, assessor_id
+    owner_org = organizations.personal_organization_id(owner_id)
+    assert owner_org
+    member_id = str(uuid4())
+    member, _member_org = organizations.ensure_operator(
+        "member@example.test", operator_auth_epoch(credential), member_id
     )
-    observer_id = str(uuid4())
-    observer, _observer_org = organizations.ensure_operator(
-        "observer@example.test", member_epoch, observer_id
+    organizations.add_member(owner_id, owner_org, member["id"], "member")
+    scan = Scan(
+        scan_id="owner-only-scan",
+        target_id="synthetic-target",
+        scanner="test-fixture",
+        started_at=datetime.now(UTC),
+        finding_ids=[],
     )
-    unassigned_id = str(uuid4())
-    unassigned, _unassigned_org = organizations.ensure_operator(
-        "unassigned@example.test", member_epoch, unassigned_id
-    )
-    viewer_id = str(uuid4())
-    viewer, _viewer_org = organizations.ensure_operator(
-        "viewer@example.test", member_epoch, viewer_id
-    )
-    admin_id = str(uuid4())
-    admin, _admin_org = organizations.ensure_operator("admin@example.test", member_epoch, admin_id)
-    auditor_id = str(uuid4())
-    auditor, _auditor_org = organizations.ensure_operator(
-        "auditor@example.test", member_epoch, auditor_id
-    )
-    lead_id = str(uuid4())
-    lead, _lead_org = organizations.ensure_operator("lead@example.test", member_epoch, lead_id)
-    reviewer_id = str(uuid4())
-    reviewer, _reviewer_org = organizations.ensure_operator(
-        "reviewer@example.test", member_epoch, reviewer_id
-    )
-    for user, role in (
-        (assessor, "member"),
-        (observer, "member"),
-        (unassigned, "member"),
-        (viewer, "viewer"),
-        (admin, "admin"),
-        (auditor, "auditor"),
-        (lead, "member"),
-        (reviewer, "member"),
-    ):
-        organizations.add_member(owner_id, organization_id, user["id"], role)
-    engagement = organizations.create_engagement(
-        owner_id, organization_id, None, "Assigned scope", "Route authorization fixture"
-    )
-    assert engagement
-    for user_id, assignment_role in (
-        (assessor_id, "assessor"),
-        (observer_id, "observer"),
-        (lead_id, "lead"),
-        (reviewer_id, "reviewer"),
-    ):
-        organizations.change_assignment(
-            owner_id,
-            organization_id,
-            engagement["id"],
-            user_id,
-            role=assignment_role,
-        )
-    with repository.member_context(organization_id, owner_id, write=True):
-        route_scan = Scan(
-            scan_id="assigned-route-scan",
-            target_id="synthetic-target",
-            scanner="test-fixture",
-            started_at=datetime.now(UTC),
-            finding_ids=["assigned-route-finding"],
-        )
-        repository.save("scan", route_scan.scan_id, route_scan.model_dump(mode="json"))
-        finding = Finding(
-            finding_id="assigned-route-finding",
-            title="Synthetic assigned finding",
-            fingerprint="assigned-route-finding-fingerprint",
-        )
-        repository.save("finding", finding.finding_id, finding.model_dump(mode="json"))
-    with repository.engine.begin() as connection:
-        connection.execute(
-            record_ownership.update()
-            .where(
-                record_ownership.c.record_type == "scan",
-                record_ownership.c.record_id == "assigned-route-scan",
-            )
-            .values(engagement_id=engagement["id"])
-        )
-        connection.execute(
-            record_ownership.update()
-            .where(
-                record_ownership.c.record_type == "finding",
-                record_ownership.c.record_id == "assigned-route-finding",
-            )
-            .values(engagement_id=engagement["id"])
-        )
-    foreign_organization = organizations.create_organization(
-        owner_id, "Foreign organization", "foreign-route-org"
-    )
-    with repository.member_context(foreign_organization["id"], owner_id, write=True):
-        repository.save(
-            "scan",
-            "foreign-organization-scan",
-            {"scan_id": "foreign-organization-scan", "scanner": "test-fixture"},
-        )
-        foreign_finding = Finding(
-            finding_id="foreign-organization-finding",
-            title="Foreign synthetic finding",
-            fingerprint="foreign-organization-finding-fingerprint",
-        )
-        repository.save(
-            "finding",
-            foreign_finding.finding_id,
-            foreign_finding.model_dump(mode="json"),
-        )
+    with repository.worker_identity_context(owner_id, owner_org):
+        repository.save("scan", scan.scan_id, scan.model_dump(mode="json"))
 
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50177))
-
-    def authenticate(user_id: str, email: str, auth_epoch: str) -> None:
-        token, _session = app.state.session_store.create(email, auth_epoch, user_id=user_id)
-        client.cookies.set(COOKIE_NAME, token)
-
-    authenticate(assessor_id, "assessor@example.test", member_epoch)
-    org_headers = {"X-Chinescan-Organization-Id": organization_id}
-    assert client.get("/api/scans/assigned-route-scan", headers=org_headers).status_code == 200
-    assert (
-        client.get("/api/findings/assigned-route-finding", headers=org_headers).status_code == 200
-    )
-    assert (
-        client.get("/api/reports/assigned-route-scan/json", headers=org_headers).status_code == 200
-    )
-    assert (
-        client.get("/api/scans/assigned-route-scan/findings.jsonl", headers=org_headers).status_code
-        == 200
-    )
-    assert client.get("/api/scans/foreign-scan", headers=org_headers).status_code == 404
-    assert (
-        client.get("/api/scans/foreign-organization-scan", headers=org_headers).status_code == 404
-    )
-    assert (
-        client.get("/api/findings/foreign-organization-finding", headers=org_headers).status_code
-        == 404
-    )
-    assert (
-        client.get("/api/reports/foreign-organization-scan/json", headers=org_headers).status_code
-        == 404
-    )
-    created = client.post(
-        "/api/cases",
-        json={"scan_id": "assigned-route-scan", "title": "Authorized case"},
-        headers={
-            **org_headers,
-            "Origin": "http://127.0.0.1",
-            "X-CSRF-Token": app.state.session_store.get(client.cookies.get(COOKIE_NAME)).csrf_token,
-        },
-    )
-    assert created.status_code == 201, created.text
-    case_id = created.json()["case"]["case_id"]
-
-    authenticate(owner_id, "operator@example.test", member_epoch)
-    owner_case = client.post(
-        "/api/cases",
-        json={"scan_id": "assigned-route-scan", "title": "Owner authorized case"},
-        headers={
-            **org_headers,
-            "Origin": "http://127.0.0.1",
-            "X-CSRF-Token": app.state.session_store.get(client.cookies.get(COOKIE_NAME)).csrf_token,
-        },
-    )
-    assert owner_case.status_code == 201
-    assert (
-        client.get(f"/api/cases/{case_id}/report/markdown", headers=org_headers).status_code == 200
-    )
-
-    authenticate(admin_id, "admin@example.test", member_epoch)
-    admin_case = client.post(
-        "/api/cases",
-        json={"scan_id": "assigned-route-scan", "title": "Admin authorized case"},
-        headers={
-            **org_headers,
-            "Origin": "http://127.0.0.1",
-            "X-CSRF-Token": app.state.session_store.get(client.cookies.get(COOKIE_NAME)).csrf_token,
-        },
-    )
-    assert admin_case.status_code == 201
-
-    for user_id, email in ((lead_id, "lead@example.test"), (reviewer_id, "reviewer@example.test")):
-        authenticate(user_id, email, member_epoch)
-        assigned_case = client.post(
-            "/api/cases",
-            json={"scan_id": "assigned-route-scan", "title": f"{email} authorized case"},
-            headers={
-                **org_headers,
-                "Origin": "http://127.0.0.1",
-                "X-CSRF-Token": app.state.session_store.get(
-                    client.cookies.get(COOKIE_NAME)
-                ).csrf_token,
-            },
+    try:
+        token, _session = app.state.session_store.create(
+            "member@example.test", member["auth_epoch"], user_id=member["id"]
         )
-        assert assigned_case.status_code == 201, assigned_case.text
-
-    authenticate(auditor_id, "auditor@example.test", member_epoch)
-    assert client.get("/api/scans/assigned-route-scan", headers=org_headers).status_code == 200
-    listed_scans = client.get("/api/scans", headers=org_headers)
-    assert listed_scans.status_code == 200
-    assert all(
-        item["scan_id"] != "foreign-organization-scan" for item in listed_scans.json()["items"]
-    )
-    assert any(item["scan_id"] == "assigned-route-scan" for item in listed_scans.json()["items"])
-    auditor_write = client.post(
-        "/api/cases",
-        json={"scan_id": "assigned-route-scan", "title": "Forbidden auditor case"},
-        headers={
-            **org_headers,
-            "Origin": "http://127.0.0.1",
-            "X-CSRF-Token": app.state.session_store.get(client.cookies.get(COOKIE_NAME)).csrf_token,
-        },
-    )
-    assert auditor_write.status_code == 403
-
-    authenticate(observer_id, "observer@example.test", member_epoch)
-    assert client.get("/api/scans/assigned-route-scan", headers=org_headers).status_code == 200
-    assert any(
-        item["scan_id"] == "assigned-route-scan"
-        for item in client.get("/api/scans", headers=org_headers).json()["items"]
-    )
-    observer_update = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "in_progress"},
-        headers={
-            **org_headers,
-            "Origin": "http://127.0.0.1",
-            "X-CSRF-Token": app.state.session_store.get(client.cookies.get(COOKIE_NAME)).csrf_token,
-        },
-    )
-    assert observer_update.status_code == 404
-
-    authenticate(unassigned_id, "unassigned@example.test", member_epoch)
-    assert client.get("/api/scans/assigned-route-scan", headers=org_headers).status_code == 404
-    assert client.get("/api/scans", headers=org_headers).json()["total"] == 0
-    denied_report = client.get("/api/reports/assigned-route-scan/json", headers=org_headers)
-    assert denied_report.status_code == 404, denied_report.text
-    organizations.change_assignment(
-        owner_id,
-        organization_id,
-        engagement["id"],
-        assessor_id,
-        status="revoked",
-    )
-    authenticate(assessor_id, "assessor@example.test", member_epoch)
-    assert client.get("/api/scans/assigned-route-scan", headers=org_headers).status_code == 404
-    authenticate(viewer_id, "viewer@example.test", member_epoch)
-    assert client.get("/api/scans/assigned-route-scan", headers=org_headers).status_code == 200
-    assert client.get("/api/scans", headers=org_headers).json()["total"] >= 1
-    viewer_write = client.post(
-        "/api/cases",
-        json={"scan_id": "assigned-route-scan", "title": "Forbidden case"},
-        headers={
-            **org_headers,
-            "Origin": "http://127.0.0.1",
-            "X-CSRF-Token": app.state.session_store.get(client.cookies.get(COOKIE_NAME)).csrf_token,
-        },
-    )
-    assert viewer_write.status_code == 403
-    organizations.update_membership(owner_id, organization_id, assessor_id, status="revoked")
-    authenticate(assessor_id, "assessor@example.test", member_epoch)
-    assert client.get("/api/scans/assigned-route-scan", headers=org_headers).status_code == 404
-    revoked_list = client.get("/api/scans", headers=org_headers)
-    assert revoked_list.status_code in {401, 403, 404}
-    assert "total" not in revoked_list.json()
-    client.close()
-    repository.close()
+        client.cookies.set(COOKIE_NAME, token)
+        headers = {"X-Chinescan-Organization-Id": owner_org}
+        response = client.get("/api/scans", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+        assert client.get("/api/scans/owner-only-scan", headers=headers).status_code == 404
+        assert client.get("/api/reports/owner-only-scan/json", headers=headers).status_code == 404
+    finally:
+        client.close()
+        repository.close()

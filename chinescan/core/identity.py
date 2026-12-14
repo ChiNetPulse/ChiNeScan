@@ -32,6 +32,7 @@ from chinescan.core.accounts import (
 from chinescan.core.organizations import OrganizationService, now_iso
 from chinescan.core.storage.sqlite import (
     begin_immediate,
+    organization_audit_events,
     organization_invitations,
     organization_memberships,
     organizations,
@@ -636,6 +637,89 @@ class IdentityService:
                 ).first()
                 connection.commit()
                 return _user_dict(updated)
+            except Exception:
+                connection.rollback()
+                raise
+
+    def set_platform_role(
+        self, actor_user_id: str, target_user_id: str, platform_role: str
+    ) -> dict[str, Any] | None:
+        """Let the sole platform owner change a non-owner account's role."""
+        if platform_role not in {"user", "partner"}:
+            raise IdentityError("Platform role is invalid.")
+        stamp = now_iso()
+        with self.engine.connect() as connection:
+            begin_immediate(connection)
+            try:
+                actor = connection.execute(
+                    select(users.c.status, users.c.platform_role).where(users.c.id == actor_user_id)
+                ).first()
+                if actor is None or actor.status != "active" or actor.platform_role != "superuser":
+                    connection.rollback()
+                    return None
+                target = connection.execute(
+                    select(users.c.platform_role)
+                    .where(users.c.id == target_user_id)
+                    .with_for_update()
+                ).first()
+                if target is None:
+                    connection.rollback()
+                    return None
+                if target.platform_role == "superuser":
+                    raise IdentityError("The platform owner role cannot be changed here.")
+                if target.platform_role == platform_role:
+                    connection.rollback()
+                    return {
+                        "id": target_user_id,
+                        "previous_role": platform_role,
+                        "platform_role": platform_role,
+                        "updated_at": stamp,
+                    }
+                organization_id = connection.execute(
+                    select(organizations.c.id).where(
+                        organizations.c.owner_user_id == actor_user_id,
+                        organizations.c.slug == f"personal-{actor_user_id.replace('-', '')[:20]}",
+                        organizations.c.status == "active",
+                    )
+                ).scalar_one_or_none()
+                if organization_id is None:
+                    organization_id = connection.execute(
+                        select(organizations.c.id).where(
+                            organizations.c.owner_user_id == actor_user_id,
+                            organizations.c.slug == "chinescan-administration",
+                            organizations.c.status == "active",
+                        )
+                    ).scalar_one_or_none()
+                if organization_id is None:
+                    raise IdentityError("The platform owner's workspace is unavailable.")
+                connection.execute(
+                    update(users)
+                    .where(users.c.id == target_user_id)
+                    .values(
+                        platform_role=platform_role,
+                        auth_epoch=secrets.token_hex(16),
+                        updated_at=stamp,
+                    )
+                )
+                connection.execute(
+                    organization_audit_events.insert().values(
+                        id=str(uuid4()),
+                        organization_id=organization_id,
+                        actor_user_id=actor_user_id,
+                        action=f"platform.role_changed:{target.platform_role}->{platform_role}",
+                        resource_type="user",
+                        resource_id=target_user_id,
+                        created_at=stamp,
+                        owner_user_id=actor_user_id,
+                    )
+                )
+                connection.commit()
+                return {
+                    "id": target_user_id,
+                    "previous_role": target.platform_role,
+                    "platform_role": platform_role,
+                    "updated_at": stamp,
+                }
             except Exception:
                 connection.rollback()
                 raise

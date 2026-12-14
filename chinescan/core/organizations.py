@@ -143,8 +143,8 @@ class OrganizationService:
             return None
         return candidate_id
 
-    @staticmethod
     def _audit(
+        self,
         connection: Any,
         organization_id: str,
         actor_id: str,
@@ -152,17 +152,18 @@ class OrganizationService:
         resource_type: str,
         resource_id: str,
     ) -> None:
-        connection.execute(
-            organization_audit_events.insert().values(
-                id=str(uuid4()),
-                organization_id=organization_id,
-                actor_user_id=actor_id,
-                action=action,
-                resource_type=resource_type,
-                resource_id=resource_id,
-                created_at=now_iso(),
-            )
-        )
+        audit_values: dict[str, Any] = {
+            "id": str(uuid4()),
+            "organization_id": organization_id,
+            "actor_user_id": actor_id,
+            "action": action,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "created_at": now_iso(),
+        }
+        if getattr(self.repository, "_owner_migration_applied", False):
+            audit_values["owner_user_id"] = actor_id
+        connection.execute(organization_audit_events.insert().values(**audit_values))
 
     def ensure_operator(
         self, email: str, auth_epoch: str, identity_id: str | None = None
@@ -427,6 +428,7 @@ class OrganizationService:
         user_row = rows[0]
         return {
             "auth_epoch": user_row.auth_epoch,
+            "platform_role": user_row.platform_role,
             "organization_id": selected.organization_id if selected else None,
             "membership_role": selected.role if selected else None,
             "personal_organization_id": personal.organization_id if personal else None,
