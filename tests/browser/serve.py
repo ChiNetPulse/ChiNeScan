@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
+from alembic import command
+from sqlalchemy import create_engine, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from chinescan.core.config.settings import Settings
@@ -275,6 +277,37 @@ def main() -> None:
                     record_type, str(getattr(record, key)), record.model_dump(mode="json")
                 )
         repository.close()
+
+    # Browser fixtures exercise the checked-in application head against their
+    # throwaway SQLite database; deployed databases are migrated separately.
+    if operator_email is None:
+        SQLiteRepository(database).close()
+    else:
+        database_url = f"sqlite:///{database.as_posix()}"
+        engine = create_engine(database_url)
+        try:
+            # The legacy owner migration recognizes its original administration
+            # workspace; restore the user-facing personal-workspace label after.
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE organizations SET name = 'ChiNeScan Administration' "
+                        "WHERE slug = :slug"
+                    ),
+                    {"slug": f"personal-{identity_id.replace('-', '')[:20]}"},
+                )
+        finally:
+            engine.dispose()
+        command.upgrade(SQLiteRepository._alembic_config(database_url), "0020_platform_invitations")
+        engine = create_engine(database_url)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE organizations SET name = 'Personal workspace' WHERE slug = :slug"),
+                    {"slug": f"personal-{identity_id.replace('-', '')[:20]}"},
+                )
+        finally:
+            engine.dispose()
 
     application = create_app(
         database,

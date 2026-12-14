@@ -230,6 +230,65 @@ class ProgressiveLockout:
                 default=0,
             )
 
+    def reserve_rate_limit(self, keys: list[str], *, maximum: int, window_seconds: int) -> int:
+        """Atomically count successful and failed sensitive actions per hashed key."""
+        now = self._clock()
+        if self._engine is None:
+            return 0
+        from sqlalchemy import select, update
+
+        from chinescan.core.storage.sqlite import auth_lockouts, begin_immediate
+
+        hashes = sorted({self._key_hash(key) for key in keys})
+        if not hashes:
+            return 0
+        with self._engine.connect() as connection:
+            begin_immediate(connection)
+            try:
+                rows = {
+                    row.key_hash: row
+                    for row in connection.execute(
+                        select(auth_lockouts).where(auth_lockouts.c.key_hash.in_(hashes))
+                    )
+                }
+                retry = 0
+                for key_hash in hashes:
+                    row = rows.get(key_hash)
+                    if row is not None and row.updated_at > now - window_seconds:
+                        count = int(row.failure_count)
+                        if count >= maximum:
+                            retry = max(retry, int(row.updated_at + window_seconds - now + 0.999))
+                if retry:
+                    connection.rollback()
+                    return retry
+                for key_hash in hashes:
+                    row = rows.get(key_hash)
+                    count = (
+                        int(row.failure_count) + 1
+                        if row is not None and row.updated_at > now - window_seconds
+                        else 1
+                    )
+                    if row is None:
+                        connection.execute(
+                            auth_lockouts.insert().values(
+                                key_hash=key_hash,
+                                failure_count=count,
+                                locked_until=None,
+                                updated_at=now,
+                            )
+                        )
+                    else:
+                        connection.execute(
+                            update(auth_lockouts)
+                            .where(auth_lockouts.c.key_hash == key_hash)
+                            .values(failure_count=count, locked_until=None, updated_at=now)
+                        )
+                connection.commit()
+                return 0
+            except Exception:
+                connection.rollback()
+                raise
+
     def succeed(self, keys: list[str]) -> None:
         if self._engine is not None:
             from chinescan.core.storage.sqlite import auth_lockouts

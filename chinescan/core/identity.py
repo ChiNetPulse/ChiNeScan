@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from chinescan.core.accounts import (
     TOTP_ENROLLMENT_TTL_SECONDS,
@@ -36,6 +36,7 @@ from chinescan.core.storage.sqlite import (
     organization_invitations,
     organization_memberships,
     organizations,
+    platform_invitations,
     user_credentials,
     user_recovery_codes,
     user_sessions,
@@ -75,6 +76,28 @@ class IdentityService:
         self.organizations = organizations_service
         self.repository = organizations_service.repository
         self.engine = organizations_service.engine
+
+    def _platform_audit(
+        self,
+        connection: Any,
+        organization_id: str,
+        actor_user_id: str,
+        action: str,
+        resource_type: str,
+        resource_id: str,
+    ) -> None:
+        values = {
+            "id": str(uuid4()),
+            "organization_id": organization_id,
+            "actor_user_id": actor_user_id,
+            "action": action,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "created_at": now_iso(),
+        }
+        if getattr(self.repository, "_owner_migration_applied", False):
+            values["owner_user_id"] = actor_user_id
+        connection.execute(organization_audit_events.insert().values(**values))
 
     def active_auth_epoch_for_operator(self, user_id: str, op_epoch: str) -> str:
         """Preserve DB-rotated auth_epoch if operator.json was already migrated and unchanged."""
@@ -597,26 +620,27 @@ class IdentityService:
     def set_account_status(
         self, actor_user_id: str, target_user_id: str, status: str
     ) -> dict[str, Any] | None:
-        """Local-operator-only global account status management."""
-        if (
-            not self.organizations.operator_user_id
-            or actor_user_id != self.organizations.operator_user_id
-        ):
-            return None
+        """Allow the active platform owner to manage non-owner accounts."""
         if status not in MANAGED_ACCOUNT_STATUSES:
             raise IdentityError("Account status is invalid.")
-        if target_user_id == actor_user_id and status != "active":
-            raise IdentityError("Cannot disable or revoke the active local operator account.")
         stamp = now_iso()
         with self.engine.connect() as connection:
             begin_immediate(connection)
             try:
+                actor = connection.execute(
+                    select(users.c.status, users.c.platform_role).where(users.c.id == actor_user_id)
+                ).first()
+                if actor is None or actor.status != "active" or actor.platform_role != "superuser":
+                    connection.rollback()
+                    return None
                 target = connection.execute(
                     select(users).where(users.c.id == target_user_id)
                 ).first()
                 if target is None:
                     connection.rollback()
                     return None
+                if target.platform_role == "superuser":
+                    raise IdentityError("The platform owner account cannot be disabled here.")
                 new_epoch = secrets.token_hex(16) if status != "active" else target.auth_epoch
                 connection.execute(
                     update(users)
@@ -632,11 +656,401 @@ class IdentityService:
                         )
                         .values(revoked_at=time.time())
                     )
+                organization_id = connection.execute(
+                    select(organizations.c.id).where(
+                        organizations.c.owner_user_id == actor_user_id,
+                        organizations.c.slug == f"personal-{actor_user_id.replace('-', '')[:20]}",
+                        organizations.c.status == "active",
+                    )
+                ).scalar_one_or_none()
+                if organization_id is None:
+                    organization_id = connection.execute(
+                        select(organizations.c.id).where(
+                            organizations.c.owner_user_id == actor_user_id,
+                            organizations.c.slug == "chinescan-administration",
+                            organizations.c.status == "active",
+                        )
+                    ).scalar_one_or_none()
+                if organization_id is None:
+                    raise IdentityError("The platform owner's audit workspace is unavailable.")
+                self._platform_audit(
+                    connection,
+                    organization_id,
+                    actor_user_id,
+                    f"platform.account_{status}",
+                    "user",
+                    target_user_id,
+                )
                 updated = connection.execute(
                     select(users).where(users.c.id == target_user_id)
                 ).first()
                 connection.commit()
                 return _user_dict(updated)
+            except Exception:
+                connection.rollback()
+                raise
+
+    def list_platform_users(self, actor_user_id: str) -> list[dict[str, Any]] | None:
+        with self.engine.connect() as connection:
+            actor = connection.execute(
+                select(users.c.status, users.c.platform_role).where(users.c.id == actor_user_id)
+            ).first()
+            if actor is None or actor.status != "active" or actor.platform_role != "superuser":
+                return None
+            rows = connection.execute(
+                select(
+                    users.c.id,
+                    users.c.email_normalized,
+                    users.c.display_name,
+                    users.c.platform_role,
+                    users.c.status,
+                    users.c.created_at,
+                    select(user_sessions.c.created_at)
+                    .where(user_sessions.c.user_id == users.c.id)
+                    .order_by(user_sessions.c.created_at.desc())
+                    .limit(1)
+                    .scalar_subquery()
+                    .label("last_login"),
+                ).order_by(users.c.created_at.asc())
+            ).all()
+            return [dict(row._mapping) for row in rows]
+
+    def create_platform_invitation(
+        self, actor_user_id: str, email: str, platform_role: str
+    ) -> dict[str, Any] | None:
+        if platform_role not in {"user", "partner"}:
+            raise IdentityError("Invitation role is invalid.")
+        try:
+            normalized = normalize_email(email)
+        except CredentialError as exc:
+            raise IdentityError(str(exc)) from exc
+        token = secrets.token_urlsafe(32)
+        invitation_id = str(uuid4())
+        stamp = now_iso()
+        expires_at = (datetime.now(UTC) + timedelta(days=7)).isoformat(timespec="seconds")
+        with self.engine.connect() as connection:
+            begin_immediate(connection)
+            try:
+                actor = connection.execute(
+                    select(users.c.platform_role, users.c.status).where(users.c.id == actor_user_id)
+                ).first()
+                if (
+                    actor is None
+                    or actor.status != "active"
+                    or actor.platform_role not in {"superuser", "partner"}
+                ):
+                    connection.rollback()
+                    return None
+                if platform_role == "partner" and actor.platform_role != "superuser":
+                    connection.rollback()
+                    return None
+                personal_slug = f"personal-{actor_user_id.replace('-', '')[:20]}"
+                organization_id = connection.execute(
+                    select(organizations.c.id).where(
+                        organizations.c.owner_user_id == actor_user_id,
+                        organizations.c.slug == personal_slug,
+                        organizations.c.status == "active",
+                    )
+                ).scalar_one_or_none()
+                if organization_id is None and actor.platform_role == "superuser":
+                    organization_id = connection.execute(
+                        select(organizations.c.id).where(
+                            organizations.c.owner_user_id == actor_user_id,
+                            organizations.c.slug == "chinescan-administration",
+                            organizations.c.status == "active",
+                        )
+                    ).scalar_one_or_none()
+                if organization_id is None:
+                    raise IdentityError("The inviter's audit workspace is unavailable.")
+                connection.execute(
+                    platform_invitations.insert().values(
+                        id=invitation_id,
+                        email_normalized=normalized,
+                        platform_role=platform_role,
+                        token_hash=_token_hash(token),
+                        invited_by_user_id=actor_user_id,
+                        owner_user_id=actor_user_id,
+                        expires_at=expires_at,
+                        used_at=None,
+                        revoked_at=None,
+                        accepted_by_user_id=None,
+                        created_at=stamp,
+                    )
+                )
+                self._platform_audit(
+                    connection,
+                    organization_id,
+                    actor_user_id,
+                    "platform.invitation_created",
+                    "invitation",
+                    invitation_id,
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return {
+            "id": invitation_id,
+            "email_normalized": normalized,
+            "platform_role": platform_role,
+            "expires_at": expires_at,
+            "created_at": stamp,
+            "token": token,
+        }
+
+    def list_platform_invitations(self, actor_user_id: str) -> list[dict[str, Any]] | None:
+        with self.engine.connect() as connection:
+            actor = connection.execute(
+                select(users.c.status, users.c.platform_role).where(users.c.id == actor_user_id)
+            ).first()
+            if (
+                actor is None
+                or actor.status != "active"
+                or actor.platform_role not in {"superuser", "partner"}
+            ):
+                return None
+            query = select(
+                platform_invitations.c.id,
+                platform_invitations.c.email_normalized,
+                platform_invitations.c.platform_role,
+                platform_invitations.c.invited_by_user_id,
+                platform_invitations.c.expires_at,
+                platform_invitations.c.used_at,
+                platform_invitations.c.revoked_at,
+                platform_invitations.c.created_at,
+            )
+            if actor.platform_role != "superuser":
+                query = query.where(platform_invitations.c.invited_by_user_id == actor_user_id)
+            rows = connection.execute(
+                query.order_by(platform_invitations.c.created_at.desc())
+            ).all()
+            return [dict(row._mapping) for row in rows]
+
+    def revoke_platform_invitation(
+        self, actor_user_id: str, invitation_id: str, *, resend: bool = False
+    ) -> dict[str, Any] | None:
+        stamp = now_iso()
+        with self.engine.connect() as connection:
+            begin_immediate(connection)
+            try:
+                actor = connection.execute(
+                    select(users.c.status, users.c.platform_role).where(users.c.id == actor_user_id)
+                ).first()
+                if (
+                    actor is None
+                    or actor.status != "active"
+                    or actor.platform_role not in {"superuser", "partner"}
+                ):
+                    connection.rollback()
+                    return None
+                query = select(platform_invitations).where(
+                    platform_invitations.c.id == invitation_id
+                )
+                if actor.platform_role != "superuser":
+                    query = query.where(platform_invitations.c.invited_by_user_id == actor_user_id)
+                invitation = connection.execute(query.with_for_update()).first()
+                if (
+                    invitation is None
+                    or invitation.used_at
+                    or invitation.revoked_at
+                    or invitation.expires_at <= stamp
+                ):
+                    connection.rollback()
+                    return None
+                connection.execute(
+                    update(platform_invitations)
+                    .where(
+                        platform_invitations.c.id == invitation_id,
+                        platform_invitations.c.used_at.is_(None),
+                        platform_invitations.c.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=stamp)
+                )
+                self._platform_invitation_audit(
+                    connection, actor_user_id, invitation_id, "platform.invitation_revoked"
+                )
+                result = None
+                if resend:
+                    raw = secrets.token_urlsafe(32)
+                    new_id = str(uuid4())
+                    expiry = (datetime.now(UTC) + timedelta(days=7)).isoformat(timespec="seconds")
+                    connection.execute(
+                        platform_invitations.insert().values(
+                            id=new_id,
+                            email_normalized=invitation.email_normalized,
+                            platform_role=invitation.platform_role,
+                            token_hash=_token_hash(raw),
+                            invited_by_user_id=actor_user_id,
+                            owner_user_id=actor_user_id,
+                            expires_at=expiry,
+                            used_at=None,
+                            revoked_at=None,
+                            accepted_by_user_id=None,
+                            created_at=stamp,
+                        )
+                    )
+                    self._platform_invitation_audit(
+                        connection, actor_user_id, new_id, "platform.invitation_created"
+                    )
+                    result = {
+                        "id": new_id,
+                        "email_normalized": invitation.email_normalized,
+                        "platform_role": invitation.platform_role,
+                        "expires_at": expiry,
+                        "created_at": stamp,
+                        "token": raw,
+                    }
+                connection.commit()
+                return result or {"id": invitation_id, "revoked_at": stamp}
+            except Exception:
+                connection.rollback()
+                raise
+
+    def _platform_invitation_audit(
+        self, connection: Any, actor_user_id: str, resource_id: str, action: str
+    ) -> None:
+        org_id = connection.execute(
+            select(organizations.c.id).where(
+                organizations.c.owner_user_id == actor_user_id,
+                organizations.c.slug == f"personal-{actor_user_id.replace('-', '')[:20]}",
+                organizations.c.status == "active",
+            )
+        ).scalar_one_or_none()
+        if org_id is None:
+            org_id = connection.execute(
+                select(organizations.c.id).where(
+                    organizations.c.owner_user_id == actor_user_id,
+                    organizations.c.slug == "chinescan-administration",
+                    organizations.c.status == "active",
+                )
+            ).scalar_one_or_none()
+        if org_id is None:
+            raise IdentityError("The inviter's audit workspace is unavailable.")
+        self._platform_audit(
+            connection,
+            str(org_id),
+            actor_user_id,
+            action,
+            "invitation",
+            resource_id,
+        )
+
+    def accept_platform_invitation(
+        self, token: str, email: str, password: str, display_name: str | None = None
+    ) -> dict[str, Any]:
+        if not token or len(token) < 16:
+            raise IdentityError("Invitation is invalid or unavailable.")
+        digest = _token_hash(token)
+        try:
+            normalized = normalize_email(email)
+            _validate_password(normalized, password)
+        except CredentialError as exc:
+            raise IdentityError("Invitation is invalid or unavailable.") from exc
+        stamp = now_iso()
+        with self.repository.invitation_token_context(digest), self.engine.connect() as connection:
+            begin_immediate(connection)
+            try:
+                inv = connection.execute(
+                    select(platform_invitations)
+                    .where(platform_invitations.c.token_hash == digest)
+                    .with_for_update()
+                ).first()
+                if (
+                    inv is None
+                    or inv.used_at
+                    or inv.revoked_at
+                    or inv.expires_at <= stamp
+                    or not hmac.compare_digest(inv.token_hash, digest)
+                    or not hmac.compare_digest(inv.email_normalized, normalized)
+                    or inv.platform_role not in {"user", "partner"}
+                ):
+                    connection.rollback()
+                    raise IdentityError("Invitation is invalid or unavailable.")
+                if connection.execute(
+                    select(users.c.id).where(users.c.email_normalized == normalized)
+                ).first():
+                    connection.rollback()
+                    raise IdentityError("Invitation is invalid or unavailable.")
+                user_id = str(uuid4())
+                clean_name = " ".join((display_name or normalized.split("@", 1)[0]).split())[:120]
+                user_payload = {
+                    "id": user_id,
+                    "email_normalized": normalized,
+                    "display_name": clean_name or normalized.split("@", 1)[0],
+                    "status": "active",
+                    "platform_role": inv.platform_role,
+                    "auth_epoch": secrets.token_hex(16),
+                    "created_at": stamp,
+                    "updated_at": stamp,
+                }
+                connection.execute(users.insert().values(**user_payload))
+                connection.execute(
+                    user_credentials.insert().values(
+                        user_id=user_id,
+                        password_hash=_PASSWORD_HASHER.hash(password),
+                        totp_enabled=0,
+                        totp_secret=None,
+                        totp_last_counter=-1,
+                        totp_pending_secret=None,
+                        totp_enrollment_expires_at=None,
+                        totp_verify_failed_at=[],
+                        migrated_operator_epoch=None,
+                        password_updated_at=stamp,
+                        created_at=stamp,
+                        updated_at=stamp,
+                    )
+                )
+                org_id = str(uuid4())
+                organization_values = {
+                    "id": org_id,
+                    "name": f"{clean_name or normalized.split('@', 1)[0]}'s Workspace",
+                    "slug": f"personal-{user_id.replace('-', '')[:20]}",
+                    "status": "active",
+                    "created_at": stamp,
+                    "updated_at": stamp,
+                    "owner_user_id": user_id,
+                }
+                with self.repository.identity_context(user_id):
+                    if connection.dialect.name == "postgresql":
+                        connection.execute(
+                            text("SELECT set_config('chinescan.user_id', :user_id, true)"),
+                            {"user_id": user_id},
+                        )
+                    connection.execute(organizations.insert().values(**organization_values))
+                    connection.execute(
+                        organization_memberships.insert().values(
+                            id=str(uuid4()),
+                            organization_id=org_id,
+                            user_id=user_id,
+                            role="owner",
+                            status="active",
+                            created_at=stamp,
+                            updated_at=stamp,
+                        )
+                    )
+                    self._platform_audit(
+                        connection,
+                        org_id,
+                        user_id,
+                        "platform.invitation_accepted",
+                        "invitation",
+                        inv.id,
+                    )
+                consumed = connection.execute(
+                    update(platform_invitations)
+                    .where(
+                        platform_invitations.c.id == inv.id,
+                        platform_invitations.c.used_at.is_(None),
+                        platform_invitations.c.revoked_at.is_(None),
+                        platform_invitations.c.expires_at > stamp,
+                    )
+                    .values(used_at=stamp, accepted_by_user_id=user_id)
+                )
+                if consumed.rowcount != 1:
+                    connection.rollback()
+                    raise IdentityError("Invitation is invalid or unavailable.")
+                connection.commit()
+                return {"user": user_payload, "organization_id": org_id, "role": inv.platform_role}
             except Exception:
                 connection.rollback()
                 raise
@@ -701,17 +1115,13 @@ class IdentityService:
                         updated_at=stamp,
                     )
                 )
-                connection.execute(
-                    organization_audit_events.insert().values(
-                        id=str(uuid4()),
-                        organization_id=organization_id,
-                        actor_user_id=actor_user_id,
-                        action=f"platform.role_changed:{target.platform_role}->{platform_role}",
-                        resource_type="user",
-                        resource_id=target_user_id,
-                        created_at=stamp,
-                        owner_user_id=actor_user_id,
-                    )
+                self._platform_audit(
+                    connection,
+                    organization_id,
+                    actor_user_id,
+                    f"platform.role_changed:{target.platform_role}->{platform_role}",
+                    "user",
+                    target_user_id,
                 )
                 connection.commit()
                 return {
@@ -975,6 +1385,34 @@ class IdentityService:
                             updated_at=stamp,
                         )
                     )
+                    personal_org_id = str(uuid4())
+                    personal_org_values = {
+                        "id": personal_org_id,
+                        "name": "Personal workspace",
+                        "slug": f"personal-{user_id.replace('-', '')[:20]}",
+                        "status": "active",
+                        "created_at": stamp,
+                        "updated_at": stamp,
+                        "owner_user_id": user_id,
+                    }
+                    with self.repository.identity_context(user_id):
+                        if connection.dialect.name == "postgresql":
+                            connection.execute(
+                                text("SELECT set_config('chinescan.user_id', :user_id, true)"),
+                                {"user_id": user_id},
+                            )
+                        connection.execute(organizations.insert().values(**personal_org_values))
+                        connection.execute(
+                            organization_memberships.insert().values(
+                                id=str(uuid4()),
+                                organization_id=personal_org_id,
+                                user_id=user_id,
+                                role="owner",
+                                status="active",
+                                created_at=stamp,
+                                updated_at=stamp,
+                            )
+                        )
 
                 existing_membership = connection.execute(
                     select(organization_memberships).where(

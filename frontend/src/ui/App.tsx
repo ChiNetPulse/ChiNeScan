@@ -46,9 +46,11 @@ type Section =
   | 'website-auditor'
   | 'ssl-analyzer'
   | 'reports'
-  | 'nmap';
+  | 'nmap'
+  | 'users'
+  | 'invite';
 type Detail = { kind: 'scan'; id: string } | { kind: 'finding'; id: string } | null;
-type AuthPage = 'login' | 'signup' | 'forgot' | 'forgot-confirmed' | 'reset';
+type AuthPage = 'login' | 'signup' | 'accept' | 'forgot' | 'forgot-confirmed' | 'reset';
 
 const SECTION_PATHS: Record<Section, string> = {
   overview: '/',
@@ -67,6 +69,8 @@ const SECTION_PATHS: Record<Section, string> = {
   'website-auditor': '/website-auditor',
   'ssl-analyzer': '/ssl-analyzer',
   nmap: '/nmap',
+  users: '/users',
+  invite: '/invite',
 };
 
 const NAV_GROUPS: Array<{ label: string; items: Array<{ section: Section; glyph: string; label: string }> }> = [
@@ -90,6 +94,8 @@ const NAV_GROUPS: Array<{ label: string; items: Array<{ section: Section; glyph:
   { label: 'SYSTEM', items: [
     { section: 'modules', glyph: '▦', label: 'Modules' },
     { section: 'status', glyph: '◉', label: 'System status' },
+    { section: 'users', glyph: '♙', label: 'Users' },
+    { section: 'invite', glyph: '✉', label: 'Invite a user' },
     { section: 'account', glyph: '◌', label: 'Account security' },
   ] },
 ];
@@ -118,7 +124,8 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState('');
   const [platformRole, setPlatformRole] = useState<'superuser' | 'partner' | 'user' | null>(null);
-  const [signupAvailable, setSignupAvailable] = useState(true);
+  const [signupAvailable, setSignupAvailable] = useState(false);
+  const [invitationToken, setInvitationToken] = useState(() => window.location.pathname === '/accept-invitation' ? window.location.hash.slice(1) : '');
   const [error, setError] = useState('');
   const [section, setSection] = useState<Section>(() => sectionFromPath());
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -343,10 +350,19 @@ export function App() {
 
   useEffect(() => {
     if (platformRole && platformRole !== 'superuser' && section === 'status') navigateSection('overview');
+    if (platformRole && platformRole !== 'superuser' && section === 'users') navigateSection('overview');
+    if (platformRole && platformRole !== 'partner' && section === 'invite') navigateSection('overview');
   }, [platformRole, section, navigateSection]);
 
   if (!ready) return <CenteredState title="Connecting to ChiNeScan" detail="Checking your local session…" />;
-  if (!email) return authPage === 'signup'
+  if (!email) return authPage === 'accept'
+    ? <AcceptInvitation token={invitationToken} busy={busy} error={error} onSubmit={async (token, invitedEmail, password) => {
+      setBusy(true); setError('');
+      try { const session = await api.acceptInvitation(token, invitedEmail, password); setCsrfToken(session.csrf_token); setEmail(session.email); setPlatformRole(session.role); setInvitationToken(''); window.history.replaceState({}, '', '/'); }
+      catch (reason) { setError(messageOf(reason)); }
+      finally { setBusy(false); }
+    }}/>
+    : authPage === 'signup'
     ? !signupAvailable
       ? <SignupDisabled onBack={() => navigateAuth('login', setAuthPage)}/>
       : <Signup busy={busy} error={error} onBack={() => navigateAuth('login', setAuthPage)} onSubmit={async (operatorEmail, password) => {
@@ -394,10 +410,10 @@ export function App() {
     />;
 
   const isGraphExperience = section === 'overview' || section === 'reports';
-  const title = section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
+  const title = section === 'users' ? 'Users' : section === 'invite' ? 'Invite a user' : section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
   const visibleNavGroups = NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter((item) => (item.section !== 'status' || platformRole === 'superuser') && item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase())),
+    items: group.items.filter((item) => ((item.section !== 'status' && item.section !== 'users') || platformRole === 'superuser') && (item.section !== 'invite' || platformRole === 'partner') && item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase())),
   })).filter((group) => group.items.length > 0);
   const countForNavItem = (target: Section): number | null => {
     if (target === 'scans' || target === 'overview') return overview?.scan_count ?? null;
@@ -498,12 +514,70 @@ export function App() {
           {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId} initialCaseId={initialCaseId}/>}
           {section === 'status' && platformRole === 'superuser' && <SystemStatus onUnauthorized={signOut} />}
           {section === 'modules' && <ModulesWorkspace modules={modules} onLoad={loadModules} onUnauthorized={signOut} />}
+          {section === 'users' && platformRole === 'superuser' && <UsersWorkspace role="superuser" />}
+          {section === 'invite' && platformRole === 'partner' && <UsersWorkspace role="partner" />}
           {section === 'website-auditor' && <WebsiteAuditorWorkspace onUnauthorized={signOut} />}
           {section === 'ssl-analyzer' && <SSLAnalyzerWorkspace onUnauthorized={signOut} />}
         </Suspense>
       </section>
     </main>
     {detail && <DetailPanel detail={detailData} kind={detail.kind} onClose={() => setDetail(null)} onOpenFinding={(id) => setDetail({ kind: 'finding', id })} onRefreshScan={async (id) => { setDetailData(await api.scan(id)); }} onUnauthorized={signOut} onCreateCase={(id) => { setCaseScanId(id); setDetail(null); navigateSection('cases'); }} />}
+  </div>;
+}
+
+function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
+  const [users, setUsers] = useState<Array<{ id: string; email_normalized: string; platform_role: 'superuser' | 'partner' | 'user'; status: string; created_at: string; last_login: string | null }>>([]);
+  const [invitations, setInvitations] = useState<Array<{ id: string; email_normalized: string; platform_role: 'partner' | 'user'; expires_at: string; used_at: string | null; revoked_at: string | null }>>([]);
+  const [email, setEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<'partner' | 'user'>('user');
+  const [link, setLink] = useState('');
+  const [error, setError] = useState('');
+  const reload = useCallback(async () => {
+    setError('');
+    try {
+      if (role === 'superuser') {
+        const [accounts, invites] = await Promise.all([api.platformUsers(), api.platformInvitations()]);
+        setUsers(accounts.items); setInvitations(invites.items);
+      } else {
+        setInvitations((await api.platformInvitations()).items);
+      }
+    } catch (reason) { setError(messageOf(reason)); }
+  }, [role]);
+  useEffect(() => { void reload(); }, [reload]);
+  const issue = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setError(''); setLink('');
+    try {
+      const result = await api.createPlatformInvitation(email, role === 'superuser' ? inviteRole : 'user');
+      setLink(result.invitation_url); setEmail(''); await reload();
+    } catch (reason) { setError(messageOf(reason)); }
+  };
+  const updateRole = async (id: string, next: 'partner' | 'user') => {
+    try { await api.updatePlatformRole(id, next); await reload(); } catch (reason) { setError(messageOf(reason)); }
+  };
+  const updateStatus = async (id: string, next: 'active' | 'disabled') => {
+    try { await api.updateAccountStatus(id, next); await reload(); } catch (reason) { setError(messageOf(reason)); }
+  };
+  const manageInvitation = async (id: string, action: 'revoke' | 'resend') => {
+    try {
+      if (action === 'revoke') await api.revokePlatformInvitation(id);
+      else setLink((await api.resendPlatformInvitation(id)).invitation_url);
+      await reload();
+    } catch (reason) { setError(messageOf(reason)); }
+  };
+  return <div className="workspace-stack" aria-label={role === 'superuser' ? 'User administration' : 'Partner invitations'}>
+    <article className="panel">
+      <h2>{role === 'superuser' ? 'Invite an account' : 'Invite a user'}</h2>
+      <form onSubmit={(event) => void issue(event)}>
+        <label htmlFor="platform-invite-email">Email</label>
+        <input id="platform-invite-email" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+        {role === 'superuser' && <label>Role<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as 'partner' | 'user')}><option value="user">Public user</option><option value="partner">Partner</option></select></label>}
+        <button className="primary-button">Create invitation</button>
+      </form>
+      {link && <p role="status">Copy this one-time invitation link now: <input readOnly aria-label="One-time invitation link" value={link} onFocus={(event) => event.currentTarget.select()} /></p>}
+      {error && <p role="alert">{error}</p>}
+    </article>
+    {role === 'superuser' && <article className="panel"><h2>Accounts</h2><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Last login</th><th>Actions</th></tr></thead><tbody>{users.map((account) => <tr key={account.id}><td>{account.email_normalized}</td><td>{account.platform_role === 'superuser' ? 'Owner' : <select aria-label={`Role for ${account.email_normalized}`} value={account.platform_role} onChange={(event) => void updateRole(account.id, event.target.value as 'partner' | 'user')}><option value="user">Public user</option><option value="partner">Partner</option></select>}</td><td>{account.status}</td><td>{dateOf(account.created_at)}</td><td>{account.last_login ? dateOf(account.last_login) : 'Never'}</td><td>{account.platform_role !== 'superuser' && <button onClick={() => void updateStatus(account.id, account.status === 'active' ? 'disabled' : 'active')}>{account.status === 'active' ? 'Disable' : 'Enable'}</button>}</td></tr>)}</tbody></table></article>}
+    <article className="panel"><h2>{role === 'superuser' ? 'Invitations' : 'Invitations you sent'}</h2><ul>{invitations.map((item) => <li key={item.id}>{item.email_normalized} · {item.platform_role} · expires {dateOf(item.expires_at)}{!item.used_at && !item.revoked_at && role === 'superuser' && <> <button onClick={() => void manageInvitation(item.id, 'resend')}>Resend</button> <button onClick={() => void manageInvitation(item.id, 'revoke')}>Revoke</button></>}</li>)}</ul></article>
   </div>;
 }
 
@@ -527,11 +601,15 @@ function ModulesWorkspace({ modules, onLoad, onUnauthorized }: { modules: Module
 }
 
 function Login({ error, busy, mfaRequired, signupAvailable, onSubmit, onRetry, onSignup, onForgot }: { error: string; busy: boolean; mfaRequired: boolean; signupAvailable: boolean; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void; onRetry: () => void; onSignup: () => void; onForgot: () => void }) {
-  return <AuthShell mode="login"><div className="login-label">LOCAL SECURITY WORKSPACE</div><h1>Welcome back</h1><p>Sign in to access your local assessment data.</p><form onSubmit={onSubmit}><label htmlFor="login-email">Email</label><input id="login-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="login-password">Password</label><input id="login-password" name="password" type="password" autoComplete="current-password" required maxLength={1024}/>{mfaRequired && <><label htmlFor="login-totp">Authenticator / recovery code</label><input id="login-totp" name="totp_code" autoComplete="one-time-code" maxLength={64} autoFocus/></>}{error && <div className="login-error" role="alert" aria-live="assertive">{error}<button type="button" onClick={onRetry}>Retry session check</button></div>}<button className="primary-button" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span aria-hidden="true">→</span></button></form><button type="button" className="signup-link" onClick={onForgot}>Forgot password?</button>{signupAvailable ? <button type="button" className="signup-link" onClick={onSignup}>Create operator account</button> : <p role="status" aria-live="polite">An operator account is already configured. Sign in or use forgot password to recover access.</p>}<AuthFooter/></AuthShell>;
+  return <AuthShell mode="login"><div className="login-label">LOCAL SECURITY WORKSPACE</div><h1>Welcome back</h1><p>Sign in to access your local assessment data.</p><form onSubmit={onSubmit}><label htmlFor="login-email">Email</label><input id="login-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="login-password">Password</label><input id="login-password" name="password" type="password" autoComplete="current-password" required maxLength={1024}/>{mfaRequired && <><label htmlFor="login-totp">Authenticator / recovery code</label><input id="login-totp" name="totp_code" autoComplete="one-time-code" maxLength={64} autoFocus/></>}{error && <div className="login-error" role="alert" aria-live="assertive">{error}<button type="button" onClick={onRetry}>Retry session check</button></div>}<button className="primary-button" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<span aria-hidden="true">→</span></button></form><button type="button" className="signup-link" onClick={onForgot}>Forgot password?</button>{signupAvailable ? <button type="button" className="signup-link" onClick={onSignup}>Create account</button> : <p role="status" aria-live="polite">Accounts are invitation-only. Ask the owner or a partner for an invitation link.</p>}<AuthFooter/></AuthShell>;
 }
 
 function SignupDisabled({ onBack }: { onBack: () => void }) {
-  return <AuthShell><div className="login-label">LOCAL SECURITY WORKSPACE</div><h1>Operator account already exists</h1><p>ChiNeScan supports one local operator account. Sign in or use forgot password to recover access.</p><button className="primary-button" onClick={onBack}>Back to sign in</button><AuthFooter/></AuthShell>;
+  return <AuthShell><div className="login-label">INVITATION ONLY</div><h1>Accounts require an invitation</h1><p>Ask the platform owner or a partner to send you an invitation link.</p><button className="primary-button" onClick={onBack}>Back to sign in</button><AuthFooter/></AuthShell>;
+}
+
+function AcceptInvitation({ token, busy, error, onSubmit }: { token: string; busy: boolean; error: string; onSubmit: (token: string, email: string, password: string) => void }) {
+  return <AuthShell><div className="login-label">INVITED ACCOUNT</div><h1>Accept invitation</h1><p>Use the invited email address and choose a strong password. Set up an authenticator after signing in.</p><form onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); onSubmit(token, String(form.get('email')), String(form.get('password'))); }}><label htmlFor="invite-email">Invited email</label><input id="invite-email" name="email" type="email" autoComplete="email" required maxLength={254}/><label htmlFor="invite-password">Password</label><input id="invite-password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={128}/>{error && <div className="login-error" role="alert">{error}</div>}<button className="primary-button" disabled={busy || !token}>{busy ? 'Accepting…' : 'Accept invitation'}<span aria-hidden="true">→</span></button>{!token && <p role="alert">This invitation link is missing its one-time token.</p>}</form><AuthFooter/></AuthShell>;
 }
 
 function Signup({ busy, error, onBack, onSubmit }: { busy: boolean; error: string; onBack: () => void; onSubmit: (email: string, password: string) => void }) {
@@ -546,7 +624,7 @@ function Signup({ busy, error, onBack, onSubmit }: { busy: boolean; error: strin
 }
 
 function routeFromPath(): AuthPage {
-  return window.location.pathname === '/signup' ? 'signup' : window.location.pathname === '/forgot-password' ? 'forgot' : window.location.pathname === '/reset-password' ? 'reset' : 'login';
+  return window.location.pathname === '/accept-invitation' ? 'accept' : window.location.pathname === '/signup' ? 'signup' : window.location.pathname === '/forgot-password' ? 'forgot' : window.location.pathname === '/reset-password' ? 'reset' : 'login';
 }
 function navigateAuth(page: AuthPage, setPage: (page: AuthPage) => void) {
   const path = page === 'login' || page === 'forgot-confirmed' ? '/' : page === 'forgot' ? '/forgot-password' : page === 'reset' ? '/reset-password' : '/signup';
@@ -649,7 +727,7 @@ function MobileOverviewLite({
 }
 
 function MobileAccountShell({ email, platformRole, busy, menuOpen, setMenuOpen, onBack, onLogout, onNavigate, children }: { email: string; platformRole: 'superuser' | 'partner' | 'user' | null; busy: boolean; menuOpen: boolean; setMenuOpen: (open: boolean) => void; onBack: () => void; onLogout: () => void; onNavigate: () => void; children: React.ReactNode }) {
-  return <div className="mobile-overview-lite mobile-account-shell"><header className="mobile-lite-header"><button type="button" className="mobile-menu-trigger" aria-label="Open navigation menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button><button className="mobile-lite-brand" type="button" onClick={onBack}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button><button type="button" className="mobile-user-avatar" aria-label="Account security for current user">{email.slice(0, 1).toUpperCase()}</button></header>{menuOpen && <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">{NAV_GROUPS.flatMap((group) => group.items).filter((item) => item.section !== 'status' || platformRole === 'superuser').map(({ section: target, glyph, label }) => <button type="button" key={target} onClick={target === 'account' ? () => setMenuOpen(false) : target === 'overview' ? onBack : onNavigate}><span aria-hidden="true">{glyph}</span>{label}</button>)}<p>Signed in as {platformRole ?? 'user'}</p><button type="button" onClick={onLogout} disabled={busy}>Sign out</button></nav>}<main className="mobile-lite-content mobile-account-content">{children}<button type="button" className="mobile-account-link" onClick={onBack}>Back to overview</button></main></div>;
+  return <div className="mobile-overview-lite mobile-account-shell"><header className="mobile-lite-header"><button type="button" className="mobile-menu-trigger" aria-label="Open navigation menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button><button className="mobile-lite-brand" type="button" onClick={onBack}><img src="/chinescan-emblem.svg" alt=""/><strong>ChiNeScan</strong></button><button type="button" className="mobile-user-avatar" aria-label="Account security for current user">{email.slice(0, 1).toUpperCase()}</button></header>{menuOpen && <nav className="mobile-nav-drawer liquid-glass" aria-label="Workspace navigation">{NAV_GROUPS.flatMap((group) => group.items).filter((item) => ((item.section !== 'status' && item.section !== 'users') || platformRole === 'superuser') && (item.section !== 'invite' || platformRole === 'partner')).map(({ section: target, glyph, label }) => <button type="button" key={target} onClick={target === 'account' ? () => setMenuOpen(false) : target === 'overview' ? onBack : onNavigate}><span aria-hidden="true">{glyph}</span>{label}</button>)}<p>Signed in as {platformRole ?? 'user'}</p><button type="button" onClick={onLogout} disabled={busy}>Sign out</button></nav>}<main className="mobile-lite-content mobile-account-content">{children}<button type="button" className="mobile-account-link" onClick={onBack}>Back to overview</button></main></div>;
 }
 
 function MobileDesktopNotice({ onClose }: { onClose: () => void }) {

@@ -97,8 +97,18 @@ export const api = {
     method: 'POST', body: JSON.stringify(totp_code ? { email, password, totp_code } : { email, password }),
   }),
   signup: (email: string, password: string) => request<{ email: string; csrf_token: string }>('/api/auth/signup', {
-    method: 'POST', body: JSON.stringify({ email, password }),
+    method: 'POST', body: JSON.stringify({ email, password, token: new URLSearchParams(window.location.hash.slice(1)).get('token') ?? window.location.hash.slice(1) }),
   }),
+  acceptInvitation: (token: string, email: string, password: string) => request<{ email: string; csrf_token: string; role: 'user' | 'partner' }>('/api/auth/invitations/accept', {
+    method: 'POST', body: JSON.stringify({ token, email, password }),
+  }),
+  platformUsers: () => request<{ items: Array<{ id: string; email_normalized: string; display_name: string; platform_role: 'superuser' | 'partner' | 'user'; status: string; created_at: string; last_login: string | null }> }>('/api/auth/users'),
+  platformInvitations: () => request<{ items: Array<{ id: string; email_normalized: string; platform_role: 'partner' | 'user'; expires_at: string; used_at: string | null; revoked_at: string | null; created_at: string }> }>('/api/auth/invitations'),
+  createPlatformInvitation: (email: string, role: 'partner' | 'user') => request<{ id: string; invitation_url: string }>('/api/auth/invitations/' + role, { method: 'POST', body: JSON.stringify({ email }) }),
+  updatePlatformRole: (id: string, platform_role: 'partner' | 'user') => request<{ id: string }>('/api/auth/users/' + encodeURIComponent(id) + '/role', { method: 'PATCH', body: JSON.stringify({ platform_role }) }),
+  updateAccountStatus: (id: string, status: 'active' | 'disabled') => request<{ id: string }>('/api/auth/users/' + encodeURIComponent(id) + '/status', { method: 'PATCH', body: JSON.stringify({ status }) }),
+  revokePlatformInvitation: (id: string) => request<{ id: string }>('/api/auth/invitations/' + encodeURIComponent(id) + '/revoke', { method: 'POST', body: '{}' }),
+  resendPlatformInvitation: (id: string) => request<{ id: string; invitation_url: string }>('/api/auth/invitations/' + encodeURIComponent(id) + '/resend', { method: 'POST', body: '{}' }),
   changePassword: (current_password: string, new_password: string) => request<{ status: string; csrf_token: string }>('/api/auth/password/change', {
     method: 'POST', body: JSON.stringify({ current_password, new_password }),
   }),

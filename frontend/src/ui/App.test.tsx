@@ -40,12 +40,40 @@ describe('workspace graph shell and module workspaces', () => {
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
     await waitFor(() => expect(called).toContain('/api/dashboard/scores'));
     fireEvent.click(screen.getByRole('button', { name: 'Code Assessment' }));
-    expect(await screen.findByRole('heading', { name: 'Local code assessments' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Code assessments' })).toBeInTheDocument();
     expect(called.some((path) => ownerOnly.has(path))).toBe(false);
     expect(screen.queryByRole('button', { name: 'System status' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Users' })).not.toBeInTheDocument();
+    if (platformRole === 'partner') {
+      expect(screen.getByRole('button', { name: 'Invite a user' })).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole('button', { name: 'Invite a user' })).not.toBeInTheDocument();
+    }
     expect(screen.queryByRole('button', { name: 'Select folder' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Import from GitHub' })).not.toBeInTheDocument();
     expect(screen.getByText(platformRole)).toBeInTheDocument();
+  });
+
+  it('shows the Users administration entry only to the owner', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === '/api/auth/session') return json({ authenticated: true, email_masked: 'o***@example.test', signup_available: false });
+      if (path === '/api/auth/csrf') return json({ csrf_token: 'csrf-value' });
+      if (path === '/api/auth/me') return json({ id: 'owner-1', email_normalized: 'owner@example.test', display_name: 'Owner', status: 'active', created_at: '2026-01-01T00:00:00Z', platform_role: 'superuser' });
+      if (path === '/api/overview') return json({ scan_count: 0, finding_count: 0, findings_by_severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, recent_scans: [] });
+      if (path.startsWith('/api/scans?') || path.startsWith('/api/findings?')) return json({ items: [], total: 0, limit: 20, offset: 0 });
+      if (path === '/api/dashboard/scores') return json([]);
+      if (path.startsWith('/api/alerts?')) return json([]);
+      if (path.startsWith('/api/cases?')) return json({ items: [], total: 0, limit: 100, offset: 0 });
+      if (path === '/api/auth/users') return json({ items: [] });
+      if (path === '/api/auth/invitations') return json({ items: [] });
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+    render(<App/>);
+    const usersEntry = await screen.findByRole('button', { name: 'Users' });
+    fireEvent.click(usersEntry);
+    expect(await screen.findByRole('heading', { name: 'Users' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument();
   });
 
   it('shows sign in after an unauthorized session check and loads stored metrics after login', async () => {
@@ -330,15 +358,15 @@ describe('workspace graph shell and module workspaces', () => {
     expect(await screen.findByText('No matching finding records')).toBeInTheDocument();
   });
 
-  it('explains that signup is disabled when an operator already exists', async () => {
+  it('explains that signup is invitation-only', async () => {
     window.history.replaceState({}, '', '/signup');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (String(input) === '/api/auth/session') return json({ authenticated: false, email_masked: null, signup_available: false });
       throw new Error(`Unexpected API call: ${String(input)}`);
     });
     render(<App/>);
-    expect(await screen.findByRole('heading', { name: 'Operator account already exists' })).toBeInTheDocument();
-    expect(screen.getByText(/supports one local operator account/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Accounts require an invitation' })).toBeInTheDocument();
+    expect(screen.getByText(/ask the platform owner or a partner/i)).toBeInTheDocument();
     window.history.replaceState({}, '', '/');
   });
 

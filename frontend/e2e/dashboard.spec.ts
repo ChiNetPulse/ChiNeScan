@@ -276,9 +276,10 @@ test('standalone malware sample intake is deprecated and prior results remain a 
 
 test('finding detail shows fixture data as text and preserves keyboard navigation', async ({ page }) => {
   await signIn(page);
-  await page.keyboard.press('Tab');
-  await expect(page.locator(':focus')).toBeVisible();
-  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Findings', exact: true }).click();
+  const findingsNavigation = page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Findings', exact: true });
+  await findingsNavigation.focus();
+  await expect(findingsNavigation).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.getByText('Synthetic high severity fixture')).toBeVisible();
   await page.getByText('Synthetic high severity fixture').click();
   const detail = page.getByRole('complementary', { name: 'finding details' });

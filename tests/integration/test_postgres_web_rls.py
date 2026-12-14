@@ -18,12 +18,14 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from alembic import command
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 
 from chinescan.core.config.settings import Settings
 from chinescan.core.storage.postgres import PostgresRepository, postgresql_driver_url
+from chinescan.core.storage.sqlite import SQLiteRepository, platform_invitations
 from chinescan.core.upload_sessions import SESSION_TTL_SECONDS, STAGING_SWEEP_MARGIN_SECONDS
 from chinescan.web.app import create_app
 
@@ -515,6 +517,9 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                 == 4
             )
 
+        # Upgrade only the disposable acceptance database after its single
+        # superuser fixture is present; this exercises revisions 0019 and 0020.
+        command.upgrade(SQLiteRepository._alembic_config(admin_url), "0020_platform_invitations")
         yield TwoOrgFixture(
             org_a_id=org_a_id,
             user_a_id=user_a_id,
@@ -1502,3 +1507,104 @@ def test_postgres_accept_invitation_requires_sql_support(tmp_path: Path) -> None
                 headers={"Origin": "http://127.0.0.1"},
             )
             assert accepted.status_code == 200
+
+
+def test_postgres_platform_invitation_acceptance_is_rls_scoped(tmp_path: Path) -> None:
+    backend_url, admin_url = _require_postgres_urls()
+    with _seeded_two_orgs(admin_url) as fx:
+        # The integration database is disposable. Advance its reviewed schema
+        # through the same Alembic chain used for deployment.
+        command.upgrade(SQLiteRepository._alembic_config(admin_url), "0020_platform_invitations")
+        app = _build_postgres_app(tmp_path, backend_url)
+        email = f"platform-invite-{uuid4().hex[:10]}@example.test"
+        with (
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51101)) as owner,
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51102)) as invitee,
+        ):
+            csrf_owner = _login_client(owner, fx.email_a, fx.password_a)
+            created = owner.post(
+                "/api/auth/invitations/user",
+                json={"email": email, "platform_role": "partner"},
+                headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf_owner},
+            )
+            assert created.status_code == 201, created.text
+            raw_token = created.json()["invitation_url"].split("#", 1)[1]
+            accepted = invitee.post(
+                "/api/auth/invitations/accept",
+                json={
+                    "token": raw_token,
+                    "email": email,
+                    "password": "Postgres invitation strong password 47!",
+                },
+                headers={"Origin": "http://127.0.0.1"},
+            )
+            assert accepted.status_code == 200, accepted.text
+            assert accepted.json()["role"] == "user"
+            user_id = app.state.organization_service.user_id_for_email(email)
+            assert user_id is not None
+            scan_list = invitee.get("/api/scans")
+            _assert_scan_page_belongs_to_user(
+                scan_list,
+                admin_url=admin_url,
+                user_id=user_id,
+                forbidden_scan_ids={fx.scan_a_id, fx.scan_b_id},
+            )
+            assert invitee.get(f"/api/scans/{fx.scan_a_id}").status_code == 404
+            owner_items = owner.get("/api/auth/invitations").json()["items"]
+            assert any(item["email_normalized"] == email for item in owner_items)
+            assert all("token" not in item and "token_hash" not in item for item in owner_items)
+            with app.state.repository.identity_context(user_id):
+                with app.state.repository.engine.connect() as connection:
+                    assert (
+                        connection.execute(
+                            select(platform_invitations.c.id).where(
+                                platform_invitations.c.email_normalized == email
+                            )
+                        ).first()
+                        is None
+                    )
+        app.state.repository.close()
+        cleanup_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
+        try:
+            with cleanup_engine.begin() as connection:
+                connection.execute(
+                    text("DELETE FROM public.platform_invitations WHERE email_normalized = :email"),
+                    {"email": email},
+                )
+                connection.execute(
+                    text(
+                        "DELETE FROM public.organization_audit_events "
+                        "WHERE actor_user_id = :user_id"
+                    ),
+                    {"user_id": user_id},
+                )
+                connection.execute(
+                    text("DELETE FROM public.organization_memberships WHERE user_id = :user_id"),
+                    {"user_id": user_id},
+                )
+                connection.execute(
+                    text(
+                        "DELETE FROM public.organization_audit_events "
+                        "WHERE organization_id IN (SELECT id FROM public.organizations "
+                        "WHERE owner_user_id = :user_id)"
+                    ),
+                    {"user_id": user_id},
+                )
+                connection.execute(
+                    text("DELETE FROM public.organizations WHERE owner_user_id = :user_id"),
+                    {"user_id": user_id},
+                )
+                connection.execute(
+                    text("DELETE FROM public.user_sessions WHERE user_id = :user_id"),
+                    {"user_id": user_id},
+                )
+                connection.execute(
+                    text("DELETE FROM public.user_credentials WHERE user_id = :user_id"),
+                    {"user_id": user_id},
+                )
+                connection.execute(
+                    text("DELETE FROM public.users WHERE id = :user_id"),
+                    {"user_id": user_id},
+                )
+        finally:
+            cleanup_engine.dispose()

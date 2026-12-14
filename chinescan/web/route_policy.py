@@ -37,6 +37,11 @@ ROUTE_POLICY: tuple[RoutePolicy, ...] = (
     _policy("POST", "/api/auth/first-superuser/setup", "public", None),
     _policy("GET", "/api/auth/first-superuser/setup", "user-allowed", USER_ROLES),
     _policy("POST", "/api/auth/invitations/accept", "public", None),
+    _policy("POST", "/api/auth/invitations/partner", "owner-only", OWNER_ROLES),
+    _policy("POST", "/api/auth/invitations/user", "partner-allowed", PARTNER_ROLES),
+    _policy("GET", "/api/auth/invitations", "partner-allowed", PARTNER_ROLES),
+    _policy("POST", "/api/auth/invitations/*/revoke", "owner-only", OWNER_ROLES),
+    _policy("POST", "/api/auth/invitations/*/resend", "owner-only", OWNER_ROLES),
     # Session status is intentionally queryable without a session so the client
     # can render its signed-out state.
     _policy("GET POST", "/api/auth/session", "public", None),

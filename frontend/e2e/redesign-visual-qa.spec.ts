@@ -93,25 +93,25 @@ test('captures drill-down scenes for reference comparison', async ({ page }) => 
   await capture(page, 'stage2-reporter-detail.png');
 });
 
-test('captures glass login and operator registration screens', async ({ browser }) => {
-  const fixtures = JSON.parse(process.env.CHINESCAN_BROWSER_TEST_URLS ?? '{}') as { signup?: StandardFixture };
-  if (!fixtures.signup) throw new Error('The local authenticated browser fixture is unavailable.');
+test('captures glass login and invitation-only account screens', async ({ browser }) => {
+  const fixtures = JSON.parse(process.env.CHINESCAN_BROWSER_TEST_URLS ?? '{}') as { standard?: StandardFixture };
+  if (!fixtures.standard) throw new Error('The local authenticated browser fixture is unavailable.');
   const loginPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await loginPage.goto(fixtures.signup.url);
+  await loginPage.goto(fixtures.standard.url);
   await expect(loginPage.getByRole('heading', { name: /welcome back/i })).toBeVisible();
   await loginPage.waitForTimeout(1400);
   await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-login.png'), fullPage: false });
   await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage6-login.png'), fullPage: false });
-  await loginPage.getByRole('button', { name: 'Create operator account' }).click();
-  await expect(loginPage.getByRole('heading', { name: /create operator account/i })).toBeVisible();
+  await loginPage.goto(new URL('/signup', fixtures.standard.url).toString());
+  await expect(loginPage.getByRole('heading', { name: /accounts require an invitation/i })).toBeVisible();
   await loginPage.waitForTimeout(1400);
-  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-register.png'), fullPage: false });
-  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage6-register.png'), fullPage: false });
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage5-invitation-only.png'), fullPage: false });
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage6-invitation-only.png'), fullPage: false });
   await loginPage.setViewportSize({ width: 390, height: 844 });
-  await expect(loginPage.getByRole('heading', { name: /create operator account/i })).toBeVisible();
-  const registerBounds = await loginPage.locator('.glass-auth-card').boundingBox();
-  expect(registerBounds && registerBounds.x >= 0 && registerBounds.x + registerBounds.width <= 390).toBe(true);
-  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage7-phone-register-390x844.png'), fullPage: false });
+  await expect(loginPage.getByRole('heading', { name: /accounts require an invitation/i })).toBeVisible();
+  const inviteBounds = await loginPage.locator('.glass-auth-card').boundingBox();
+  expect(inviteBounds && inviteBounds.x >= 0 && inviteBounds.x + inviteBounds.width <= 390).toBe(true);
+  await loginPage.screenshot({ path: resolve(process.cwd(), '..', 'docs', 'reference', 'qa', 'stage7-phone-invitation-390x844.png'), fullPage: false });
   await loginPage.getByRole('button', { name: 'Back to sign in' }).click();
   await expect(loginPage.getByRole('heading', { name: /welcome back/i })).toBeVisible();
   const loginBounds = await loginPage.locator('.glass-auth-card').boundingBox();
