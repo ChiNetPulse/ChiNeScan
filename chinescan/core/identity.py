@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from sqlalchemy import select, text, update
+from sqlalchemy import inspect, select, text, update
 
 from chinescan.core.accounts import (
     TOTP_ENROLLMENT_TTL_SECONDS,
@@ -751,6 +751,8 @@ class IdentityService:
         stamp: str,
         reason: str,
     ) -> None:
+        if not inspect(connection).has_table("platform_invitations"):
+            return
         pending = connection.execute(
             select(platform_invitations.c.id)
             .where(

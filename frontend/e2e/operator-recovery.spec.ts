@@ -23,8 +23,19 @@ test('owner invites a partner who gets Code Assessment without Users administrat
   await page.getByLabel('Role').selectOption('partner');
   await page.getByRole('button', { name: 'Create invitation' }).click();
   const invitationLink = page.getByLabel('One-time invitation link');
-  await expect(invitationLink).toBeVisible();
-  const link = await invitationLink.inputValue();
+  let link: string;
+  if (await invitationLink.count()) {
+    await expect(invitationLink).toBeVisible();
+    link = await invitationLink.inputValue();
+  } else {
+    const invitationPath = page.getByLabel('Invitation path');
+    const invitationToken = page.getByLabel('One-time invitation token');
+    await expect(invitationPath).toHaveValue('/accept-invitation');
+    await expect(invitationToken).toBeVisible();
+    const acceptUrl = new URL(await invitationPath.inputValue(), fixture.url);
+    acceptUrl.hash = await invitationToken.inputValue();
+    link = acceptUrl.toString();
+  }
 
   const partnerContext = await browser.newContext();
   const partnerPage = await partnerContext.newPage();
