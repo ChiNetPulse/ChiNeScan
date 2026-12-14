@@ -164,6 +164,7 @@ def _upgrade_platform_invitation_schema(app) -> None:
     command.upgrade(repository._alembic_config(database_url), "0021_user_plans_and_usage")
     repository._owner_migration_applied = True
     repository._refresh_owner_tables()
+    app.state.identity_service.refresh_schema_compatibility()
 
 
 def test_modules_endpoint_is_authenticated_and_reports_planned_guards(tmp_path):

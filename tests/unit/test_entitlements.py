@@ -8,23 +8,27 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import insert, text
+from sqlalchemy import insert, select, text
 
+from chinescan.core.accounts import generate_totp_code
 from chinescan.core.config.settings import Settings
 from chinescan.core.entitlements import (
     EntitlementError,
     finalize_usage,
+    reconcile_stale_usage_reservations,
     reserve_rate_limit,
     reserve_usage,
     run_free_code_retention,
     usage_summary,
 )
-from chinescan.core.storage.sqlite import users
+from chinescan.core.identity import IdentityError
+from chinescan.core.storage.sqlite import records, users
 from chinescan.web.app import COOKIE_NAME, create_app
 from chinescan.web.auth import create_operator
 from chinescan.web.log_jobs import LogJobManager, LogSourceRegistry
@@ -51,6 +55,7 @@ def _app_with_plans(tmp_path: Path, settings=None):
     app.state.repository._owner_migration_applied = True
     app.state.repository._record_plan_attribution_applied = True
     app.state.repository._refresh_owner_tables()
+    app.state.identity_service.refresh_schema_compatibility()
     return app, owner_id
 
 
@@ -87,6 +92,11 @@ def _user(app, plan: str = "free", role: str = "user") -> str:
 def test_monthly_reservations_allow_tenth_and_refuse_eleventh(tmp_path: Path) -> None:
     app, owner_id = _app_with_plans(tmp_path)
     try:
+        default_limits = Settings(_env_file=None)
+        assert default_limits.free_code_scans_per_month == 10
+        assert default_limits.free_code_max_upload_bytes == 25 * 1024 * 1024
+        assert default_limits.free_code_max_files_per_upload == 2_000
+        assert default_limits.free_code_concurrent_jobs == 1
         user_id = _user(app)
         with app.state.repository.identity_context(user_id):
             for count in range(1, 11):
@@ -98,8 +108,9 @@ def test_monthly_reservations_allow_tenth_and_refuse_eleventh(tmp_path: Path) ->
                         ]
                         == count
                     )
-            with pytest.raises(EntitlementError, match="resets at the next UTC month"):
+            with pytest.raises(EntitlementError, match="resets at the next UTC month") as error:
                 reserve_usage(app.state.repository, user_id, "code_assessment", scan_limit=10)
+            assert error.value.code == "monthly_scan_limit"
             assert (
                 usage_summary(app.state.repository, user_id)["modules"]["code_assessment"]["used"]
                 == 10
@@ -109,6 +120,88 @@ def test_monthly_reservations_allow_tenth_and_refuse_eleventh(tmp_path: Path) ->
                 usage_summary(app.state.repository, user_id)["modules"]["code_assessment"]["used"]
                 == 10
             )
+    finally:
+        app.state.repository.close()
+
+
+def test_default_free_upload_and_concurrent_job_limits_are_http_errors(tmp_path: Path) -> None:
+    app, _owner_id = _app_with_plans(tmp_path)
+    owner_password = "Synthetic passphrase 71! Runtime"
+    email = f"limited-{uuid4().hex[:8]}@example.test"
+    try:
+        with (
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51221)) as owner,
+            TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51222)) as public,
+        ):
+            owner_csrf = _login(owner, "owner@example.test", owner_password)
+            invited = owner.post(
+                "/api/auth/invitations/user",
+                json={"email": email},
+                headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": owner_csrf},
+            )
+            assert invited.status_code == 201, invited.text
+            invitation = invited.json()
+            token = (
+                invitation.get("invitation_token") or invitation["invitation_url"].split("#", 1)[1]
+            )
+            accepted = public.post(
+                "/api/auth/invitations/accept",
+                json={
+                    "token": token,
+                    "email": email,
+                    "password": "Free user strong password 75!",
+                },
+                headers={"Origin": "http://127.0.0.1"},
+            )
+            assert accepted.status_code == 200, accepted.text
+            headers = {
+                "Origin": "http://127.0.0.1",
+                "X-CSRF-Token": accepted.json()["csrf_token"],
+            }
+            for expected_files, expected_bytes in (
+                (1, 25 * 1024 * 1024 + 1),
+                (2_001, 1),
+            ):
+                refused = public.post(
+                    "/api/projects/upload-sessions",
+                    json={
+                        "name": "Synthetic over-limit upload",
+                        "approved": True,
+                        "expected_file_count": expected_files,
+                        "expected_total_bytes": expected_bytes,
+                    },
+                    headers=headers,
+                )
+                assert refused.status_code == 402
+                assert refused.json()["detail"]["code"] == "upload_limit_exceeded"
+                assert "2000 files" in refused.json()["detail"]["message"]
+                assert "26214400 bytes" in refused.json()["detail"]["message"]
+
+            created = public.post(
+                "/api/projects/upload-folder",
+                json={
+                    "name": "Synthetic project",
+                    "approved": True,
+                    "files": [{"path": "sample.py", "content_base64": "cHJpbnQoJ29rJyk="}],
+                },
+                headers=headers,
+            )
+            assert created.status_code == 201, created.text
+            public_id = app.state.organization_service.user_id_for_email(email)
+            assert public_id
+            with app.state.repository.identity_context(public_id):
+                reserve_usage(
+                    app.state.repository,
+                    public_id,
+                    "code_assessment",
+                    scan_limit=10,
+                    concurrent_limit=1,
+                )
+            refused_job = public.post(
+                f"/api/projects/{created.json()['project_id']}/code-jobs", headers=headers
+            )
+            assert refused_job.status_code == 429
+            assert refused_job.json()["detail"]["code"] == "concurrent_job_limit"
     finally:
         app.state.repository.close()
 
@@ -249,6 +342,148 @@ def test_concurrent_job_limit_refuses_a_second_active_job(tmp_path: Path) -> Non
         app.state.repository.close()
 
 
+def test_stale_reservations_reconcile_crashes_without_touching_live_jobs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    app, _owner_id = _app_with_plans(tmp_path)
+    user_id = _user(app)
+    try:
+        now = datetime.now(UTC)
+        with app.state.repository.identity_context(user_id):
+            crashed = reserve_usage(
+                app.state.repository,
+                user_id,
+                "code_assessment",
+                scan_limit=10,
+                concurrent_limit=1,
+            )
+            younger = reserve_usage(
+                app.state.repository,
+                user_id,
+                "website_auditor",
+                scan_limit=10,
+                concurrent_limit=3,
+            )
+            live = reserve_usage(
+                app.state.repository,
+                user_id,
+                "log",
+                scan_limit=10,
+                concurrent_limit=1,
+            )
+            with app.state.repository.engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE usage_events SET created_at = :created WHERE id = :id"),
+                    {
+                        "created": (now - timedelta(hours=3)).isoformat(timespec="microseconds"),
+                        "id": crashed,
+                    },
+                )
+                connection.execute(
+                    text("UPDATE usage_events SET created_at = :created WHERE id = :id"),
+                    {
+                        "created": (now - timedelta(hours=1)).isoformat(timespec="microseconds"),
+                        "id": younger,
+                    },
+                )
+            workspace = app.state.organization_service.create_organization(
+                user_id, "Live job workspace", f"live-{uuid4().hex[:12]}"
+            )
+            with app.state.repository.worker_identity_context(user_id, workspace["id"]):
+                app.state.repository.save(
+                    "log_job",
+                    "synthetic-live-job",
+                    {
+                        "job_id": "synthetic-live-job",
+                        "usage_event_id": live,
+                        "status": "running",
+                    },
+                )
+            assert (
+                reconcile_stale_usage_reservations(
+                    app.state.repository, user_id, stale_after_seconds=7_200, now=now
+                )
+                == 1
+            )
+            with app.state.repository.engine.connect() as connection:
+                live_payload = connection.execute(
+                    select(records.c.payload).where(
+                        records.c.record_type == "log_job",
+                        records.c.record_id == "synthetic-live-job",
+                    )
+                ).scalar_one()
+                states = {
+                    row.id: row.outcome
+                    for row in connection.execute(
+                        text("SELECT id, outcome FROM usage_events WHERE id IN (:a, :b, :c)"),
+                        {"a": crashed, "b": younger, "c": live},
+                    ).all()
+                }
+            assert live_payload["status"] == "running"
+            assert live_payload["usage_event_id"] == live
+            assert states == {
+                crashed: "failed_no_work",
+                younger: "reserved",
+                live: "reserved",
+            }
+            with pytest.raises(EntitlementError) as still_active:
+                reserve_usage(
+                    app.state.repository,
+                    user_id,
+                    "log",
+                    scan_limit=10,
+                    concurrent_limit=1,
+                )
+            assert still_active.value.code == "concurrent_job_limit"
+            assert (
+                reserve_usage(
+                    app.state.repository,
+                    user_id,
+                    "code_assessment",
+                    scan_limit=10,
+                    concurrent_limit=1,
+                )
+                != crashed
+            )
+        assert "stale_usage_reservations_reconciled" in caplog.text
+    finally:
+        app.state.repository.close()
+
+
+def test_startup_reconciles_old_usage_reservation(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    app, _owner_id = _app_with_plans(tmp_path)
+    user_id = _user(app)
+    try:
+        with app.state.repository.identity_context(user_id):
+            workspace = app.state.organization_service.create_organization(
+                user_id,
+                "Personal workspace",
+                f"personal-{user_id.replace('-', '')[:20]}",
+            )
+            event_id = reserve_usage(
+                app.state.repository, user_id, "code_assessment", scan_limit=10
+            )
+            with app.state.repository.engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE usage_events SET created_at = :created WHERE id = :id"),
+                    {
+                        "created": (datetime.now(UTC) - timedelta(hours=3)).isoformat(
+                            timespec="microseconds"
+                        ),
+                        "id": event_id,
+                    },
+                )
+        assert workspace["id"]
+        with TestClient(app, base_url="http://127.0.0.1"):
+            with app.state.repository.identity_context(user_id):
+                summary = usage_summary(app.state.repository, user_id)
+            assert summary["modules"]["code_assessment"] == {"used": 0, "active": 0}, caplog.text
+    finally:
+        app.state.repository.close()
+
+
 @pytest.mark.parametrize(
     ("bucket", "maximum", "window_seconds"),
     [("", 1, 60), ("invalid", 0, 60), ("invalid", 1, 0)],
@@ -342,6 +577,169 @@ def test_usage_isolation_between_users(tmp_path: Path) -> None:
                 == 1
             )
             assert usage_summary(app.state.repository, user_b)["modules"] == {}
+    finally:
+        app.state.repository.close()
+
+
+def test_identity_schema_is_cached_and_rejects_an_unsupported_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, owner_id = _app_with_plans(tmp_path)
+    try:
+        identity = app.state.identity_service
+        assert identity.schema_revision == "0021_user_plans_and_usage"
+        assert identity._has_plan_column is True
+
+        def unexpected_reflection(*_args, **_kwargs):
+            raise AssertionError("identity requests must use the startup schema cache")
+
+        monkeypatch.setattr("chinescan.core.identity.inspect", unexpected_reflection)
+        assert identity.account_plan(owner_id) == "unlimited"
+        assert identity.authenticate("owner@example.test", "Synthetic passphrase 71! Runtime")
+        monkeypatch.undo()
+
+        monkeypatch.setattr(
+            "chinescan.core.identity.MigrationContext.configure",
+            staticmethod(
+                lambda _connection: SimpleNamespace(
+                    get_current_revision=lambda: "0015_durable_job_leases_actions"
+                )
+            ),
+        )
+        with pytest.raises(IdentityError, match="older than or incompatible"):
+            identity.refresh_schema_compatibility()
+        monkeypatch.setattr(
+            "chinescan.core.identity.MigrationContext.configure",
+            staticmethod(
+                lambda _connection: SimpleNamespace(
+                    get_current_revision=lambda: "0020_platform_invitations"
+                )
+            ),
+        )
+        monkeypatch.setattr(identity.engine.dialect, "name", "postgresql")
+        with pytest.raises(IdentityError, match="must be at revision 0021"):
+            identity.refresh_schema_compatibility()
+    finally:
+        app.state.repository.close()
+
+
+def test_set_plan_and_account_plan_cover_authorization_and_account_states(tmp_path: Path) -> None:
+    app, owner_id = _app_with_plans(tmp_path)
+    public_id = _user(app)
+    partner_id = _user(app, plan="unlimited", role="partner")
+    try:
+        identity = app.state.identity_service
+        assert identity.account_plan(public_id) == "free"
+        assert identity.account_plan("missing-user") is None
+        assert identity.set_plan(public_id, public_id, "premium") is None
+        with app.state.repository.identity_context(owner_id):
+            assert identity.set_plan(owner_id, "missing-user", "premium") is None
+            with pytest.raises(IdentityError, match="Plan must be"):
+                identity.set_plan(owner_id, public_id, "unlimited")
+            with pytest.raises(IdentityError, match="Only public user accounts"):
+                identity.set_plan(owner_id, partner_id, "premium")
+            changed = identity.set_plan(owner_id, public_id, "premium")
+            assert changed is not None and changed["plan"] == "premium"
+            assert identity.account_plan(public_id) == "premium"
+            assert identity.set_plan(owner_id, public_id, "free")["plan"] == "free"
+        with app.state.repository.identity_context(owner_id):
+            with app.state.repository.engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE users SET status = 'disabled' WHERE id = :user_id"),
+                    {"user_id": public_id},
+                )
+        assert identity.account_plan(public_id) is None
+    finally:
+        app.state.repository.close()
+
+
+def test_identity_totp_lifecycle_and_single_use_recovery_codes(tmp_path: Path) -> None:
+    app, owner_id = _app_with_plans(tmp_path)
+    identity = app.state.identity_service
+    now = 1_800_000_000
+    password = "Synthetic passphrase 71! Runtime"
+    try:
+        with app.state.repository.identity_context(owner_id):
+            assert identity.totp_status(owner_id) == {
+                "totp_enabled": False,
+                "recovery_codes_remaining": 0,
+            }
+            secret = identity.start_totp_enrollment(owner_id, now=now)
+            assert identity.confirm_totp_enrollment(owner_id, "000000", now=now) is None
+            recovery_codes = identity.confirm_totp_enrollment(
+                owner_id, generate_totp_code(secret, now=now), now=now
+            )
+            assert recovery_codes is not None and len(recovery_codes) == 10
+            assert identity.totp_status(owner_id) == {
+                "totp_enabled": True,
+                "recovery_codes_remaining": 10,
+            }
+            assert identity.password_requires_totp("owner@example.test", password)
+            assert identity.authenticate("owner@example.test", password) is None
+            assert identity.authenticate(
+                "owner@example.test",
+                password,
+                generate_totp_code(secret, now=now + 30),
+                now=now + 30,
+            )
+            assert identity.verify_totp(owner_id, recovery_codes[0], now=now + 60)
+            assert not identity.verify_totp(owner_id, recovery_codes[0], now=now + 90)
+            replacement_codes = identity.regenerate_recovery_codes(
+                owner_id, generate_totp_code(secret, now=now + 120), now=now + 120
+            )
+            assert replacement_codes is not None and len(replacement_codes) == 10
+            assert identity.totp_status(owner_id)["recovery_codes_remaining"] == 10
+            assert identity.disable_totp(
+                owner_id, generate_totp_code(secret, now=now + 150), now=now + 150
+            )
+            assert identity.totp_status(owner_id) == {
+                "totp_enabled": False,
+                "recovery_codes_remaining": 0,
+            }
+
+            expired_secret = identity.start_totp_enrollment(owner_id, now=now)
+            assert expired_secret
+            assert (
+                identity.confirm_totp_enrollment(
+                    owner_id,
+                    generate_totp_code(expired_secret, now=now),
+                    now=now + 600,
+                )
+                is None
+            )
+            assert identity.totp_status(owner_id)["totp_enabled"] is False
+    finally:
+        app.state.repository.close()
+
+
+def test_identity_password_change_rotates_auth_epoch_and_rejects_invalid_values(
+    tmp_path: Path,
+) -> None:
+    app, owner_id = _app_with_plans(tmp_path)
+    identity = app.state.identity_service
+    try:
+        with app.state.repository.identity_context(owner_id):
+            with app.state.repository.engine.connect() as connection:
+                before_epoch = connection.execute(
+                    select(users.c.auth_epoch).where(users.c.id == owner_id)
+                ).scalar_one()
+            assert (
+                identity.change_password(owner_id, "wrong password", "New password 76! Runtime")
+                is None
+            )
+            with pytest.raises(IdentityError, match="Password"):
+                identity.change_password(owner_id, "Synthetic passphrase 71! Runtime", "weak")
+            new_epoch = identity.change_password(
+                owner_id,
+                "Synthetic passphrase 71! Runtime",
+                "New strong passphrase 76! Runtime",
+            )
+            assert new_epoch and new_epoch != before_epoch
+            assert (
+                identity.authenticate("owner@example.test", "Synthetic passphrase 71! Runtime")
+                is None
+            )
+            assert identity.authenticate("owner@example.test", "New strong passphrase 76! Runtime")
     finally:
         app.state.repository.close()
 

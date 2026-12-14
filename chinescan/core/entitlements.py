@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, select, text, update
 
 from chinescan.core.storage.sqlite import (
     begin_immediate,
+    records,
     usage_events,
     user_rate_limit_events,
     users,
@@ -188,6 +189,79 @@ def finalize_usage(
                 finalized_at=datetime.now(UTC).isoformat(timespec="microseconds"),
             )
         )
+
+
+def reconcile_stale_usage_reservations(
+    repository: Any,
+    user_id: str,
+    *,
+    stale_after_seconds: int = 7_200,
+    now: datetime | None = None,
+) -> int:
+    """Fail old reservations whose persisted async job is no longer active."""
+    if stale_after_seconds < 1:
+        raise ValueError("stale_after_seconds must be positive")
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    cutoff = (current - timedelta(seconds=stale_after_seconds)).isoformat(timespec="microseconds")
+    with repository.engine.connect() as connection:
+        begin_immediate(connection)
+        try:
+            stale = connection.execute(
+                select(usage_events.c.id)
+                .where(
+                    usage_events.c.owner_user_id == user_id,
+                    usage_events.c.outcome == "reserved",
+                    usage_events.c.created_at <= cutoff,
+                )
+                .with_for_update()
+            ).all()
+            if not stale:
+                connection.commit()
+                return 0
+            stale_ids = [str(row.id) for row in stale]
+            active = {
+                str(row.usage_event_id)
+                for row in connection.execute(
+                    select(
+                        records.c.payload["usage_event_id"].as_string().label("usage_event_id")
+                    ).where(
+                        records.c.record_type.in_(
+                            ["code_job", "log_job", "chain_job", "malware_job"]
+                        ),
+                        records.c.payload["usage_event_id"].as_string().in_(stale_ids),
+                        records.c.payload["status"].as_string().in_(["queued", "running"]),
+                    )
+                ).all()
+                if row.usage_event_id
+            }
+            orphaned = [event_id for event_id in stale_ids if event_id not in active]
+            if orphaned:
+                connection.execute(
+                    update(usage_events)
+                    .where(
+                        usage_events.c.id.in_(orphaned),
+                        usage_events.c.owner_user_id == user_id,
+                        usage_events.c.outcome == "reserved",
+                    )
+                    .values(
+                        outcome="failed_no_work",
+                        finalized_at=current.isoformat(timespec="microseconds"),
+                    )
+                )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    if orphaned:
+        _LOGGER.info(
+            "stale_usage_reservations_reconciled",
+            extra={
+                "owner_user_id": user_id,
+                "reservation_count": len(orphaned),
+                "reservation_ids": orphaned,
+            },
+        )
+    return len(orphaned)
 
 
 def usage_summary(repository: Any, user_id: str, *, month: str | None = None) -> dict[str, Any]:

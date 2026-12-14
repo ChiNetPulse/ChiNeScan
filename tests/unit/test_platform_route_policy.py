@@ -207,6 +207,7 @@ def test_platform_invitation_creates_personal_accounts_and_limits_partner_invite
     command.upgrade(config, "0021_user_plans_and_usage")
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()
+    app.state.identity_service.refresh_schema_compatibility()
     try:
         with (
             TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51071)) as owner,
@@ -346,6 +347,7 @@ def test_platform_invitation_expiry_revocation_and_atomic_single_use(tmp_path: P
     command.upgrade(config, "0021_user_plans_and_usage")
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()
+    app.state.identity_service.refresh_schema_compatibility()
     try:
         with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51074)) as owner:
             base_headers = {"Origin": "http://127.0.0.1"}
@@ -483,6 +485,7 @@ def test_platform_invitation_falls_back_to_path_and_one_time_token(tmp_path: Pat
     )
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()
+    app.state.identity_service.refresh_schema_compatibility()
     try:
         with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51077)) as owner:
             login = owner.post(
@@ -539,6 +542,7 @@ def test_platform_inviter_must_remain_authorized_and_pending_invites_are_revoked
     )
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()
+    app.state.identity_service.refresh_schema_compatibility()
     owner_id = app.state.organization_service.operator_user_id
     assert owner_id is not None
     try:
