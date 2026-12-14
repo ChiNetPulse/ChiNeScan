@@ -93,12 +93,14 @@ class PostgresRepository(SQLiteRepository):
             ),
             "chinescan.organization_id": self._current_organization_id() or "",
             "chinescan.write_access": "true" if self._organization_write_access.get() else "false",
+            "chinescan.invitation_token_hash": self._invitation_token_hash.get() or "",
         }
         connection.execute(
             text(
                 "SELECT set_config(:user_setting, :user_value, true), "
                 "set_config(:organization_setting, :organization_value, true), "
-                "set_config(:write_setting, :write_value, true)"
+                "set_config(:write_setting, :write_value, true), "
+                "set_config('chinescan.invitation_token_hash', :invitation_hash, true)"
             ),
             {
                 "user_setting": "chinescan.user_id",
@@ -107,6 +109,7 @@ class PostgresRepository(SQLiteRepository):
                 "organization_value": values["chinescan.organization_id"],
                 "write_setting": "chinescan.write_access",
                 "write_value": values["chinescan.write_access"],
+                "invitation_hash": values["chinescan.invitation_token_hash"],
             },
         )
 
@@ -182,6 +185,9 @@ class PostgresRepository(SQLiteRepository):
             missing = required - tables
             with engine.connect() as connection:
                 revision = MigrationContext.configure(connection).get_current_revision()
+                if revision != "0020_platform_invitations":
+                    required.discard("platform_invitations")
+                    missing = required - tables
                 role = connection.execute(
                     text(
                         """
@@ -192,11 +198,11 @@ class PostgresRepository(SQLiteRepository):
                         """
                     )
                 ).one_or_none()
-                backend_policy_count = int(
+                backend_policy_table_count = int(
                     connection.execute(
                         text(
                             """
-                            SELECT count(*)
+                            SELECT count(DISTINCT tablename)
                               FROM pg_policies
                              WHERE schemaname = 'public'
                                AND policyname LIKE '%\\_backend' ESCAPE '\\'
@@ -294,6 +300,8 @@ class PostgresRepository(SQLiteRepository):
             if missing or revision not in {
                 "0017_owner_user_id",
                 "0018_owner_defaults_removed",
+                "0019_platform_partner_role",
+                "0020_platform_invitations",
             }:
                 raise StorageError(
                     "PostgreSQL schema is not the reviewed owner-based ChineScan schema; "
@@ -312,7 +320,7 @@ class PostgresRepository(SQLiteRepository):
                     "PostgreSQL backend must connect as the dedicated "
                     f"{POSTGRES_BACKEND_ROLE} role."
                 )
-            if backend_policy_count != len(required):
+            if backend_policy_table_count != len(required):
                 raise StorageError(
                     "PostgreSQL baseline is missing explicit policies for the "
                     f"{POSTGRES_BACKEND_ROLE} role."

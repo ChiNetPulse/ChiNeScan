@@ -13,6 +13,7 @@ def test_auth_api_and_cli_do_not_emit_planted_secrets_or_paths(tmp_path: Path, c
     password = "Canary-Password-Not-For-Logs-927!"
     credential = tmp_path / "canary-path-fragment" / "operator.json"
     credential.parent.mkdir()
+    create_operator(credential, "canary@example.test", password)
     caplog.set_level(logging.INFO)
     client = TestClient(
         create_app(tmp_path / "private-db-fragment.sqlite3", credential, serve_frontend=False),
@@ -26,7 +27,7 @@ def test_auth_api_and_cli_do_not_emit_planted_secrets_or_paths(tmp_path: Path, c
         json={"email": "canary@example.test", "password": password},
         headers=headers,
     )
-    assert signup.status_code == 201
+    assert signup.status_code == 400
     login = client.post(
         "/api/auth/login",
         json={"email": "canary@example.test", "password": password},

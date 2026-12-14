@@ -158,7 +158,6 @@ from chinescan.web.auth import (
     ProgressiveLockout,
     Session,
     SessionStore,
-    create_operator,
     ensure_operator_identity_id,
     migrate_legacy_operator,
     normalize_email,
@@ -235,8 +234,14 @@ class LoginRequest(BaseModel):
 class InvitationAcceptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=16, max_length=256)
+    email: str | None = Field(default=None, min_length=3, max_length=254)
     password: str | None = Field(default=None, min_length=1, max_length=1024)
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str | None) -> str | None:
+        return normalize_email(value) if value is not None else None
 
 
 class PasswordChangeRequest(BaseModel):
@@ -263,7 +268,18 @@ class PlatformRoleRequest(BaseModel):
 class SignupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=12, max_length=1024)
+    password: str = Field(min_length=1, max_length=1024)
+    token: str | None = Field(default=None, min_length=16, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class PlatformInviteRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    email: str = Field(min_length=3, max_length=254)
 
     @field_validator("email")
     @classmethod
@@ -2274,7 +2290,7 @@ def create_app(
         return {
             "authenticated": session is not None,
             "email_masked": masked,
-            "signup_available": operator_status(credentials) == "none",
+            "signup_available": False,
         }
 
     @application.get("/api/auth/csrf")
@@ -2377,39 +2393,28 @@ def create_app(
 
     @application.post("/api/auth/signup", response_model=AuthSessionResponse, status_code=201)
     def signup(payload: SignupRequest, request: Request, response: Response) -> dict[str, str]:
-        keys = lockout_keys(request, payload.email)
-        retry = auth_lockout.retry_after(keys)
+        # Signup remains invitation-only; count both valid and invalid attempts.
+        rate_keys = [
+            f"signup-rate-ip:{request.client.host if request.client else 'unknown'}",
+            f"signup-rate-email:{payload.email.casefold()}",
+        ]
+        retry = auth_lockout.reserve_rate_limit(rate_keys, maximum=5, window_seconds=60)
         if retry:
             raise lockout_response(retry)
+        if not payload.token:
+            raise HTTPException(status_code=400, detail="Invitation is invalid or unavailable.")
         try:
-            create_operator(credentials, payload.email, payload.password)
-        except CredentialError:
-            retry = auth_lockout.fail(keys)
-            if retry:
-                raise lockout_response(retry) from None
-            raise HTTPException(
-                status_code=400, detail="Account cannot be created with these details."
-            ) from None
-        auth_lockout.succeed(keys)
-        try:
-            stored_email = normalize_email(payload.email)
-            stable_identity = operator_identity_id(credentials)
-            if stable_identity is None:
-                stable_identity = ensure_operator_identity_id(credentials, str(uuid4()))
-            user, _personal_org = organization_service.ensure_operator(
-                stored_email, operator_auth_epoch(credentials), stable_identity
+            accepted = identity_service.accept_platform_invitation(
+                payload.token, payload.email, payload.password
             )
-            identity_service.migrate_operator_credentials(credentials, user["id"])
-        except Exception:
-            # The credential source remains intact; application startup/login
-            # retries the idempotent identity bootstrap and never rolls it back.
+        except IdentityError:
             raise HTTPException(
-                status_code=503, detail="Account identity is temporarily unavailable."
+                status_code=400, detail="Invitation is invalid or unavailable."
             ) from None
+        user = accepted["user"]
         opaque, session = sessions.create(
-            stored_email, operator_auth_epoch(credentials), user_id=user["id"]
+            user["email_normalized"], user["auth_epoch"], user_id=user["id"]
         )
-        application.state.local_operator_user_id = user["id"]
         response.set_cookie(
             COOKIE_NAME,
             opaque,
@@ -2529,31 +2534,40 @@ def create_app(
         token: str | None = Cookie(default=None, alias=COOKIE_NAME),
     ) -> dict[str, Any]:
         ip = request.client.host if request.client else "unknown"
-        keys = [f"invite-ip:{ip}"]
+        keys = [f"invite-ip:{ip}", f"invite-email:{(payload.email or '').casefold()}"]
+        rate_keys = [
+            f"invite-rate-ip:{ip}",
+            f"invite-rate-email:{(payload.email or '').casefold()}",
+        ]
+        retry = auth_lockout.reserve_rate_limit(rate_keys, maximum=5, window_seconds=60)
+        if retry:
+            raise lockout_response(retry)
         retry = auth_lockout.retry_after(keys)
         if retry:
             raise lockout_response(retry)
-        authenticated_user_id: str | None = None
-        existing_session = getattr(request.state, "authenticated_session", None)
-        if existing_session is None and token:
-            existing_session = sessions.get(token)
-        if existing_session and existing_session.user_id:
-            active = organization_service.get_active_user(existing_session.user_id)
-            if active and secrets.compare_digest(active["auth_epoch"], existing_session.auth_epoch):
-                authenticated_user_id = active["id"]
         try:
-            accepted = identity_service.accept_invitation(
-                payload.token,
-                password=payload.password,
-                display_name=payload.display_name,
-                authenticated_user_id=authenticated_user_id,
-            )
-        except IdentityError as exc:
+            if payload.email is not None and payload.password is not None:
+                accepted = identity_service.accept_platform_invitation(
+                    payload.token, payload.email, payload.password, payload.display_name
+                )
+            else:
+                active = getattr(request.state, "authenticated_session", None)
+                if active is None and token:
+                    active = sessions.get(token)
+                authenticated_user_id = active.user_id if active else None
+                accepted = identity_service.accept_invitation(
+                    payload.token,
+                    password=payload.password,
+                    display_name=payload.display_name,
+                    authenticated_user_id=authenticated_user_id,
+                )
+        except IdentityError:
             retry = auth_lockout.fail(keys)
             if retry:
                 raise lockout_response(retry) from None
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        auth_lockout.succeed(keys)
+            raise HTTPException(
+                status_code=400, detail="Invitation is invalid or unavailable."
+            ) from None
         user = accepted["user"]
         opaque, session = sessions.rotate(
             token, user["email_normalized"], user["auth_epoch"], user_id=user["id"]
@@ -2573,6 +2587,102 @@ def create_app(
             "organization_id": accepted["organization_id"],
             "role": accepted["role"],
         }
+
+    def platform_invitation_delivery(invitation: dict[str, Any]) -> dict[str, Any]:
+        token = str(invitation.pop("token"))
+        public_app_url = active_settings.public_app_url
+        if public_app_url is None and active_settings.cors_allowed_origins:
+            public_app_url = active_settings.cors_allowed_origins[0]
+        if public_app_url is not None:
+            invitation["invitation_url"] = f"{public_app_url.rstrip('/')}/accept-invitation#{token}"
+        else:
+            invitation["invitation_path"] = "/accept-invitation"
+            invitation["invitation_token"] = token
+        return invitation
+
+    def create_platform_invite(
+        role: str, email: str, request: Request, session: Session
+    ) -> dict[str, Any]:
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        ip = request.client.host if request.client else "unknown"
+        keys = [f"invite-create-ip:{ip}", f"invite-create-email:{email.casefold()}"]
+        rate_keys = [f"invite-create-rate-ip:{ip}", f"invite-create-rate-email:{email.casefold()}"]
+        retry = auth_lockout.reserve_rate_limit(rate_keys, maximum=5, window_seconds=60)
+        if retry:
+            raise lockout_response(retry)
+        retry = auth_lockout.retry_after(keys)
+        if retry:
+            raise lockout_response(retry)
+        try:
+            invitation = identity_service.create_platform_invitation(session.user_id, email, role)
+        except IdentityError:
+            auth_lockout.fail(keys)
+            raise HTTPException(status_code=400, detail="Invitation cannot be created.") from None
+        if invitation is None:
+            auth_lockout.fail(keys)
+            raise HTTPException(status_code=403, detail="Invitation is not permitted.")
+        return platform_invitation_delivery(invitation)
+
+    @application.post("/api/auth/invitations/partner", status_code=201)
+    def invite_partner(
+        payload: PlatformInviteRequest,
+        request: Request,
+        session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        return create_platform_invite("partner", payload.email, request, session)
+
+    @application.post("/api/auth/invitations/user", status_code=201)
+    def invite_user(
+        payload: PlatformInviteRequest,
+        request: Request,
+        session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        return create_platform_invite("user", payload.email, request, session)
+
+    @application.get("/api/auth/invitations")
+    def list_platform_invitations(session: Session = Depends(current_session)) -> dict[str, Any]:  # noqa: B008
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        rows = identity_service.list_platform_invitations(session.user_id)
+        if rows is None:
+            raise HTTPException(status_code=403, detail="Invitation access is not permitted.")
+        return {"items": rows}
+
+    @application.post("/api/auth/invitations/{invitation_id}/revoke")
+    def revoke_platform_invitation(
+        invitation_id: str,
+        session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        result = identity_service.revoke_platform_invitation(session.user_id, invitation_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Invitation not found.")
+        return result
+
+    @application.post("/api/auth/invitations/{invitation_id}/resend")
+    def resend_platform_invitation(
+        invitation_id: str,
+        session: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        result = identity_service.revoke_platform_invitation(
+            session.user_id, invitation_id, resend=True
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail="Invitation not found.")
+        return platform_invitation_delivery(result)
+
+    @application.get("/api/auth/users")
+    def list_platform_users(session: Session = Depends(current_session)) -> dict[str, Any]:  # noqa: B008
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        rows = identity_service.list_platform_users(session.user_id)
+        if rows is None:
+            raise HTTPException(status_code=403, detail="User administration is not permitted.")
+        return {"items": rows}
 
     @application.post("/api/auth/password/change")
     def change_password(
@@ -4348,6 +4458,7 @@ def create_app(
     if serve_frontend and FRONTEND_DIST.is_dir():
         for spa_path in (
             "/signup",
+            "/accept-invitation",
             "/forgot-password",
             "/reset-password",
             "/overview",

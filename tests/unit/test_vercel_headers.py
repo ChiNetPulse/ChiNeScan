@@ -46,7 +46,15 @@ def test_vercel_static_headers_match_backend_csp() -> None:
     ]
 
     spa_pattern = re.compile(r"^" + config["rewrites"][1]["source"] + r"$")
-    for deep_link in ("/", "/scans", "/findings", "/cases", "/website-auditor", "/signup"):
+    for deep_link in (
+        "/",
+        "/scans",
+        "/findings",
+        "/cases",
+        "/website-auditor",
+        "/signup",
+        "/accept-invitation",
+    ):
         assert spa_pattern.match(deep_link), f"SPA fallback missed {deep_link}"
     for non_spa in (
         "/api/health",

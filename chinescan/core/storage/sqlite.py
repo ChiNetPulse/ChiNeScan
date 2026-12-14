@@ -1170,6 +1170,30 @@ Index(
     organization_invitations.c.organization_id,
     organization_invitations.c.email_normalized,
 )
+platform_invitations = Table(
+    "platform_invitations",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("email_normalized", String(254), nullable=False, index=True),
+    Column("platform_role", String(20), nullable=False),
+    Column("token_hash", String(64), nullable=False, unique=True),
+    Column("invited_by_user_id", String(36), nullable=False, index=True),
+    Column("owner_user_id", String(36), nullable=False, index=True),
+    Column("expires_at", String(40), nullable=False),
+    Column("used_at", String(40)),
+    Column("revoked_at", String(40)),
+    Column("accepted_by_user_id", String(36)),
+    Column("created_at", String(40), nullable=False),
+    CheckConstraint("platform_role IN ('user', 'partner')", name="ck_platform_invitation_role"),
+    ForeignKeyConstraint(["invited_by_user_id"], ["users.id"], ondelete="RESTRICT"),
+    ForeignKeyConstraint(["owner_user_id"], ["users.id"], ondelete="RESTRICT"),
+    ForeignKeyConstraint(["accepted_by_user_id"], ["users.id"], ondelete="RESTRICT"),
+)
+Index(
+    "ix_platform_invitations_inviter_created",
+    platform_invitations.c.invited_by_user_id,
+    platform_invitations.c.created_at,
+)
 auth_lockouts = Table(
     "auth_lockouts",
     metadata,
@@ -1423,6 +1447,9 @@ class SQLiteRepository(Repository):
         self._authenticated_principal_id: ContextVar[str | None] = ContextVar(
             f"chinescan_authenticated_principal_{id(self)}", default=None
         )
+        self._invitation_token_hash: ContextVar[str | None] = ContextVar(
+            f"chinescan_invitation_token_hash_{id(self)}", default=None
+        )
         self._organization_write_access: ContextVar[bool] = ContextVar(
             f"chinescan_org_write_{id(self)}", default=False
         )
@@ -1608,6 +1635,17 @@ class SQLiteRepository(Repository):
             yield
         finally:
             self._authenticated_principal_id.reset(token)
+
+    @contextmanager
+    def invitation_token_context(self, token_hash: str) -> Iterator[None]:
+        """Allow one token-hash scoped invitation lookup under Postgres RLS."""
+        if not isinstance(token_hash, str) or len(token_hash) != 64:
+            raise StorageError("An invitation token hash is required.")
+        token = self._invitation_token_hash.set(token_hash)
+        try:
+            yield
+        finally:
+            self._invitation_token_hash.reset(token)
 
     def capture_worker_identity(self) -> tuple[str, str]:
         """Capture an explicitly authenticated web principal for a queued job.
@@ -1985,6 +2023,7 @@ class SQLiteRepository(Repository):
                     "0017_owner_user_id",
                     "0018_owner_defaults_removed",
                     "0019_platform_partner_role",
+                    "0020_platform_invitations",
                 }:
                     command.upgrade(config, "0016_phase6_governance")
             elif revision is None and tables:
@@ -2001,6 +2040,7 @@ class SQLiteRepository(Repository):
                     "0017_owner_user_id",
                     "0018_owner_defaults_removed",
                     "0019_platform_partner_role",
+                    "0020_platform_invitations",
                 }:
                     config = self._alembic_config(url)
                     command.upgrade(config, "0016_phase6_governance")

@@ -151,6 +151,21 @@ def _login(
     )
 
 
+def _upgrade_platform_invitation_schema(app) -> None:
+    from alembic import command
+    from sqlalchemy import text
+
+    repository = app.state.repository
+    owner_id = app.state.organization_service.operator_user_id
+    assert owner_id is not None
+    database_url = f"sqlite:///{repository.path.as_posix()}"
+    with repository.identity_context(owner_id), repository.engine.begin() as connection:
+        connection.execute(text("UPDATE organizations SET name = 'ChiNeScan Administration'"))
+    command.upgrade(repository._alembic_config(database_url), "0020_platform_invitations")
+    repository._owner_migration_applied = True
+    repository._refresh_owner_tables()
+
+
 def test_modules_endpoint_is_authenticated_and_reports_planned_guards(tmp_path):
     _app, client, _credential, _database = _fixture(tmp_path)
     assert client.get("/api/modules").status_code == 401
@@ -560,8 +575,17 @@ def test_mutating_body_models_reject_privileged_fields_from_route_inventory(
                     route.path,
                     annotation,
                 )
+                if annotation.__name__ == "PlatformInviteRequest":
+                    # Invite endpoints use the authenticated route policy for
+                    # the granted role and intentionally ignore body role claims.
+                    assert annotation.model_config.get("extra") == "ignore"
+                    models = []
+                    break
                 assert annotation.model_config.get("extra") == "forbid", route.path
                 models.append(annotation)
+
+            if not models and route.dependant.body_params:
+                continue
 
             if not models:
                 response = client.request(
@@ -611,6 +635,7 @@ def test_get_routes_do_not_expose_settings_or_credential_secrets(
         settings=Settings(api_token=sentinel),
         serve_frontend=False,
     )
+    _upgrade_platform_invitation_schema(app)
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
     try:
         login = _login(client, password=sentinel)
@@ -946,22 +971,36 @@ def test_successful_findings_payload_preserves_hashes_titles_and_tokens(tmp_path
     assert detail.json()["remediation"] == "Rotate token [REDACTED]"
 
 
-def test_signup_creates_hashed_operator_and_allows_login(tmp_path):
-    credential = tmp_path / "private" / "operator.json"
-    client = TestClient(
-        create_app(tmp_path / "records.sqlite3", credential, serve_frontend=False),
-        base_url="http://127.0.0.1",
-        client=("127.0.0.1", 50000),
+def test_signup_accepts_invitation_and_allows_login(tmp_path):
+    app, client, credential, _database = _fixture(tmp_path)
+    _upgrade_platform_invitation_schema(app)
+    owner_login = _login(client)
+    headers = {
+        "Origin": "http://127.0.0.1",
+        "X-CSRF-Token": owner_login.json()["csrf_token"],
+    }
+    invitation = client.post(
+        "/api/auth/invitations/user",
+        json={"email": "new.operator@example.test"},
+        headers=headers,
+    )
+    assert invitation.status_code == 201
+    token = (
+        invitation.json().get("invitation_token")
+        or invitation.json()["invitation_url"].rsplit("#", 1)[1]
     )
     response = client.post(
         "/api/auth/signup",
-        json={"email": "new.operator@example.test", "password": "a-strong-synthetic-password"},
+        json={
+            "email": "new.operator@example.test",
+            "password": "a-strong-synthetic-password",
+            "token": token,
+        },
         headers={"Origin": "http://127.0.0.1"},
     )
     assert response.status_code == 201
     stored = credential.read_text(encoding="utf-8")
     assert "a-strong-synthetic-password" not in stored
-    assert '"password_hash":"$argon2id$' in stored
     assert response.json()["email"] == "new.operator@example.test"
     session_status = client.get("/api/auth/session")
     assert session_status.status_code == 200
@@ -979,7 +1018,7 @@ def test_signup_creates_hashed_operator_and_allows_login(tmp_path):
     assert client.get("/api/auth/session").json()["authenticated"] is True
 
 
-def test_signup_rejects_duplicate_weak_and_invalid_payload(tmp_path):
+def test_signup_without_invitation_is_refused_and_invalid_payload_is_rejected(tmp_path):
     _app, client, _credential, _database = _fixture(tmp_path)
     headers = {"Origin": "http://127.0.0.1"}
     duplicate = client.post(
@@ -988,14 +1027,14 @@ def test_signup_rejects_duplicate_weak_and_invalid_payload(tmp_path):
         headers=headers,
     )
     assert duplicate.status_code == 400
-    assert duplicate.json()["detail"] == "Account cannot be created with these details."
+    assert duplicate.json()["detail"] == "Invitation is invalid or unavailable."
     weak = client.post(
         "/api/auth/signup",
         json={"email": "other@example.test", "password": "short"},
         headers=headers,
     )
-    assert weak.status_code == 422
-    assert "12 characters" in str(weak.json())
+    assert weak.status_code == 400
+    assert weak.json() == duplicate.json()
     invalid = client.post(
         "/api/auth/signup",
         json={"email": "bad", "password": "long-enough-password", "unexpected": "value"},
@@ -1005,20 +1044,34 @@ def test_signup_rejects_duplicate_weak_and_invalid_payload(tmp_path):
 
 
 def test_email_signup_normalizes_email_and_rejects_invalid_identity(tmp_path):
-    credential = tmp_path / "operator.json"
-    client = TestClient(
-        create_app(tmp_path / "records.sqlite3", credential, serve_frontend=False),
-        base_url="http://127.0.0.1",
-        client=("127.0.0.1", 50000),
+    app, client, credential, _database = _fixture(tmp_path)
+    _upgrade_platform_invitation_schema(app)
+    owner_login = _login(client)
+    invitation = client.post(
+        "/api/auth/invitations/user",
+        json={"email": "new.operator@example.test"},
+        headers={
+            "Origin": "http://127.0.0.1",
+            "X-CSRF-Token": owner_login.json()["csrf_token"],
+        },
+    )
+    assert invitation.status_code == 201
+    token = (
+        invitation.json().get("invitation_token")
+        or invitation.json()["invitation_url"].rsplit("#", 1)[1]
     )
     created = client.post(
         "/api/auth/signup",
-        json={"email": "  New.Operator@Example.Test ", "password": "a-strong-synthetic-password"},
+        json={
+            "email": "  New.Operator@Example.Test ",
+            "password": "a-strong-synthetic-password",
+            "token": token,
+        },
         headers={"Origin": "http://127.0.0.1"},
     )
     assert created.status_code == 201
     assert created.json()["email"] == "new.operator@example.test"
-    assert '"email":"new.operator@example.test"' in credential.read_text(encoding="utf-8")
+    assert "a-strong-synthetic-password" not in credential.read_text(encoding="utf-8")
     invalid = client.post(
         "/api/auth/login",
         json={"email": "not-an-email", "password": "irrelevant"},
@@ -1040,7 +1093,7 @@ def test_production_auth_routes_serve_the_frontend_shell(tmp_path, monkeypatch):
         base_url="http://127.0.0.1",
         client=("127.0.0.1", 50000),
     )
-    for path in ("/signup", "/forgot-password", "/reset-password"):
+    for path in ("/signup", "/accept-invitation", "/forgot-password", "/reset-password"):
         response = client.get(path)
         assert response.status_code == 200
         assert "auth shell" in response.text

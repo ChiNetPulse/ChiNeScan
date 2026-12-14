@@ -147,6 +147,7 @@ class Settings(BaseSettings):
     # Remote browser access is opt-in. Keep the local default empty so the
     # existing same-origin/loopback deployment remains the safe baseline.
     cors_allowed_origins: list[str] = Field(default_factory=list)
+    public_app_url: str | None = None
     secure_cookie: bool = False
     malware_managed_directory: Path | None = None
     malware_evidence_org_quota_bytes: int = Field(
@@ -245,6 +246,28 @@ class Settings(BaseSettings):
                 raise ValueError("cors_allowed_origins must contain exact HTTP(S) origins")
             normalized.append(origin.rstrip("/"))
         return list(dict.fromkeys(normalized))
+
+    @field_validator("public_app_url")
+    @classmethod
+    def validate_public_app_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        try:
+            parsed = urlsplit(value)
+        except ValueError as exc:
+            raise ValueError("public_app_url must be an exact HTTP(S) origin") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.username
+            or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("public_app_url must be an exact HTTP(S) origin")
+        return f"{parsed.scheme}://{parsed.netloc}"
 
     @field_validator("database_url")
     @classmethod
