@@ -464,6 +464,78 @@ def test_free_retention_dry_run_then_deletes_only_old_free_records(tmp_path: Pat
         app.state.repository.close()
 
 
+def test_retention_keeps_projects_with_new_scans_and_removes_upload_projects(
+    tmp_path: Path,
+) -> None:
+    app, _owner_id = _app_with_plans(tmp_path)
+    free_user = _user(app)
+    try:
+        with app.state.repository.identity_context(free_user):
+            workspace = app.state.organization_service.create_organization(
+                free_user, "Retention workspace", f"retention-{uuid4().hex[:12]}"
+            )
+        kept_project_id, upload_project_id = str(uuid4()), str(uuid4())
+        recent_scan_id = str(uuid4())
+        with app.state.repository.worker_identity_context(free_user, workspace["id"]):
+            app.state.repository.save(
+                "project",
+                kept_project_id,
+                {"project_id": kept_project_id, "name": "Kept", "kind": "local"},
+            )
+            app.state.repository.save(
+                "scan", recent_scan_id, {"scan_id": recent_scan_id, "project_id": kept_project_id}
+            )
+            app.state.repository.save(
+                "project",
+                upload_project_id,
+                {
+                    "project_id": upload_project_id,
+                    "name": "Managed upload",
+                    "kind": "upload",
+                    "configured_by": "dashboard",
+                },
+            )
+            with app.state.repository.engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE record_ownership SET created_at = :created_at "
+                        "WHERE owner_user_id = :owner_user_id AND record_type = 'project'"
+                    ),
+                    {
+                        "created_at": (datetime.now(UTC) - timedelta(days=31)).isoformat(
+                            timespec="microseconds"
+                        ),
+                        "owner_user_id": free_user,
+                    },
+                )
+
+        class RecordingProjectService:
+            def __init__(self) -> None:
+                self.removed: list[tuple[str, str]] = []
+
+            def remove(self, project_id: str, name: str) -> None:
+                self.removed.append((project_id, name))
+
+        project_service = RecordingProjectService()
+        with app.state.repository.worker_identity_context(free_user, workspace["id"]):
+            result = run_free_code_retention(
+                app.state.repository,
+                free_user,
+                project_service,
+                retention_days=30,
+                dry_run=False,
+            )
+        assert result["candidate_count"] == 1
+        assert result["deleted_count"] == 1
+        with app.state.repository.worker_identity_context(free_user, workspace["id"]):
+            assert app.state.repository.get("project", kept_project_id) is not None
+            assert app.state.repository.get("scan", recent_scan_id) is not None
+            assert app.state.repository.get("project", upload_project_id) is None
+        assert project_service.removed == [(upload_project_id, "Managed upload")]
+    finally:
+        app.state.repository.close()
+
+
 def test_owner_plan_switch_immediately_unlocks_premium_module(tmp_path: Path) -> None:
     app, owner_id = _app_with_plans(tmp_path)
     owner_password = "Synthetic passphrase 71! Runtime"
