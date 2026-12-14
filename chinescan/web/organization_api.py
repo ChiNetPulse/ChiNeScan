@@ -117,6 +117,7 @@ def create_organization_router(
                 "status",
                 "created_at",
                 "platform_role",
+                "plan",
             )
         }
 

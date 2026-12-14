@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from alembic import command
 from sqlalchemy import create_engine, text
 
 from chinescan.core.first_superuser import (
@@ -16,6 +17,7 @@ from chinescan.core.first_superuser import (
 from chinescan.core.identity import IdentityService
 from chinescan.core.organizations import OrganizationService
 from chinescan.core.storage.postgres import PostgresRepository
+from chinescan.core.storage.sqlite import SQLiteRepository
 
 
 def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
@@ -79,6 +81,8 @@ def test_first_superuser_bootstrap_is_one_time_and_authorizes_admin(tmp_path):
             db.execute(verify_defaults)
     finally:
         admin_engine.dispose()
+
+    command.upgrade(SQLiteRepository._alembic_config(admin_url), "0021_user_plans_and_usage")
 
     repository = PostgresRepository(url, storage_root=tmp_path)
     try:

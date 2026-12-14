@@ -148,6 +148,20 @@ class Settings(BaseSettings):
     # existing same-origin/loopback deployment remains the safe baseline.
     cors_allowed_origins: list[str] = Field(default_factory=list)
     public_app_url: str | None = None
+    # Public account entitlement limits. Values are loaded from TOML and can be
+    # overridden with CHINESCAN_<FIELD> environment variables.
+    free_code_scans_per_month: int = Field(default=10, ge=1, le=10_000)
+    free_code_max_upload_bytes: int = Field(default=26_214_400, ge=1, le=1_073_741_824)
+    free_code_max_files_per_upload: int = Field(default=2_000, ge=1, le=200_000)
+    free_code_concurrent_jobs: int = Field(default=1, ge=1, le=64)
+    free_code_retention_days: int = Field(default=30, ge=1, le=3_650)
+    free_code_retention_enabled: bool = False
+    free_code_retention_dry_run: bool = True
+    premium_website_auditor_scans_per_month: int = Field(default=100, ge=1, le=100_000)
+    premium_ssl_analyzer_scans_per_month: int = Field(default=100, ge=1, le=100_000)
+    premium_log_scans_per_month: int = Field(default=100, ge=1, le=100_000)
+    premium_malware_scans_per_month: int = Field(default=100, ge=1, le=100_000)
+    premium_chain_scans_per_month: int = Field(default=100, ge=1, le=100_000)
     secure_cookie: bool = False
     malware_managed_directory: Path | None = None
     malware_evidence_org_quota_bytes: int = Field(

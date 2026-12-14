@@ -78,12 +78,14 @@ users = Table(
     Column("display_name", String(120), nullable=False),
     Column("status", String(20), nullable=False),
     Column("platform_role", String(20), nullable=False, default="user", server_default="user"),
+    Column("plan", String(20), nullable=False, server_default="free"),
     Column("auth_epoch", String(64), nullable=False),
     Column("created_at", String(40), nullable=False),
     Column("updated_at", String(40), nullable=False),
     CheckConstraint(
         "platform_role IN ('user', 'partner', 'superuser')", name="ck_users_platform_role"
     ),
+    CheckConstraint("plan IN ('free', 'premium', 'unlimited')", name="ck_users_plan"),
 )
 Index(
     "uq_users_single_platform_superuser",
@@ -182,6 +184,7 @@ record_ownership = Table(
     Column("organization_id", String(36), nullable=False, index=True),
     Column("engagement_id", String(36)),
     Column("created_at", String(40), nullable=False),
+    Column("created_under_plan", String(20), nullable=False, server_default="legacy"),
     ForeignKeyConstraint(
         ["record_type", "record_id"],
         ["records.record_type", "records.record_id"],
@@ -1189,6 +1192,48 @@ platform_invitations = Table(
     ForeignKeyConstraint(["owner_user_id"], ["users.id"], ondelete="RESTRICT"),
     ForeignKeyConstraint(["accepted_by_user_id"], ["users.id"], ondelete="RESTRICT"),
 )
+usage_events = Table(
+    "usage_events",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("owner_user_id", String(36), nullable=False, index=True),
+    Column("module", String(40), nullable=False),
+    Column("action", String(40), nullable=False, server_default="scan"),
+    Column("month_utc", String(7), nullable=False),
+    Column("job_id", String(255)),
+    Column("units", Integer, nullable=False, server_default="1"),
+    Column("outcome", String(24), nullable=False),
+    Column("created_at", String(40), nullable=False),
+    Column("finalized_at", String(40)),
+    ForeignKeyConstraint(["owner_user_id"], ["users.id"], ondelete="RESTRICT"),
+    CheckConstraint("units > 0", name="ck_usage_events_units_positive"),
+    CheckConstraint(
+        "outcome IN ('reserved', 'completed', 'failed_work', 'failed_no_work')",
+        name="ck_usage_events_outcome",
+    ),
+    UniqueConstraint("owner_user_id", "module", "job_id", name="uq_usage_event_job"),
+)
+Index(
+    "ix_usage_events_month_module",
+    usage_events.c.owner_user_id,
+    usage_events.c.month_utc,
+    usage_events.c.module,
+)
+user_rate_limit_events = Table(
+    "user_rate_limit_events",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("owner_user_id", String(36), nullable=False),
+    Column("bucket", String(80), nullable=False),
+    Column("created_at", String(40), nullable=False),
+    ForeignKeyConstraint(["owner_user_id"], ["users.id"], ondelete="CASCADE"),
+)
+Index(
+    "ix_user_rate_limit_owner_bucket_time",
+    user_rate_limit_events.c.owner_user_id,
+    user_rate_limit_events.c.bucket,
+    user_rate_limit_events.c.created_at,
+)
 Index(
     "ix_platform_invitations_inviter_created",
     platform_invitations.c.invited_by_user_id,
@@ -1429,6 +1474,9 @@ class SQLiteRepository(Repository):
         self._enable_foreign_keys(self.engine)
         self._owner_migration_applied = "owner_user_id" in {
             column["name"] for column in inspect(self.engine).get_columns("records")
+        }
+        self._record_plan_attribution_applied = "created_under_plan" in {
+            column["name"] for column in inspect(self.engine).get_columns("record_ownership")
         }
         self._refresh_owner_tables()
         self._initialize_context()
@@ -1907,15 +1955,23 @@ class SQLiteRepository(Repository):
         if exists is None:
             from chinescan.core.organizations import now_iso
 
-            connection.execute(
-                record_ownership.insert().values(
-                    record_type=record_type,
-                    record_id=record_id,
-                    organization_id=organization_id,
-                    engagement_id=engagement_id,
-                    created_at=now_iso(),
+            ownership_values: dict[str, Any] = {
+                "record_type": record_type,
+                "record_id": record_id,
+                "organization_id": organization_id,
+                "engagement_id": engagement_id,
+                "created_at": now_iso(),
+            }
+            if self._record_plan_attribution_applied:
+                created_under_plan = connection.execute(
+                    select(users.c.plan).where(users.c.id == principal_id)
+                ).scalar_one_or_none()
+                ownership_values["created_under_plan"] = (
+                    created_under_plan
+                    if created_under_plan in {"free", "premium", "unlimited"}
+                    else "legacy"
                 )
-            )
+            connection.execute(record_ownership.insert().values(**ownership_values))
         if (
             newly_created
             and provenance is not None
@@ -2024,6 +2080,7 @@ class SQLiteRepository(Repository):
                     "0018_owner_defaults_removed",
                     "0019_platform_partner_role",
                     "0020_platform_invitations",
+                    "0021_user_plans_and_usage",
                 }:
                     command.upgrade(config, "0016_phase6_governance")
             elif revision is None and tables:
@@ -2041,6 +2098,7 @@ class SQLiteRepository(Repository):
                     "0018_owner_defaults_removed",
                     "0019_platform_partner_role",
                     "0020_platform_invitations",
+                    "0021_user_plans_and_usage",
                 }:
                     config = self._alembic_config(url)
                     command.upgrade(config, "0016_phase6_governance")

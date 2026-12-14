@@ -204,7 +204,7 @@ def test_platform_invitation_creates_personal_accounts_and_limits_partner_invite
     )
     config = SQLiteRepository._alembic_config(f"sqlite:///{db.as_posix()}")
     _upgrade_to_platform_roles(app)
-    command.upgrade(config, "0020_platform_invitations")
+    command.upgrade(config, "0021_user_plans_and_usage")
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()
     try:
@@ -343,7 +343,7 @@ def test_platform_invitation_expiry_revocation_and_atomic_single_use(tmp_path: P
     app = create_app(db, credential, serve_frontend=False)
     config = SQLiteRepository._alembic_config(f"sqlite:///{db.as_posix()}")
     _upgrade_to_platform_roles(app)
-    command.upgrade(config, "0020_platform_invitations")
+    command.upgrade(config, "0021_user_plans_and_usage")
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()
     try:
@@ -479,7 +479,7 @@ def test_platform_invitation_falls_back_to_path_and_one_time_token(tmp_path: Pat
     _upgrade_to_platform_roles(app)
     command.upgrade(
         SQLiteRepository._alembic_config(f"sqlite:///{db.as_posix()}"),
-        "0020_platform_invitations",
+        "0021_user_plans_and_usage",
     )
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()
@@ -535,7 +535,7 @@ def test_platform_inviter_must_remain_authorized_and_pending_invites_are_revoked
         SQLiteRepository._alembic_config(
             f"sqlite:///{(tmp_path / 'inviter-state.sqlite3').as_posix()}"
         ),
-        "0020_platform_invitations",
+        "0021_user_plans_and_usage",
     )
     app.state.repository._owner_migration_applied = True
     app.state.repository._refresh_owner_tables()

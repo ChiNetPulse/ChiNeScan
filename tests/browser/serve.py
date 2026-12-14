@@ -298,7 +298,7 @@ def main() -> None:
                 )
         finally:
             engine.dispose()
-        command.upgrade(SQLiteRepository._alembic_config(database_url), "0020_platform_invitations")
+        command.upgrade(SQLiteRepository._alembic_config(database_url), "0021_user_plans_and_usage")
         engine = create_engine(database_url)
         try:
             with engine.begin() as connection:

@@ -259,6 +259,8 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "organization_invitations",
         "auth_lockouts",
     }
+    invitation_tables = {"platform_invitations"}
+    entitlement_tables = {"usage_events", "user_rate_limit_events"}
     durable_job_tables = {
         "execution_action_attempts",
         "worker_leases",
@@ -286,6 +288,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         - identity_tables
         - durable_job_tables
         - phase6_tables
+        - entitlement_tables
     ):
         return None, "database contains an unsupported table layout"
     columns = connection.execute("PRAGMA table_info(records)").fetchall()
@@ -314,7 +317,13 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
     except sqlite3.Error:
         return None, "migration revision cannot be read"
     owner_expected = expected + [("owner_user_id", "VARCHAR(36)", 1, 0)]
-    if revision in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
+    if revision in {
+        "0017_owner_user_id",
+        "0018_owner_defaults_removed",
+        "0019_platform_partner_role",
+        "0020_platform_invitations",
+        "0021_user_plans_and_usage",
+    }:
         if signature != owner_expected:
             return revision, "records table does not match the owner schema"
     elif signature != expected:
@@ -409,6 +418,8 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0016_phase6_governance",
         "0017_owner_user_id",
         "0018_owner_defaults_removed",
+        "0019_platform_partner_role",
+        "0020_platform_invitations",
     } and app_extras != (
         dashboard_tables
         | organization_tables
@@ -421,9 +432,32 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         | identity_tables
         | durable_job_tables
         | phase6_tables
+        | (invitation_tables if revision == "0020_platform_invitations" else set())
     ):
         return revision, "Phase 6 governance tables do not match the supported schema"
-    if revision in {"0017_owner_user_id", "0018_owner_defaults_removed"}:
+    if revision == "0021_user_plans_and_usage" and app_extras != (
+        dashboard_tables
+        | organization_tables
+        | engagement_security_tables
+        | execution_tables
+        | execution_provenance_tables
+        | repository_tables
+        | log_evidence_tables
+        | malware_evidence_tables
+        | identity_tables
+        | durable_job_tables
+        | phase6_tables
+        | invitation_tables
+        | entitlement_tables
+    ):
+        return revision, "plan and usage tables do not match the supported schema"
+    if revision in {
+        "0017_owner_user_id",
+        "0018_owner_defaults_removed",
+        "0019_platform_partner_role",
+        "0020_platform_invitations",
+        "0021_user_plans_and_usage",
+    }:
         owner_tables = {
             row[0]
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -460,6 +494,9 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0016_phase6_governance",
         "0017_owner_user_id",
         "0018_owner_defaults_removed",
+        "0019_platform_partner_role",
+        "0020_platform_invitations",
+        "0021_user_plans_and_usage",
     }
     if revision not in supported_revisions and extras:
         return revision, "dashboard alert tables do not match migration revision"
@@ -490,6 +527,9 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0016_phase6_governance",
         "0017_owner_user_id",
         "0018_owner_defaults_removed",
+        "0019_platform_partner_role",
+        "0020_platform_invitations",
+        "0021_user_plans_and_usage",
     }:
         for table_name in organization_tables:
             if not connection.execute(

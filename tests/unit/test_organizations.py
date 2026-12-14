@@ -45,7 +45,18 @@ def test_operator_bootstrap_persists_identity_org_and_legacy_ownership(tmp_path:
     app = create_app(tmp_path / "data.sqlite3", credential, serve_frontend=False)
     repository = app.state.repository
     with repository.engine.connect() as connection:
-        user_rows = connection.execute(select(users)).all()
+        user_rows = connection.execute(
+            select(
+                users.c.id,
+                users.c.email_normalized,
+                users.c.display_name,
+                users.c.status,
+                users.c.platform_role,
+                users.c.auth_epoch,
+                users.c.created_at,
+                users.c.updated_at,
+            )
+        ).all()
         org_rows = connection.execute(select(organizations)).all()
         memberships = connection.execute(select(organization_memberships)).all()
         fk_enabled = connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one()
@@ -82,7 +93,18 @@ def test_identity_bootstrap_preserves_credential_file_and_never_exposes_auth_sec
     app = create_app(tmp_path / "data.sqlite3", credential, serve_frontend=False)
     assert credential.read_bytes() == before
     with app.state.repository.engine.connect() as connection:
-        user = connection.execute(select(users)).one()
+        user = connection.execute(
+            select(
+                users.c.id,
+                users.c.email_normalized,
+                users.c.display_name,
+                users.c.status,
+                users.c.platform_role,
+                users.c.auth_epoch,
+                users.c.created_at,
+                users.c.updated_at,
+            )
+        ).one()
     assert "SYNTHETIC-TOTP-SECRET" not in str(dict(user._mapping))
     assert "synthetic-reset-digest" not in str(dict(user._mapping))
     assert "recovery" not in str(dict(user._mapping)).lower()
@@ -102,10 +124,27 @@ def test_bootstrap_is_idempotent_and_preserves_existing_generic_records(tmp_path
     stored_user = app.state.organization_service.current_user(user_id)
     app.state.organization_service.ensure_operator("OWNER@example.test", stored_user["auth_epoch"])
     with repository.engine.connect() as connection:
-        user_rows = connection.execute(select(users)).all()
+        user_rows = connection.execute(
+            select(
+                users.c.id,
+                users.c.email_normalized,
+                users.c.display_name,
+                users.c.status,
+                users.c.platform_role,
+                users.c.auth_epoch,
+                users.c.created_at,
+                users.c.updated_at,
+            )
+        ).all()
         org_rows = connection.execute(select(organizations)).all()
         owner = connection.execute(
-            select(record_ownership).where(
+            select(
+                record_ownership.c.record_type,
+                record_ownership.c.record_id,
+                record_ownership.c.organization_id,
+                record_ownership.c.engagement_id,
+                record_ownership.c.created_at,
+            ).where(
                 record_ownership.c.record_type == "finding",
                 record_ownership.c.record_id == "synthetic-finding",
             )
@@ -484,7 +523,13 @@ def test_operator_email_recovery_preserves_persistent_identity_and_ownership(
     org_before = app.state.organization_service.personal_organization_id(user_before)
     with repository.engine.connect() as connection:
         owner_before = connection.execute(
-            select(record_ownership).where(record_ownership.c.record_id == "identity-bound")
+            select(
+                record_ownership.c.record_type,
+                record_ownership.c.record_id,
+                record_ownership.c.organization_id,
+                record_ownership.c.engagement_id,
+                record_ownership.c.created_at,
+            ).where(record_ownership.c.record_id == "identity-bound")
         ).one()
     old_credentials = json.loads(credential.read_text(encoding="utf-8"))
 
@@ -493,9 +538,26 @@ def test_operator_email_recovery_preserves_persistent_identity_and_ownership(
     assert next_app.state.local_operator_user_id == user_before
     assert next_app.state.organization_service.personal_organization_id(user_before) == org_before
     with next_app.state.repository.engine.connect() as connection:
-        user = connection.execute(select(users).where(users.c.id == user_before)).one()
+        user = connection.execute(
+            select(
+                users.c.id,
+                users.c.email_normalized,
+                users.c.display_name,
+                users.c.status,
+                users.c.platform_role,
+                users.c.auth_epoch,
+                users.c.created_at,
+                users.c.updated_at,
+            ).where(users.c.id == user_before)
+        ).one()
         owner_after = connection.execute(
-            select(record_ownership).where(record_ownership.c.record_id == "identity-bound")
+            select(
+                record_ownership.c.record_type,
+                record_ownership.c.record_id,
+                record_ownership.c.organization_id,
+                record_ownership.c.engagement_id,
+                record_ownership.c.created_at,
+            ).where(record_ownership.c.record_id == "identity-bound")
         ).one()
     assert user.email_normalized == "new@example.test"
     assert owner_after.organization_id == owner_before.organization_id == org_before

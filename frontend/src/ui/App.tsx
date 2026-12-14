@@ -124,6 +124,7 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState('');
   const [platformRole, setPlatformRole] = useState<'superuser' | 'partner' | 'user' | null>(null);
+  const [platformPlan, setPlatformPlan] = useState<'free' | 'premium' | 'unlimited'>('free');
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [invitationToken, setInvitationToken] = useState(() => window.location.pathname === '/accept-invitation' ? window.location.hash.slice(1) : '');
   const [error, setError] = useState('');
@@ -186,7 +187,7 @@ export function App() {
   }, []);
 
   const signOut = useCallback(() => {
-    setCsrfToken(''); setEmail(''); setPlatformRole(null); setOverview(null); setScanPage(null); setFindingPage(null);
+    setCsrfToken(''); setEmail(''); setPlatformRole(null); setPlatformPlan('free'); setOverview(null); setScanPage(null); setFindingPage(null);
     setDetail(null); setDetailData(null); setGraphScans([]); setGraphFindings([]); setGraphCases([]); setGraphScores([]); setGraphAlerts([]);
     setAuthPage('login'); window.history.replaceState({}, '', '/');
   }, []);
@@ -200,6 +201,7 @@ export function App() {
         setCsrfToken(csrf.csrf_token);
         const user = await api.currentUser().catch(() => null);
         setPlatformRole(user?.platform_role ?? 'user');
+        setPlatformPlan(user?.plan ?? 'free');
       }
     }).catch((reason: unknown) => {
       if (!(reason instanceof UnauthorizedError)) setError(messageOf(reason));
@@ -327,6 +329,7 @@ export function App() {
       setCsrfToken(session.csrf_token); setEmail(session.email);
       const user = await api.currentUser().catch(() => null);
       setPlatformRole(user?.platform_role ?? 'user');
+      setPlatformPlan(user?.plan ?? 'free');
       setLoginTransition(true);
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === 'mfa_required') setMfaRequired(true);
@@ -358,7 +361,7 @@ export function App() {
   if (!email) return authPage === 'accept'
     ? <AcceptInvitation token={invitationToken} busy={busy} error={error} onSubmit={async (token, invitedEmail, password) => {
       setBusy(true); setError('');
-      try { const session = await api.acceptInvitation(token, invitedEmail, password); setCsrfToken(session.csrf_token); setEmail(session.email); setPlatformRole(session.role); setInvitationToken(''); window.history.replaceState({}, '', '/'); }
+      try { const session = await api.acceptInvitation(token, invitedEmail, password); setCsrfToken(session.csrf_token); setEmail(session.email); setPlatformRole(session.role); setPlatformPlan(session.role === 'partner' ? 'unlimited' : 'free'); setInvitationToken(''); window.history.replaceState({}, '', '/'); }
       catch (reason) { setError(messageOf(reason)); }
       finally { setBusy(false); }
     }}/>
@@ -367,7 +370,7 @@ export function App() {
       ? <SignupDisabled onBack={() => navigateAuth('login', setAuthPage)}/>
       : <Signup busy={busy} error={error} onBack={() => navigateAuth('login', setAuthPage)} onSubmit={async (operatorEmail, password) => {
       setBusy(true); setError('');
-      try { const session = await api.signup(operatorEmail, password); setCsrfToken(session.csrf_token); setEmail(session.email); setPlatformRole('user'); window.history.replaceState({}, '', '/'); }
+      try { const session = await api.signup(operatorEmail, password); setCsrfToken(session.csrf_token); setEmail(session.email); setPlatformRole('user'); setPlatformPlan('free'); window.history.replaceState({}, '', '/'); }
       catch (reason) { setError(messageOf(reason)); }
       finally { setBusy(false); }
     }}/>
@@ -498,7 +501,7 @@ export function App() {
               onNavigateModule={(target) => navigateSection(target)}
             />
           )}
-          {section === 'nmap' && <ScannerWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} />}
+          {section === 'nmap' && (platformRole === 'user' ? <PlanLocked module="Network Scanner" /> : <ScannerWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} />)}
           {section === 'account' && (
             <AccountSecurityWorkspace
               onUnauthorized={signOut}
@@ -507,17 +510,18 @@ export function App() {
           {section === 'scans' && <ScanTable data={scanPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'scan', id })} />}
           {section === 'findings' && <FindingTable data={findingPage} page={page} onPage={setPage} onOpen={(id) => setDetail({ kind: 'finding', id })} />}
           {section === 'jobs' && <CodeJobsWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
-          {section === 'chain' && <ChainTraceWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
+          {section === 'chain' && (platformRole === 'user' && platformPlan === 'free' ? <PlanLocked module="On-chain tracing" /> : <ChainTraceWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />)}
           {section === 'projects' && <ProjectsWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} onCreateCase={(id) => { setCaseScanId(id); navigateSection('cases'); }} />}
-          {section === 'logs' && <LogJobsWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} />}
-          {section === 'malware' && <MalwareWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />}
+          {section === 'logs' && (platformRole === 'user' && platformPlan === 'free' ? <PlanLocked module="Log analysis" /> : <LogJobsWorkspace onUnauthorized={signOut} isOwner={platformRole === 'superuser'} />)}
+          {section === 'malware' && (platformRole === 'user' && platformPlan === 'free' ? <PlanLocked module="Malware Triage" /> : <MalwareWorkspace onUnauthorized={signOut} onOpenScan={(id) => { navigateSection('scans', { keepDetail: true }); setDetail({ kind: 'scan', id }); }} />)}
           {section === 'cases' && <CasesWorkspace onUnauthorized={signOut} initialScanId={caseScanId} initialCaseId={initialCaseId}/>}
           {section === 'status' && platformRole === 'superuser' && <SystemStatus onUnauthorized={signOut} />}
           {section === 'modules' && <ModulesWorkspace modules={modules} onLoad={loadModules} onUnauthorized={signOut} />}
           {section === 'users' && platformRole === 'superuser' && <UsersWorkspace role="superuser" />}
           {section === 'invite' && platformRole === 'partner' && <UsersWorkspace role="partner" />}
-          {section === 'website-auditor' && <WebsiteAuditorWorkspace onUnauthorized={signOut} />}
-          {section === 'ssl-analyzer' && <SSLAnalyzerWorkspace onUnauthorized={signOut} />}
+          {section === 'website-auditor' && (platformRole === 'user' && platformPlan === 'free' ? <PlanLocked module="Website Auditor" /> : <WebsiteAuditorWorkspace onUnauthorized={signOut} />)}
+          {section === 'ssl-analyzer' && (platformRole === 'user' && platformPlan === 'free' ? <PlanLocked module="SSL Analyzer" /> : <SSLAnalyzerWorkspace onUnauthorized={signOut} />)}
+          {platformRole === 'user' && <UsagePanel />}
         </Suspense>
       </section>
     </main>
@@ -526,7 +530,7 @@ export function App() {
 }
 
 function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
-  const [users, setUsers] = useState<Array<{ id: string; email_normalized: string; platform_role: 'superuser' | 'partner' | 'user'; status: string; created_at: string; last_login: string | null }>>([]);
+  const [users, setUsers] = useState<Array<{ id: string; email_normalized: string; platform_role: 'superuser' | 'partner' | 'user'; plan: 'free' | 'premium' | 'unlimited'; usage: { month_utc: string; modules: Record<string, { used: number; active: number }> }; status: string; created_at: string; last_login: string | null }>>([]);
   const [invitations, setInvitations] = useState<Array<{ id: string; email_normalized: string; platform_role: 'partner' | 'user'; expires_at: string; used_at: string | null; revoked_at: string | null }>>([]);
   const [email, setEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'partner' | 'user'>('user');
@@ -557,6 +561,9 @@ function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
   const updateStatus = async (id: string, next: 'active' | 'disabled') => {
     try { await api.updateAccountStatus(id, next); await reload(); } catch (reason) { setError(messageOf(reason)); }
   };
+  const updatePlan = async (id: string, next: 'free' | 'premium') => {
+    try { await api.updateUserPlan(id, next); await reload(); } catch (reason) { setError(messageOf(reason)); }
+  };
   const manageInvitation = async (id: string, action: 'revoke' | 'resend') => {
     try {
       if (action === 'revoke') await api.revokePlatformInvitation(id);
@@ -577,9 +584,21 @@ function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
       {delivery?.invitation_token && <div role="status"><p>No public app URL is configured. Copy the path and token separately, then share them with the invitee.</p><label>Invitation path<input readOnly aria-label="Invitation path" value={delivery.invitation_path ?? '/accept-invitation'} /></label><label>One-time invitation token<input readOnly aria-label="One-time invitation token" value={delivery.invitation_token} onFocus={(event) => event.currentTarget.select()} /></label></div>}
       {error && <p role="alert">{error}</p>}
     </article>
-    {role === 'superuser' && <article className="panel"><h2>Accounts</h2><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Last login</th><th>Actions</th></tr></thead><tbody>{users.map((account) => <tr key={account.id}><td>{account.email_normalized}</td><td>{account.platform_role === 'superuser' ? 'Owner' : <select aria-label={`Role for ${account.email_normalized}`} value={account.platform_role} onChange={(event) => void updateRole(account.id, event.target.value as 'partner' | 'user')}><option value="user">Public user</option><option value="partner">Partner</option></select>}</td><td>{account.status}</td><td>{dateOf(account.created_at)}</td><td>{account.last_login ? dateOf(account.last_login) : 'Never'}</td><td>{account.platform_role !== 'superuser' && <button onClick={() => void updateStatus(account.id, account.status === 'active' ? 'disabled' : 'active')}>{account.status === 'active' ? 'Disable' : 'Enable'}</button>}</td></tr>)}</tbody></table></article>}
+    {role === 'superuser' && <article className="panel"><h2>Accounts</h2><table><thead><tr><th>Email</th><th>Role</th><th>Plan</th><th>This month</th><th>Status</th><th>Created</th><th>Last login</th><th>Actions</th></tr></thead><tbody>{users.map((account) => <tr key={account.id}><td>{account.email_normalized}</td><td>{account.platform_role === 'superuser' ? 'Owner' : <select aria-label={`Role for ${account.email_normalized}`} value={account.platform_role} onChange={(event) => void updateRole(account.id, event.target.value as 'partner' | 'user')}><option value="user">Public user</option><option value="partner">Partner</option></select>}</td><td>{account.platform_role === 'user' ? <select aria-label={`Plan for ${account.email_normalized}`} value={account.plan} onChange={(event) => void updatePlan(account.id, event.target.value as 'free' | 'premium')}><option value="free">Free</option><option value="premium">Premium</option></select> : 'Unlimited'}</td><td>{Object.entries(account.usage.modules).map(([module, value]) => `${module}: ${value.used}`).join(' · ') || '0 scans'}</td><td>{account.status}</td><td>{dateOf(account.created_at)}</td><td>{account.last_login ? dateOf(account.last_login) : 'Never'}</td><td>{account.platform_role !== 'superuser' && <button onClick={() => void updateStatus(account.id, account.status === 'active' ? 'disabled' : 'active')}>{account.status === 'active' ? 'Disable' : 'Enable'}</button>}</td></tr>)}</tbody></table></article>}
     <article className="panel"><h2>{role === 'superuser' ? 'Invitations' : 'Invitations you sent'}</h2><ul>{invitations.map((item) => <li key={item.id}>{item.email_normalized} · {item.platform_role} · expires {dateOf(item.expires_at)}{!item.used_at && !item.revoked_at && role === 'superuser' && <> <button onClick={() => void manageInvitation(item.id, 'resend')}>Resend</button> <button onClick={() => void manageInvitation(item.id, 'revoke')}>Revoke</button></>}</li>)}</ul></article>
   </div>;
+}
+
+function UsagePanel() {
+  const [account, setAccount] = useState<Awaited<ReturnType<typeof api.myUsage>> | null>(null);
+  useEffect(() => { void Promise.resolve().then(() => api.myUsage()).then((value) => setAccount(value && value.usage ? value : null)).catch(() => setAccount(null)); }, []);
+  if (!account) return null;
+  const codeUsed = account.usage.modules.code_assessment?.used ?? 0;
+  return <article className="panel" aria-label="Plan and usage"><h2>Your plan: {account.plan}</h2><p>Usage this month ({account.usage.month_utc} UTC)</p><p>Code Assessment: {account.plan === 'free' ? `${codeUsed} of ${account.limits.free_code_scans_per_month} scans used` : `${codeUsed} scans used`}</p>{Object.entries(account.usage.modules).filter(([module]) => module !== 'code_assessment').map(([module, value]) => <p key={module}>{module.replaceAll('_', ' ')}: {value.used} used</p>)}</article>;
+}
+
+function PlanLocked({ module }: { module: string }) {
+  return <article className="panel" role="status"><h2>{module}</h2><p>{module} is not available on your plan.</p></article>;
 }
 
 function ModulesWorkspace({ modules, onLoad, onUnauthorized }: { modules: ModuleCapability[]; onLoad: () => Promise<void>; onUnauthorized: () => void }) {

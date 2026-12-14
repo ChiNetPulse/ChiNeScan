@@ -97,7 +97,7 @@ export const api = {
   chainGraph: (id: string) => request<ChainGraph>(`/api/chain/traces/${encodeURIComponent(id)}/graph`),
   chainExportUrl: (id: string, fmt: string) => `/api/chain/traces/${encodeURIComponent(id)}/export/${encodeURIComponent(fmt)}`,
   session: () => request<{ authenticated: boolean; email_masked: string | null; signup_available: boolean }>('/api/auth/session'),
-  currentUser: () => request<{ id: string; email_normalized: string; display_name: string; status: string; created_at: string; platform_role: 'superuser' | 'partner' | 'user' }>('/api/auth/me'),
+  currentUser: () => request<{ id: string; email_normalized: string; display_name: string; status: string; created_at: string; platform_role: 'superuser' | 'partner' | 'user'; plan: 'free' | 'premium' | 'unlimited' }>('/api/auth/me'),
   csrf: () => request<{ csrf_token: string }>('/api/auth/csrf'),
   login: (email: string, password: string, totp_code?: string) => request<{ email: string; csrf_token: string }>('/api/auth/login', {
     method: 'POST', body: JSON.stringify(totp_code ? { email, password, totp_code } : { email, password }),
@@ -108,7 +108,9 @@ export const api = {
   acceptInvitation: (token: string, email: string, password: string) => request<{ email: string; csrf_token: string; role: 'user' | 'partner' }>('/api/auth/invitations/accept', {
     method: 'POST', body: JSON.stringify({ token, email, password }),
   }),
-  platformUsers: () => request<{ items: Array<{ id: string; email_normalized: string; display_name: string; platform_role: 'superuser' | 'partner' | 'user'; status: string; created_at: string; last_login: string | null }> }>('/api/auth/users'),
+  platformUsers: () => request<{ items: Array<{ id: string; email_normalized: string; display_name: string; platform_role: 'superuser' | 'partner' | 'user'; plan: 'free' | 'premium' | 'unlimited'; usage: { month_utc: string; modules: Record<string, { used: number; active: number }> }; status: string; created_at: string; last_login: string | null }> }>('/api/auth/users'),
+  myUsage: () => request<{ plan: 'free' | 'premium' | 'unlimited'; usage: { month_utc: string; modules: Record<string, { used: number; active: number }> }; limits: { free_code_scans_per_month: number; free_code_max_upload_bytes: number; free_code_max_files_per_upload: number; free_code_concurrent_jobs: number; free_code_retention_days: number } }>('/api/auth/usage'),
+  updateUserPlan: (id: string, plan: 'free' | 'premium') => request<{ id: string; plan: 'free' | 'premium' }>('/api/auth/users/' + encodeURIComponent(id) + '/plan', { method: 'PATCH', body: JSON.stringify({ plan }) }),
   platformInvitations: () => request<{ items: Array<{ id: string; email_normalized: string; platform_role: 'partner' | 'user'; expires_at: string; used_at: string | null; revoked_at: string | null; created_at: string }> }>('/api/auth/invitations'),
   createPlatformInvitation: (email: string, role: 'partner' | 'user') => request<PlatformInvitationDelivery>('/api/auth/invitations/' + role, { method: 'POST', body: JSON.stringify({ email }) }),
   updatePlatformRole: (id: string, platform_role: 'partner' | 'user') => request<{ id: string }>('/api/auth/users/' + encodeURIComponent(id) + '/role', { method: 'PATCH', body: JSON.stringify({ platform_role }) }),

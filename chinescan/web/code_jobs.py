@@ -94,7 +94,7 @@ class CodeJobManager:
         if self._thread:
             self._thread.join()
 
-    def submit(self, project_id: str) -> dict[str, Any]:
+    def submit(self, project_id: str, *, usage_event_id: str | None = None) -> dict[str, Any]:
         user_id, organization_id = self.repository.capture_worker_identity()
         name, _root = self.registry.resolve(project_id)
         with self._condition, self.lock:
@@ -113,6 +113,7 @@ class CodeJobManager:
                 "project_name": name,
                 "requesting_user_id": user_id,
                 "requesting_organization_id": organization_id,
+                "usage_event_id": usage_event_id,
                 "status": "queued",
                 "created_at": now,
                 "started_at": None,
@@ -164,6 +165,17 @@ class CodeJobManager:
                     return job
                 with self.repository.worker_identity_context(user_id, organization_id):
                     self.repository.save("code_job", job_id, job)
+                    usage_event_id = job.get("usage_event_id")
+                    if isinstance(usage_event_id, str) and usage_event_id:
+                        from chinescan.core.entitlements import finalize_usage
+
+                        finalize_usage(
+                            self.repository,
+                            usage_event_id,
+                            owner_user_id=user_id,
+                            job_id=job_id,
+                            did_work=bool(job.get("scan_id")),
+                        )
             except StorageError:
                 logger.info("code_job_recovery_identity_unavailable", extra={"job_id": job_id})
         return job
@@ -257,6 +269,20 @@ class CodeJobManager:
             if acquired:
                 self.execution_gate.release()
         self._save(job)
+        usage_event_id = job.get("usage_event_id")
+        if isinstance(usage_event_id, str) and usage_event_id:
+            from chinescan.core.entitlements import finalize_usage
+
+            try:
+                finalize_usage(
+                    self.repository,
+                    usage_event_id,
+                    owner_user_id=user_id,
+                    job_id=job_id,
+                    did_work=job.get("status") == "succeeded" or bool(job.get("scan_id")),
+                )
+            except Exception:
+                logger.exception("code_job_usage_finalize_failed", extra={"job_id": job_id})
 
     def _save(self, item: dict[str, Any]) -> None:
         with self.lock:

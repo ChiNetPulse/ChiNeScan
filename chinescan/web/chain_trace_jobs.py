@@ -49,7 +49,9 @@ class ChainTraceJobManager:
         if self.thread:
             self.thread.join()
 
-    def submit(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def submit(
+        self, payload: dict[str, Any], *, usage_event_id: str | None = None
+    ) -> dict[str, Any]:
         user_id, organization_id = self.repository.capture_worker_identity()
         with self.condition:
             if len(self.queue) >= 4:
@@ -60,6 +62,7 @@ class ChainTraceJobManager:
                 "created_at": datetime.now(UTC).isoformat(),
                 "requesting_user_id": user_id,
                 "requesting_organization_id": organization_id,
+                "usage_event_id": usage_event_id,
                 "scan_id": None,
                 "error": None,
                 **payload,
@@ -91,6 +94,17 @@ class ChainTraceJobManager:
                             return job
                         with self.repository.worker_identity_context(user_id, organization_id):
                             self.repository.save("chain_job", job_id, job)
+                            usage_event_id = job.get("usage_event_id")
+                            if isinstance(usage_event_id, str) and usage_event_id:
+                                from chinescan.core.entitlements import finalize_usage
+
+                                finalize_usage(
+                                    self.repository,
+                                    usage_event_id,
+                                    owner_user_id=user_id,
+                                    job_id=job_id,
+                                    did_work=bool(job.get("scan_id")),
+                                )
                     except StorageError:
                         pass
         return job
@@ -183,6 +197,17 @@ class ChainTraceJobManager:
                 error="Chain tracing failed; inspect the local scan coverage records.",
             )
         self.repository.save("chain_job", job_id, job)
+        usage_event_id = job.get("usage_event_id")
+        if isinstance(usage_event_id, str) and usage_event_id:
+            from chinescan.core.entitlements import finalize_usage
+
+            finalize_usage(
+                self.repository,
+                usage_event_id,
+                owner_user_id=user_id,
+                job_id=job_id,
+                did_work=bool(job.get("scan_id")),
+            )
 
 
 class _OfflineEmptyProvider:

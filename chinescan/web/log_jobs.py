@@ -279,7 +279,7 @@ class LogJobManager:
         if self._thread:
             self._thread.join()
 
-    def submit(self, source_id: str) -> dict[str, Any]:
+    def submit(self, source_id: str, *, usage_event_id: str | None = None) -> dict[str, Any]:
         user_id, organization_id = self.repository.capture_worker_identity()
         name, _root, _rules, _iocs = self.registry.resolve(source_id)
         with self._condition, self.lock:
@@ -291,6 +291,7 @@ class LogJobManager:
                 "source_name": name,
                 "requesting_user_id": user_id,
                 "requesting_organization_id": organization_id,
+                "usage_event_id": usage_event_id,
                 "status": "queued",
                 "created_at": _now(),
                 "started_at": None,
@@ -308,7 +309,11 @@ class LogJobManager:
             return item
 
     def submit_project(
-        self, project_id: str, location_ids: list[str] | None = None
+        self,
+        project_id: str,
+        location_ids: list[str] | None = None,
+        *,
+        usage_event_id: str | None = None,
     ) -> dict[str, Any]:
         user_id, organization_id = self.repository.capture_worker_identity()
         if self.project_locations is None:
@@ -332,6 +337,7 @@ class LogJobManager:
                 "location_ids": selected,
                 "requesting_user_id": user_id,
                 "requesting_organization_id": organization_id,
+                "usage_event_id": usage_event_id,
                 "status": "queued",
                 "created_at": _now(),
                 "started_at": None,
@@ -385,6 +391,17 @@ class LogJobManager:
                     return job
                 with self.repository.worker_identity_context(user_id, organization_id):
                     self.repository.save("log_job", job_id, job)
+                    usage_event_id = job.get("usage_event_id")
+                    if isinstance(usage_event_id, str) and usage_event_id:
+                        from chinescan.core.entitlements import finalize_usage
+
+                        finalize_usage(
+                            self.repository,
+                            usage_event_id,
+                            owner_user_id=user_id,
+                            job_id=job_id,
+                            did_work=bool(job.get("scan_id")),
+                        )
             except StorageError:
                 logger.info("log_job_recovery_identity_unavailable", extra={"job_id": job_id})
         return job
@@ -486,6 +503,17 @@ class LogJobManager:
             if acquired:
                 self.execution_gate.release()
         self._save(job)
+        usage_event_id = job.get("usage_event_id")
+        if isinstance(usage_event_id, str) and usage_event_id:
+            from chinescan.core.entitlements import finalize_usage
+
+            finalize_usage(
+                self.repository,
+                usage_event_id,
+                owner_user_id=user_id,
+                job_id=job_id,
+                did_work=bool(job.get("scan_id")),
+            )
 
     def _save(self, job: dict[str, Any]) -> None:
         with self.lock:
