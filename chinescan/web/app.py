@@ -57,6 +57,7 @@ from chinescan.core.engagement_security import EngagementSecurityService
 from chinescan.core.entitlements import (
     EntitlementError,
     finalize_usage,
+    reconcile_stale_usage_reservations,
     reserve_rate_limit,
     reserve_usage,
     run_free_code_retention,
@@ -1218,6 +1219,60 @@ def create_app(
         started_local_workers: list[Any] = []
         retention_stop = threading.Event()
         retention_thread: threading.Thread | None = None
+        reservation_reconcile_stop = threading.Event()
+        reservation_reconcile_thread: threading.Thread | None = None
+
+        def reconcile_account_reservations() -> None:
+            owner_id = organization_service.operator_user_id
+            if not owner_id:
+                return
+            try:
+                with repository.identity_context(owner_id):
+                    accounts = identity_service.list_platform_users(owner_id) or []
+                for account in accounts:
+                    user_id = str(account.get("id", ""))
+                    organization_id = organization_service.personal_organization_id(user_id)
+                    if not user_id or not organization_id:
+                        continue
+                    try:
+                        with repository.worker_identity_context(user_id, organization_id):
+                            reconcile_stale_usage_reservations(
+                                repository,
+                                user_id,
+                                stale_after_seconds=(
+                                    active_settings.free_code_reservation_stale_after_seconds
+                                ),
+                                active_job_ids=active_worker_job_ids(),
+                            )
+                    except Exception:
+                        logging.getLogger("chinescan.entitlements").warning(
+                            "usage_reservation_reconcile_user_failed"
+                        )
+            except Exception:
+                logging.getLogger("chinescan.entitlements").warning(
+                    "usage_reservation_reconcile_cycle_failed"
+                )
+
+        def active_worker_job_ids() -> set[str]:
+            managers = [*local_worker_managers]
+            if malware_jobs is not None:
+                malware_manager = getattr(malware_jobs, "manager", None)
+                if malware_manager is not None:
+                    managers.append(malware_manager)
+            job_ids: set[str] = set()
+            for manager in managers:
+                lock = getattr(manager, "_condition", None) or getattr(manager, "condition", None)
+                if lock is None:
+                    job_ids.update(getattr(manager, "_known_job_ids", set()))
+                else:
+                    with lock:
+                        job_ids.update(getattr(manager, "_known_job_ids", set()))
+            return job_ids
+
+        def reservation_reconcile_loop() -> None:
+            while not reservation_reconcile_stop.wait(300):
+                reconcile_account_reservations()
+
         for manager in local_worker_managers:
             try:
                 manager.start()
@@ -1266,12 +1321,20 @@ def create_app(
                     "local_worker_start_denied",
                     extra={"worker": type(malware_jobs).__name__},
                 )
+        reconcile_account_reservations()
+        reservation_reconcile_thread = threading.Thread(
+            target=reservation_reconcile_loop,
+            name="chinescan-usage-reservation-reconcile",
+            daemon=True,
+        )
+        reservation_reconcile_thread.start()
         if active_settings.free_code_retention_enabled:
             owner_id = organization_service.operator_user_id
 
             def retention_loop() -> None:
                 while not retention_stop.is_set():
                     try:
+                        reconcile_account_reservations()
                         if owner_id:
                             with repository.identity_context(owner_id):
                                 accounts = identity_service.list_platform_users(owner_id) or []
@@ -1318,6 +1381,9 @@ def create_app(
             yield
         finally:
             retention_stop.set()
+            reservation_reconcile_stop.set()
+            if reservation_reconcile_thread is not None:
+                reservation_reconcile_thread.join(timeout=5)
             if retention_thread is not None:
                 retention_thread.join(timeout=5)
             governed_domain_worker.stop()

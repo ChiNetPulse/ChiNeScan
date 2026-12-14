@@ -154,6 +154,7 @@ class Settings(BaseSettings):
     free_code_max_upload_bytes: int = Field(default=26_214_400, ge=1, le=1_073_741_824)
     free_code_max_files_per_upload: int = Field(default=2_000, ge=1, le=200_000)
     free_code_concurrent_jobs: int = Field(default=1, ge=1, le=64)
+    free_code_reservation_stale_after_seconds: int = Field(default=7_200, ge=60, le=604_800)
     free_code_retention_days: int = Field(default=30, ge=1, le=3_650)
     free_code_retention_enabled: bool = False
     free_code_retention_dry_run: bool = True

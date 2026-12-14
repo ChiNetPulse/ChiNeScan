@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from alembic.runtime.migration import MigrationContext
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from sqlalchemy import inspect, literal, select, text, update
@@ -45,6 +46,14 @@ from chinescan.core.storage.sqlite import (
 
 INVITABLE_ROLES = {"admin", "member", "auditor", "viewer"}
 MANAGED_ACCOUNT_STATUSES = {"active", "disabled", "revoked", "suspended"}
+SUPPORTED_IDENTITY_REVISIONS = {
+    "0016_phase6_governance",
+    "0017_owner_user_id",
+    "0018_owner_defaults_removed",
+    "0019_platform_partner_role",
+    "0020_platform_invitations",
+    "0021_user_plans_and_usage",
+}
 _PASSWORD_HASHER = PasswordHasher()
 
 
@@ -90,19 +99,19 @@ def _user_dict(row: Any) -> dict[str, Any]:
     }
 
 
-def _user_columns(connection: Any) -> list[Any]:
+def _user_columns(include_plan: bool) -> list[Any]:
     columns = list(users.c)
-    if "plan" not in {column["name"] for column in inspect(connection).get_columns("users")}:
+    if not include_plan:
         columns = [column for column in columns if column.name != "plan"]
     return columns
 
 
-def _select_user(connection: Any) -> Any:
-    return select(*_user_columns(connection))
+def _select_user(include_plan: bool) -> Any:
+    return select(*_user_columns(include_plan))
 
 
-def _select_user_credentials(connection: Any) -> Any:
-    return select(*_user_columns(connection), user_credentials)
+def _select_user_credentials(include_plan: bool) -> Any:
+    return select(*_user_columns(include_plan), user_credentials)
 
 
 class IdentityService:
@@ -112,6 +121,39 @@ class IdentityService:
         self.organizations = organizations_service
         self.repository = organizations_service.repository
         self.engine = organizations_service.engine
+        self.schema_revision: str | None = None
+        self._has_plan_column = False
+        self.refresh_schema_compatibility()
+
+    def refresh_schema_compatibility(self) -> None:
+        """Cache the SQLite/Postgres identity schema shape once during startup."""
+        with self.engine.connect() as connection:
+            self.schema_revision = MigrationContext.configure(connection).get_current_revision()
+            if self.schema_revision not in SUPPORTED_IDENTITY_REVISIONS:
+                raise IdentityError(
+                    "Database identity schema revision is older than or incompatible with "
+                    "this backend; run the supported migrations before startup."
+                )
+            if (
+                connection.dialect.name == "postgresql"
+                and self.schema_revision != "0021_user_plans_and_usage"
+            ):
+                raise IdentityError(
+                    "PostgreSQL identity schema must be at revision 0021_user_plans_and_usage "
+                    "before this backend can start."
+                )
+            table_names = set(inspect(connection).get_table_names())
+            if "users" not in table_names:
+                raise IdentityError("Database schema is missing the required users table.")
+            self._has_plan_column = "plan" in {
+                column["name"] for column in inspect(connection).get_columns("users")
+            }
+
+    def _select_user(self) -> Any:
+        return _select_user(self._has_plan_column)
+
+    def _select_user_credentials(self) -> Any:
+        return _select_user_credentials(self._has_plan_column)
 
     def _platform_audit(
         self,
@@ -186,7 +228,7 @@ class IdentityService:
             begin_immediate(connection)
             try:
                 user_row = connection.execute(
-                    _select_user(connection).where(users.c.id == user_id)
+                    self._select_user().where(users.c.id == user_id)
                 ).first()
                 if user_row is None:
                     connection.rollback()
@@ -292,7 +334,7 @@ class IdentityService:
 
         with self.engine.connect() as connection:
             row = connection.execute(
-                _select_user_credentials(connection)
+                self._select_user_credentials()
                 .join(user_credentials, user_credentials.c.user_id == users.c.id)
                 .where(users.c.email_normalized == normalized)
             ).first()
@@ -321,7 +363,7 @@ class IdentityService:
             return False
         with self.engine.connect() as connection:
             row = connection.execute(
-                _select_user_credentials(connection)
+                self._select_user_credentials()
                 .join(user_credentials, user_credentials.c.user_id == users.c.id)
                 .where(users.c.email_normalized == normalized)
             ).first()
@@ -614,7 +656,7 @@ class IdentityService:
             begin_immediate(connection)
             try:
                 row = connection.execute(
-                    _select_user_credentials(connection)
+                    self._select_user_credentials()
                     .join(user_credentials, user_credentials.c.user_id == users.c.id)
                     .where(users.c.id == user_id, users.c.status == "active")
                 ).first()
@@ -672,7 +714,7 @@ class IdentityService:
                     connection.rollback()
                     return None
                 target = connection.execute(
-                    _select_user(connection).where(users.c.id == target_user_id)
+                    self._select_user().where(users.c.id == target_user_id)
                 ).first()
                 if target is None:
                     connection.rollback()
@@ -727,7 +769,7 @@ class IdentityService:
                     target_user_id,
                 )
                 updated = connection.execute(
-                    _select_user(connection).where(users.c.id == target_user_id)
+                    self._select_user().where(users.c.id == target_user_id)
                 ).first()
                 connection.commit()
                 return _user_dict(updated)
@@ -748,12 +790,7 @@ class IdentityService:
                     users.c.email_normalized,
                     users.c.display_name,
                     users.c.platform_role,
-                    (
-                        users.c.plan
-                        if "plan"
-                        in {column["name"] for column in inspect(connection).get_columns("users")}
-                        else literal("free")
-                    ).label("plan"),
+                    (users.c.plan if self._has_plan_column else literal("free")).label("plan"),
                     users.c.status,
                     users.c.created_at,
                     select(user_sessions.c.created_at)
@@ -1288,11 +1325,7 @@ class IdentityService:
                             "platform_role": platform_role,
                             **(
                                 {"plan": "unlimited" if platform_role == "partner" else "free"}
-                                if "plan"
-                                in {
-                                    column["name"]
-                                    for column in inspect(connection).get_columns("users")
-                                }
+                                if self._has_plan_column
                                 else {}
                             ),
                             "auth_epoch": secrets.token_hex(16),
@@ -1502,7 +1535,7 @@ class IdentityService:
                     raise IdentityError("Invitation token is invalid or unavailable.")
 
                 existing_user = connection.execute(
-                    _select_user(connection).where(users.c.email_normalized == inv.email_normalized)
+                    self._select_user().where(users.c.email_normalized == inv.email_normalized)
                 ).first()
                 if existing_user is not None:
                     if existing_user.status != "active":
