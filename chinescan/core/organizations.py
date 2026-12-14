@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, inspect, literal, select, update
 
 from chinescan.core.accounts import normalize_email
 from chinescan.core.storage.sqlite import (
@@ -41,7 +41,18 @@ def now_iso() -> str:
 
 
 def _dict(row: Any) -> dict[str, Any]:
-    return dict(row._mapping) if row is not None else {}
+    if row is None:
+        return {}
+    value = dict(row._mapping)
+    value.setdefault("plan", "free")
+    return value
+
+
+def _select_user(connection: Any) -> Any:
+    columns = list(users.c)
+    if "plan" not in {column["name"] for column in inspect(connection).get_columns("users")}:
+        columns = [column for column in columns if column.name != "plan"]
+    return select(*columns)
 
 
 class OrganizationService:
@@ -183,10 +194,12 @@ class OrganizationService:
             identity_id = str(existing_identity) if existing_identity else str(uuid4())
         with self.repository.identity_context(identity_id), self.engine.begin() as connection:
             email_row = connection.execute(
-                select(users).where(users.c.email_normalized == normalized)
+                _select_user(connection).where(users.c.email_normalized == normalized)
             ).first()
             user_row = (
-                connection.execute(select(users).where(users.c.id == identity_id)).first()
+                connection.execute(
+                    _select_user(connection).where(users.c.id == identity_id)
+                ).first()
                 if identity_id
                 else email_row
             )
@@ -206,6 +219,10 @@ class OrganizationService:
                     "auth_epoch": auth_epoch,
                     "platform_role": "superuser",
                 }
+                if "plan" in {
+                    column["name"] for column in inspect(connection).get_columns("users")
+                }:
+                    changes["plan"] = "unlimited"
                 if any(user[key] != value for key, value in changes.items()):
                     connection.execute(
                         update(users)
@@ -224,6 +241,10 @@ class OrganizationService:
                     "created_at": timestamp,
                     "updated_at": timestamp,
                 }
+                if "plan" in {
+                    column["name"] for column in inspect(connection).get_columns("users")
+                }:
+                    user["plan"] = "unlimited"
                 connection.execute(users.insert().values(**user))
             self.operator_user_id = user["id"]
 
@@ -366,7 +387,7 @@ class OrganizationService:
     def get_active_user(self, user_id: str) -> dict[str, Any] | None:
         with self.engine.connect() as connection:
             row = connection.execute(
-                select(users).where(users.c.id == user_id, users.c.status == "active")
+                _select_user(connection).where(users.c.id == user_id, users.c.status == "active")
             ).first()
             return _dict(row) or None
 
@@ -380,6 +401,12 @@ class OrganizationService:
                     users.c.auth_epoch,
                     users.c.status.label("user_status"),
                     users.c.platform_role,
+                    (
+                        users.c.plan
+                        if "plan"
+                        in {column["name"] for column in inspect(connection).get_columns("users")}
+                        else literal("free")
+                    ).label("plan"),
                     organizations.c.id.label("organization_id"),
                     organizations.c.slug,
                     organizations.c.status.label("organization_status"),
@@ -429,6 +456,7 @@ class OrganizationService:
         return {
             "auth_epoch": user_row.auth_epoch,
             "platform_role": user_row.platform_role,
+            "plan": user_row.plan,
             "organization_id": selected.organization_id if selected else None,
             "membership_role": selected.role if selected else None,
             "personal_organization_id": personal.organization_id if personal else None,
@@ -442,7 +470,7 @@ class OrganizationService:
 
     def current_user(self, user_id: str) -> dict[str, Any]:
         with self.engine.connect() as connection:
-            row = connection.execute(select(users).where(users.c.id == user_id)).first()
+            row = connection.execute(_select_user(connection).where(users.c.id == user_id)).first()
             return _dict(row)
 
     def accessible_organizations(self, user_id: str) -> list[dict[str, Any]]:

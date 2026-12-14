@@ -48,10 +48,15 @@ class UploadSessionManager:
         repository: SQLiteRepository,
         project_service: ProjectService,
         snapshot_cleanup: Callable[[], int] | None = None,
+        *,
+        max_files: int = MAX_FILES,
+        max_total_bytes: int = MAX_TOTAL_BYTES,
     ) -> None:
         self.repository = repository
         self.projects = project_service
         self.snapshot_cleanup = snapshot_cleanup
+        self.max_files = max_files
+        self.max_total_bytes = max_total_bytes
         root = project_service.managed_upload_directory
         if root is None:
             raise UploadSessionError(
@@ -158,10 +163,10 @@ class UploadSessionManager:
         self, name: str, expected_file_count: int, expected_total_bytes: int
     ) -> dict[str, Any]:
         user_id, organization_id = self.repository.capture_worker_identity()
-        if not 1 <= expected_file_count <= MAX_FILES:
-            raise UploadSessionError("too_many_files", "Folders are limited to 2,000 files.")
-        if not 0 <= expected_total_bytes <= MAX_TOTAL_BYTES:
-            raise UploadSessionError("upload_too_large", "Folders are limited to 25 MiB.")
+        if not 1 <= expected_file_count <= self.max_files:
+            raise UploadSessionError("too_many_files", "Folder file count exceeds its limit.")
+        if not 0 <= expected_total_bytes <= self.max_total_bytes:
+            raise UploadSessionError("upload_too_large", "Folder size exceeds its limit.")
         if shutil.disk_usage(self.root).free < expected_total_bytes + 8 * 1024 * 1024:
             raise UploadSessionError(
                 "insufficient_disk", "There is not enough local storage for this upload."
@@ -224,7 +229,7 @@ class UploadSessionManager:
             record = self._get(upload_id)
             if record.get("status") == "completed":
                 return record
-            if len(files) > MAX_FILES:
+            if len(files) > self.max_files:
                 raise UploadSessionError("too_many_files", "The upload contains too many files.")
             batch_dir = Path(str(record["staging_directory"])) / f"batch-{index:06d}"
             if batch_dir.exists():
@@ -268,9 +273,8 @@ class UploadSessionManager:
                 ]
                 received_count = count + sum(x[0] for x in counts)
                 received_total = total + sum(x[1] for x in counts)
-                if (
-                    received_count > int(record["expected_file_count"])
-                    or received_total > MAX_TOTAL_BYTES
+                if received_count > int(record["expected_file_count"]) or received_total > min(
+                    self.max_total_bytes, int(record["expected_total_bytes"])
                 ):
                     raise UploadSessionError(
                         "upload_too_large", "The upload exceeds the approved folder limits."

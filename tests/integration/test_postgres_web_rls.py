@@ -24,6 +24,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 
 from chinescan.core.config.settings import Settings
+from chinescan.core.entitlements import (
+    EntitlementError,
+    reserve_rate_limit,
+    reserve_usage,
+    usage_summary,
+)
 from chinescan.core.storage.postgres import PostgresRepository, postgresql_driver_url
 from chinescan.core.storage.sqlite import SQLiteRepository, platform_invitations
 from chinescan.core.upload_sessions import SESSION_TTL_SECONDS, STAGING_SWEEP_MARGIN_SECONDS
@@ -519,7 +525,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
 
         # Upgrade only the disposable acceptance database after its single
         # superuser fixture is present; this exercises revisions 0019 and 0020.
-        command.upgrade(SQLiteRepository._alembic_config(admin_url), "0020_platform_invitations")
+        command.upgrade(SQLiteRepository._alembic_config(admin_url), "0021_user_plans_and_usage")
         yield TwoOrgFixture(
             org_a_id=org_a_id,
             user_a_id=user_a_id,
@@ -1514,7 +1520,7 @@ def test_postgres_platform_invitation_acceptance_is_rls_scoped(tmp_path: Path) -
     with _seeded_two_orgs(admin_url) as fx:
         # The integration database is disposable. Advance its reviewed schema
         # through the same Alembic chain used for deployment.
-        command.upgrade(SQLiteRepository._alembic_config(admin_url), "0020_platform_invitations")
+        command.upgrade(SQLiteRepository._alembic_config(admin_url), "0021_user_plans_and_usage")
         app = _build_postgres_app(tmp_path, backend_url)
         email = f"platform-invite-{uuid4().hex[:10]}@example.test"
         with (
@@ -1569,3 +1575,65 @@ def test_postgres_platform_invitation_acceptance_is_rls_scoped(tmp_path: Path) -
         app.state.repository.close()
         # The acceptance database is disposable. Keep the accepted account and its
         # audit trail because PostgreSQL correctly enforces append-only audit rows.
+
+
+def test_postgres_usage_events_are_isolated_by_authenticated_user(tmp_path: Path) -> None:
+    _backend_url, admin_url = _require_postgres_urls()
+    with _seeded_two_orgs(admin_url) as fx:
+        app = _build_postgres_app(tmp_path, _backend_url)
+        try:
+            with app.state.repository.identity_context(fx.user_a_id):
+                assert (
+                    reserve_rate_limit(
+                        app.state.repository,
+                        fx.user_a_id,
+                        "code_assessment",
+                        maximum=1,
+                        window_seconds=60,
+                    )
+                    is None
+                )
+                assert (
+                    reserve_rate_limit(
+                        app.state.repository,
+                        fx.user_a_id,
+                        "code_assessment",
+                        maximum=1,
+                        window_seconds=60,
+                    )
+                    is not None
+                )
+            with app.state.repository.identity_context(fx.user_b_id):
+                assert (
+                    reserve_rate_limit(
+                        app.state.repository,
+                        fx.user_b_id,
+                        "code_assessment",
+                        maximum=1,
+                        window_seconds=60,
+                    )
+                    is None
+                )
+            with app.state.repository.identity_context(fx.user_a_id):
+                reserve_usage(
+                    app.state.repository,
+                    fx.user_a_id,
+                    "code_assessment",
+                    scan_limit=10,
+                )
+                assert (
+                    usage_summary(app.state.repository, fx.user_a_id)["modules"]["code_assessment"][
+                        "used"
+                    ]
+                    == 1
+                )
+                assert usage_summary(app.state.repository, fx.user_b_id)["modules"] == {}
+                with pytest.raises(EntitlementError, match="Account is unavailable"):
+                    reserve_usage(
+                        app.state.repository,
+                        fx.user_b_id,
+                        "code_assessment",
+                        scan_limit=10,
+                    )
+        finally:
+            app.state.repository.close()

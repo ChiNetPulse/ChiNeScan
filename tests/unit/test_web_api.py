@@ -161,7 +161,7 @@ def _upgrade_platform_invitation_schema(app) -> None:
     database_url = f"sqlite:///{repository.path.as_posix()}"
     with repository.identity_context(owner_id), repository.engine.begin() as connection:
         connection.execute(text("UPDATE organizations SET name = 'ChiNeScan Administration'"))
-    command.upgrade(repository._alembic_config(database_url), "0020_platform_invitations")
+    command.upgrade(repository._alembic_config(database_url), "0021_user_plans_and_usage")
     repository._owner_migration_applied = True
     repository._refresh_owner_tables()
 

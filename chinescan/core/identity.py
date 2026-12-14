@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from sqlalchemy import inspect, select, text, update
+from sqlalchemy import inspect, literal, select, text, update
 
 from chinescan.core.accounts import (
     TOTP_ENROLLMENT_TTL_SECONDS,
@@ -83,10 +83,26 @@ def _user_dict(row: Any) -> dict[str, Any]:
         "display_name": row.display_name,
         "status": row.status,
         "platform_role": getattr(row, "platform_role", "user"),
+        "plan": getattr(row, "plan", "free"),
         "auth_epoch": row.auth_epoch,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
+
+
+def _user_columns(connection: Any) -> list[Any]:
+    columns = list(users.c)
+    if "plan" not in {column["name"] for column in inspect(connection).get_columns("users")}:
+        columns = [column for column in columns if column.name != "plan"]
+    return columns
+
+
+def _select_user(connection: Any) -> Any:
+    return select(*_user_columns(connection))
+
+
+def _select_user_credentials(connection: Any) -> Any:
+    return select(*_user_columns(connection), user_credentials)
 
 
 class IdentityService:
@@ -169,7 +185,9 @@ class IdentityService:
         with self.engine.connect() as connection:
             begin_immediate(connection)
             try:
-                user_row = connection.execute(select(users).where(users.c.id == user_id)).first()
+                user_row = connection.execute(
+                    _select_user(connection).where(users.c.id == user_id)
+                ).first()
                 if user_row is None:
                     connection.rollback()
                     return False
@@ -274,7 +292,7 @@ class IdentityService:
 
         with self.engine.connect() as connection:
             row = connection.execute(
-                select(users, user_credentials)
+                _select_user_credentials(connection)
                 .join(user_credentials, user_credentials.c.user_id == users.c.id)
                 .where(users.c.email_normalized == normalized)
             ).first()
@@ -303,7 +321,7 @@ class IdentityService:
             return False
         with self.engine.connect() as connection:
             row = connection.execute(
-                select(users, user_credentials)
+                _select_user_credentials(connection)
                 .join(user_credentials, user_credentials.c.user_id == users.c.id)
                 .where(users.c.email_normalized == normalized)
             ).first()
@@ -596,7 +614,7 @@ class IdentityService:
             begin_immediate(connection)
             try:
                 row = connection.execute(
-                    select(users, user_credentials)
+                    _select_user_credentials(connection)
                     .join(user_credentials, user_credentials.c.user_id == users.c.id)
                     .where(users.c.id == user_id, users.c.status == "active")
                 ).first()
@@ -654,7 +672,7 @@ class IdentityService:
                     connection.rollback()
                     return None
                 target = connection.execute(
-                    select(users).where(users.c.id == target_user_id)
+                    _select_user(connection).where(users.c.id == target_user_id)
                 ).first()
                 if target is None:
                     connection.rollback()
@@ -709,7 +727,7 @@ class IdentityService:
                     target_user_id,
                 )
                 updated = connection.execute(
-                    select(users).where(users.c.id == target_user_id)
+                    _select_user(connection).where(users.c.id == target_user_id)
                 ).first()
                 connection.commit()
                 return _user_dict(updated)
@@ -730,6 +748,12 @@ class IdentityService:
                     users.c.email_normalized,
                     users.c.display_name,
                     users.c.platform_role,
+                    (
+                        users.c.plan
+                        if "plan"
+                        in {column["name"] for column in inspect(connection).get_columns("users")}
+                        else literal("free")
+                    ).label("plan"),
                     users.c.status,
                     users.c.created_at,
                     select(user_sessions.c.created_at)
@@ -741,6 +765,72 @@ class IdentityService:
                 ).order_by(users.c.created_at.asc())
             ).all()
             return [dict(row._mapping) for row in rows]
+
+    def set_plan(self, actor_user_id: str, target_user_id: str, plan: str) -> dict[str, Any] | None:
+        """Allow the active owner to change only a public account's plan."""
+        if plan not in {"free", "premium"}:
+            raise IdentityError("Plan must be free or premium.")
+        stamp = now_iso()
+        with self.engine.connect() as connection:
+            begin_immediate(connection)
+            try:
+                actor = connection.execute(
+                    select(users.c.status, users.c.platform_role).where(users.c.id == actor_user_id)
+                ).first()
+                target = connection.execute(
+                    select(users.c.platform_role)
+                    .where(users.c.id == target_user_id)
+                    .with_for_update()
+                ).first()
+                if actor is None or actor.status != "active" or actor.platform_role != "superuser":
+                    connection.rollback()
+                    return None
+                if target is None:
+                    connection.rollback()
+                    return None
+                if target.platform_role != "user":
+                    raise IdentityError(
+                        "Only public user accounts can have a free or premium plan."
+                    )
+                connection.execute(
+                    update(users)
+                    .where(users.c.id == target_user_id)
+                    .values(plan=plan, updated_at=stamp)
+                )
+                workspace = connection.execute(
+                    select(organizations.c.id).where(
+                        organizations.c.owner_user_id == actor_user_id,
+                        organizations.c.slug == f"personal-{actor_user_id.replace('-', '')[:20]}",
+                    )
+                ).scalar_one_or_none()
+                if workspace is None:
+                    workspace = connection.execute(
+                        select(organizations.c.id).where(
+                            organizations.c.owner_user_id == actor_user_id,
+                            organizations.c.slug == "chinescan-administration",
+                        )
+                    ).scalar_one_or_none()
+                if workspace:
+                    self._platform_audit(
+                        connection,
+                        workspace,
+                        actor_user_id,
+                        f"platform.plan_changed:{plan}",
+                        "user",
+                        target_user_id,
+                    )
+                connection.commit()
+                return {"id": target_user_id, "plan": plan, "updated_at": stamp}
+            except Exception:
+                connection.rollback()
+                raise
+
+    def account_plan(self, user_id: str) -> str | None:
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                select(users.c.plan).where(users.c.id == user_id, users.c.status == "active")
+            ).first()
+            return str(row.plan) if row else None
 
     def _revoke_pending_platform_invitations(
         self,
@@ -1063,6 +1153,7 @@ class IdentityService:
                     "display_name": clean_name or normalized.split("@", 1)[0],
                     "status": "active",
                     "platform_role": inv.platform_role,
+                    "plan": "unlimited" if inv.platform_role == "partner" else "free",
                     "auth_epoch": secrets.token_hex(16),
                     "created_at": stamp,
                     "updated_at": stamp,
@@ -1193,9 +1284,20 @@ class IdentityService:
                     update(users)
                     .where(users.c.id == target_user_id)
                     .values(
-                        platform_role=platform_role,
-                        auth_epoch=secrets.token_hex(16),
-                        updated_at=stamp,
+                        **{
+                            "platform_role": platform_role,
+                            **(
+                                {"plan": "unlimited" if platform_role == "partner" else "free"}
+                                if "plan"
+                                in {
+                                    column["name"]
+                                    for column in inspect(connection).get_columns("users")
+                                }
+                                else {}
+                            ),
+                            "auth_epoch": secrets.token_hex(16),
+                            "updated_at": stamp,
+                        }
                     )
                 )
                 if platform_role == "user" and target.platform_role == "partner":
@@ -1400,7 +1502,7 @@ class IdentityService:
                     raise IdentityError("Invitation token is invalid or unavailable.")
 
                 existing_user = connection.execute(
-                    select(users).where(users.c.email_normalized == inv.email_normalized)
+                    _select_user(connection).where(users.c.email_normalized == inv.email_normalized)
                 ).first()
                 if existing_user is not None:
                     if existing_user.status != "active":

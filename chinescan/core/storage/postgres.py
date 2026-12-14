@@ -60,6 +60,7 @@ class PostgresRepository(SQLiteRepository):
             self.database_role_owns_application_tables,
         ) = self._verify_schema(driver_url)
         self._owner_migration_applied = True
+        self._record_plan_attribution_applied = True
         self.engine: Engine = create_engine(
             driver_url,
             pool_pre_ping=True,
@@ -185,7 +186,7 @@ class PostgresRepository(SQLiteRepository):
             missing = required - tables
             with engine.connect() as connection:
                 revision = MigrationContext.configure(connection).get_current_revision()
-                if revision != "0020_platform_invitations":
+                if revision != "0021_user_plans_and_usage":
                     required.discard("platform_invitations")
                     missing = required - tables
                 role = connection.execute(
@@ -302,6 +303,7 @@ class PostgresRepository(SQLiteRepository):
                 "0018_owner_defaults_removed",
                 "0019_platform_partner_role",
                 "0020_platform_invitations",
+                "0021_user_plans_and_usage",
             }:
                 raise StorageError(
                     "PostgreSQL schema is not the reviewed owner-based ChineScan schema; "

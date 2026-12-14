@@ -56,7 +56,7 @@ def test_cli_bootstrap_matches_signup_service_state(tmp_path: Path, monkeypatch)
         connection.execute(text("UPDATE organizations SET name = 'ChiNeScan Administration'"))
     command.upgrade(
         SQLiteRepository._alembic_config(f"sqlite:///{(tmp_path / 'api.db').as_posix()}"),
-        "0020_platform_invitations",
+        "0021_user_plans_and_usage",
     )
     client.app.state.repository._owner_migration_applied = True
     client.app.state.repository._refresh_owner_tables()

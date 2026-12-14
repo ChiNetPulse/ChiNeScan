@@ -54,6 +54,14 @@ from chinescan.core.dashboard_alerts import AlertStateError, DashboardAlerts
 from chinescan.core.dashboard_intelligence import DashboardIntelligence
 from chinescan.core.diagnostics import build_report, health_report
 from chinescan.core.engagement_security import EngagementSecurityService
+from chinescan.core.entitlements import (
+    EntitlementError,
+    finalize_usage,
+    reserve_rate_limit,
+    reserve_usage,
+    run_free_code_retention,
+    usage_summary,
+)
 from chinescan.core.errors import StorageError
 from chinescan.core.execution_adapters import (
     GovernedLogAnalysisAdapter,
@@ -195,6 +203,25 @@ PROJECT_OPERATION_RATE_LIMIT = 20
 PROJECT_OPERATION_RATE_WINDOW_SECONDS = 60
 
 
+def _premium_module_for_path(path: str, route_path: str | None) -> str | None:
+    candidate = route_path or path
+    prefixes = (
+        ("/api/website-auditor/", "website_auditor"),
+        ("/api/ssl-analyzer/", "ssl_analyzer"),
+        ("/api/log/", "log"),
+        ("/api/malware/", "malware"),
+        ("/api/chain/", "chain"),
+    )
+    for prefix, module in prefixes:
+        if candidate.startswith(prefix):
+            return module
+    if candidate.startswith("/api/projects/") and "/log-" in candidate:
+        return "log"
+    if candidate.startswith("/api/projects/") and "/malware-" in candidate:
+        return "malware"
+    return None
+
+
 class TimedRLock:
     """RLock wrapper that records wait time in the current request context."""
 
@@ -263,6 +290,11 @@ class AccountStatusRequest(BaseModel):
 class PlatformRoleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     platform_role: Literal["user", "partner"]
+
+
+class UserPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan: Literal["free", "premium"]
 
 
 class SignupRequest(BaseModel):
@@ -531,20 +563,20 @@ class UploadedFolderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
     approved: bool
-    files: list[UploadedFolderFile] = Field(min_length=1, max_length=2000)
+    files: list[UploadedFolderFile] = Field(min_length=1, max_length=200_000)
 
 
 class UploadSessionCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
     approved: bool
-    expected_file_count: int = Field(ge=1, le=2000)
-    expected_total_bytes: int = Field(ge=0, le=25 * 1024 * 1024)
+    expected_file_count: int = Field(ge=1, le=200_000)
+    expected_total_bytes: int = Field(ge=0, le=1_073_741_824)
 
 
 class UploadBatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    files: list[UploadedFolderFile] = Field(min_length=1, max_length=2000)
+    files: list[UploadedFolderFile] = Field(min_length=1, max_length=200_000)
 
 
 class ProjectRemoveRequest(BaseModel):
@@ -968,7 +1000,11 @@ def create_app(
         max_depth=active_settings.max_depth,
     )
     upload_sessions = UploadSessionManager(
-        repository, project_service, repository_snapshot_store.cleanup_expired_source_snapshots
+        repository,
+        project_service,
+        repository_snapshot_store.cleanup_expired_source_snapshots,
+        max_files=active_settings.free_code_max_files_per_upload,
+        max_total_bytes=active_settings.free_code_max_upload_bytes,
     )
     repository_assessment_service = RepositoryAssessmentService(
         repository, engagement_security_service, project_service, repository_snapshot_store
@@ -1180,6 +1216,8 @@ def create_app(
             project_malware_jobs,
         )
         started_local_workers: list[Any] = []
+        retention_stop = threading.Event()
+        retention_thread: threading.Thread | None = None
         for manager in local_worker_managers:
             try:
                 manager.start()
@@ -1228,9 +1266,60 @@ def create_app(
                     "local_worker_start_denied",
                     extra={"worker": type(malware_jobs).__name__},
                 )
+        if active_settings.free_code_retention_enabled:
+            owner_id = organization_service.operator_user_id
+
+            def retention_loop() -> None:
+                while not retention_stop.is_set():
+                    try:
+                        if owner_id:
+                            with repository.identity_context(owner_id):
+                                accounts = identity_service.list_platform_users(owner_id) or []
+                            for account in accounts:
+                                user_id = str(account.get("id", ""))
+                                if (
+                                    account.get("status") != "active"
+                                    or account.get("platform_role") != "user"
+                                    or account.get("plan") != "free"
+                                ):
+                                    continue
+                                organization_id = organization_service.personal_organization_id(
+                                    user_id
+                                )
+                                if organization_id is None:
+                                    continue
+                                try:
+                                    with repository.worker_identity_context(
+                                        user_id, organization_id
+                                    ):
+                                        run_free_code_retention(
+                                            repository,
+                                            user_id,
+                                            project_service,
+                                            retention_days=active_settings.free_code_retention_days,
+                                            dry_run=active_settings.free_code_retention_dry_run,
+                                        )
+                                except Exception:
+                                    logging.getLogger("chinescan.retention").warning(
+                                        "free_code_retention_user_failed"
+                                    )
+                    except Exception:
+                        logging.getLogger("chinescan.retention").warning(
+                            "free_code_retention_cycle_failed"
+                        )
+                    if retention_stop.wait(86_400):
+                        return
+
+            retention_thread = threading.Thread(
+                target=retention_loop, name="chinescan-free-code-retention", daemon=True
+            )
+            retention_thread.start()
         try:
             yield
         finally:
+            retention_stop.set()
+            if retention_thread is not None:
+                retention_thread.join(timeout=5)
             governed_domain_worker.stop()
             if upload_sessions_started:
                 upload_sessions.stop()
@@ -1550,6 +1639,7 @@ def create_app(
         platform_role = (
             cached_authorization.platform_role if cached_authorization is not None else None
         )
+        account_plan = cached_authorization.plan if cached_authorization is not None else None
         if session is not None and session.user_id and cached_authorization is None:
             authorization_started = time.monotonic()
             with repository.identity_context(session.user_id):
@@ -1566,6 +1656,7 @@ def create_app(
             if organization_checked:
                 request_authorization = persistent_user
             platform_role = persistent_user.get("platform_role") if persistent_user else None
+            account_plan = persistent_user.get("plan") if persistent_user else None
             if not persistent_user or not secrets.compare_digest(
                 persistent_user["auth_epoch"], session.auth_epoch
             ):
@@ -1600,6 +1691,25 @@ def create_app(
                 denied.headers["X-API-Version"] = "1"
                 reset_current_request_metrics(metrics_token)
                 return denied
+            if platform_role == "user":
+                module = _premium_module_for_path(path, matched_route_path)
+                if module is not None and account_plan != "premium":
+                    denied = JSONResponse(
+                        status_code=402,
+                        content={
+                            "detail": {
+                                "code": "module_not_available_on_plan",
+                                "message": (
+                                    f"{module.replace('_', ' ').title()} "
+                                    "is not available on your plan."
+                                ),
+                            }
+                        },
+                    )
+                    denied.headers["X-Request-ID"] = request_id
+                    denied.headers["X-API-Version"] = "1"
+                    reset_current_request_metrics(metrics_token)
+                    return denied
         identity_scope = (
             repository.identity_context(session.user_id)
             if session is not None and session.user_id
@@ -1608,8 +1718,102 @@ def create_app(
 
         async def dispatch() -> Response:
             handler_started = time.monotonic()
+            usage_id: str | None = None
+            usage_user_id: str | None = None
             try:
-                return await call_next(request)
+                module = _premium_module_for_path(path, matched_route_path)
+                if (
+                    session is not None
+                    and session.user_id
+                    and platform_role == "user"
+                    and request.method in {"POST", "PUT"}
+                ):
+                    rate_bucket: str | None = None
+                    if (
+                        path.startswith("/api/projects/upload-sessions")
+                        or path == "/api/projects/upload-folder"
+                    ):
+                        rate_bucket = "upload"
+                    elif isinstance(matched_route_path, str) and (
+                        matched_route_path == "/api/code/jobs"
+                        or matched_route_path.endswith("/code-jobs")
+                    ):
+                        rate_bucket = "code_assessment"
+                    elif module is not None:
+                        rate_bucket = module
+                    if rate_bucket is not None:
+                        retry_after = reserve_rate_limit(
+                            repository,
+                            session.user_id,
+                            rate_bucket,
+                            maximum=active_settings.job_start_rate_limit,
+                            window_seconds=active_settings.rate_limit_window_seconds,
+                        )
+                        if retry_after is not None:
+                            limited = JSONResponse(
+                                status_code=429,
+                                content={
+                                    "detail": {
+                                        "code": "user_rate_limit",
+                                        "message": "Request limit reached; retry shortly.",
+                                    }
+                                },
+                                headers={"Retry-After": str(retry_after)},
+                            )
+                            limited.headers["X-Request-ID"] = request_id
+                            limited.headers["X-API-Version"] = "1"
+                            return limited
+                if (
+                    request.method == "POST"
+                    and module is not None
+                    and session is not None
+                    and session.user_id
+                    and platform_role == "user"
+                ):
+                    limit_name = {
+                        "website_auditor": "premium_website_auditor_scans_per_month",
+                        "ssl_analyzer": "premium_ssl_analyzer_scans_per_month",
+                        "log": "premium_log_scans_per_month",
+                        "malware": "premium_malware_scans_per_month",
+                        "chain": "premium_chain_scans_per_month",
+                    }[module]
+                    try:
+                        usage_id = reserve_usage(
+                            repository,
+                            session.user_id,
+                            module,
+                            scan_limit=getattr(active_settings, limit_name),
+                        )
+                        usage_user_id = session.user_id
+                        request.state.entitlement_usage_id = usage_id
+                    except EntitlementError as exc:
+                        denied = JSONResponse(
+                            status_code=exc.status_code,
+                            content={"detail": {"code": exc.code, "message": str(exc)}},
+                        )
+                        denied.headers["X-Request-ID"] = request_id
+                        denied.headers["X-API-Version"] = "1"
+                        return denied
+                response = await call_next(request)
+                if usage_id and usage_user_id and response.status_code != 202:
+                    finalize_usage(
+                        repository,
+                        usage_id,
+                        owner_user_id=usage_user_id,
+                        job_id=None,
+                        did_work=response.status_code < 400,
+                    )
+                return response
+            except Exception:
+                if usage_id and usage_user_id:
+                    finalize_usage(
+                        repository,
+                        usage_id,
+                        owner_user_id=usage_user_id,
+                        job_id=None,
+                        did_work=False,
+                    )
+                raise
             finally:
                 metrics.route_handler_ms += (time.monotonic() - handler_started) * 1000
 
@@ -1664,6 +1868,7 @@ def create_app(
                     organization_id,
                     session.user_id,
                     str(platform_role),
+                    str(account_plan or "free"),
                 )
                 with repository.authorized_request_context(
                     organization_id,
@@ -2682,7 +2887,52 @@ def create_app(
         rows = identity_service.list_platform_users(session.user_id)
         if rows is None:
             raise HTTPException(status_code=403, detail="User administration is not permitted.")
-        return {"items": rows}
+        return {
+            "items": [
+                {
+                    **row,
+                    "usage": usage_summary(repository, str(row["id"])),
+                }
+                for row in rows
+            ]
+        }
+
+    @application.patch("/api/auth/users/{user_id}/plan")
+    def update_user_plan(
+        user_id: str,
+        payload: UserPlanRequest,
+        session: Session = Depends(current_session),  # noqa: B008
+        _csrf: Session = Depends(require_csrf),  # noqa: B008
+    ) -> dict[str, Any]:
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        try:
+            updated = identity_service.set_plan(session.user_id, user_id, payload.plan)
+        except IdentityError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Resource not found.")
+        authorization_cache.invalidate_user(user_id)
+        return updated
+
+    @application.get("/api/auth/usage")
+    def get_my_usage(session: Session = Depends(current_session)) -> dict[str, Any]:  # noqa: B008
+        if not session.user_id:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        plan = identity_service.account_plan(session.user_id)
+        if plan is None:
+            raise HTTPException(status_code=403, detail="Account unavailable.")
+        return {
+            "plan": plan,
+            "usage": usage_summary(repository, session.user_id),
+            "limits": {
+                "free_code_scans_per_month": active_settings.free_code_scans_per_month,
+                "free_code_max_upload_bytes": active_settings.free_code_max_upload_bytes,
+                "free_code_max_files_per_upload": active_settings.free_code_max_files_per_upload,
+                "free_code_concurrent_jobs": active_settings.free_code_concurrent_jobs,
+                "free_code_retention_days": active_settings.free_code_retention_days,
+            },
+        }
 
     @application.post("/api/auth/password/change")
     def change_password(
@@ -3022,7 +3272,11 @@ def create_app(
         if not project_throttle.allowed("projects:" + client_ip):
             raise HTTPException(status_code=429, detail="Project operation rate limit reached.")
         try:
-            return log_jobs.submit_project(project_id, payload.location_ids)
+            return log_jobs.submit_project(
+                project_id,
+                payload.location_ids,
+                usage_event_id=getattr(request.state, "entitlement_usage_id", None),
+            )
         except ProjectError as exc:
             raise HTTPException(
                 status_code=422, detail={"code": exc.code, "message": str(exc)}
@@ -3102,7 +3356,10 @@ def create_app(
             malware_acknowledgements.consume(
                 payload.acknowledgement_token, project_id, session.csrf_token
             )
-            job = project_malware_jobs.submit(project_id)
+            job = project_malware_jobs.submit(
+                project_id,
+                usage_event_id=getattr(request.state, "entitlement_usage_id", None),
+            )
             return _safe_project_malware_job(job)
         except MalwareAcknowledgementError as exc:
             raise HTTPException(
@@ -3208,6 +3465,23 @@ def create_app(
                 status_code=400,
                 detail={"code": "approval_required", "message": "Explicit approval is required."},
             )
+        if _session.user_id and request.state.platform_role == "user":
+            plan = identity_service.account_plan(_session.user_id)
+            if plan == "free" and (
+                payload.expected_file_count > active_settings.free_code_max_files_per_upload
+                or payload.expected_total_bytes > active_settings.free_code_max_upload_bytes
+            ):
+                raise HTTPException(
+                    status_code=402,
+                    detail={
+                        "code": "upload_limit_exceeded",
+                        "message": (
+                            f"Free Code Assessment uploads allow at most "
+                            f"{active_settings.free_code_max_files_per_upload} files and "
+                            f"{active_settings.free_code_max_upload_bytes} bytes."
+                        ),
+                    },
+                )
         try:
             return upload_sessions.create(
                 payload.name, payload.expected_file_count, payload.expected_total_bytes
@@ -3299,6 +3573,24 @@ def create_app(
                     },
                 ) from exc
             decoded_files.append((entry.path, raw))
+        if _session.user_id and request.state.platform_role == "user":
+            plan = identity_service.account_plan(_session.user_id)
+            total_bytes = sum(len(content) for _path, content in decoded_files)
+            if plan == "free" and (
+                len(decoded_files) > active_settings.free_code_max_files_per_upload
+                or total_bytes > active_settings.free_code_max_upload_bytes
+            ):
+                raise HTTPException(
+                    status_code=402,
+                    detail={
+                        "code": "upload_limit_exceeded",
+                        "message": (
+                            f"Free Code Assessment uploads allow at most "
+                            f"{active_settings.free_code_max_files_per_upload} files and "
+                            f"{active_settings.free_code_max_upload_bytes} bytes."
+                        ),
+                    },
+                )
         try:
             return project_service.register_uploaded_folder(payload.name, decoded_files)
         except ProjectError as exc:
@@ -3336,17 +3628,60 @@ def create_app(
         client_ip = request.client.host if request.client else ""
         if not project_throttle.allowed("projects:" + client_ip):
             raise HTTPException(status_code=429, detail="Project operation rate limit reached.")
+        usage_id: str | None = None
+        if _session.user_id and request.state.platform_role == "user":
+            plan = identity_service.account_plan(_session.user_id)
+            try:
+                usage_id = reserve_usage(
+                    repository,
+                    _session.user_id,
+                    "code_assessment",
+                    scan_limit=active_settings.free_code_scans_per_month
+                    if plan == "free"
+                    else None,
+                    concurrent_limit=active_settings.free_code_concurrent_jobs
+                    if plan == "free"
+                    else None,
+                )
+            except EntitlementError as exc:
+                raise HTTPException(
+                    status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}
+                ) from None
         try:
-            return jobs.submit(project_id)
+            return jobs.submit(project_id, usage_event_id=usage_id)
         except ProjectError as exc:
+            if usage_id and _session.user_id:
+                finalize_usage(
+                    repository,
+                    usage_id,
+                    owner_user_id=_session.user_id,
+                    job_id=None,
+                    did_work=False,
+                )
             raise HTTPException(
                 status_code=422, detail={"code": exc.code, "message": str(exc)}
             ) from exc
         except OverflowError as exc:
+            if usage_id and _session.user_id:
+                finalize_usage(
+                    repository,
+                    usage_id,
+                    owner_user_id=_session.user_id,
+                    job_id=None,
+                    did_work=False,
+                )
             raise HTTPException(
                 status_code=429, detail="The code assessment queue is full."
             ) from exc
         except RuntimeError as exc:
+            if usage_id and _session.user_id:
+                finalize_usage(
+                    repository,
+                    usage_id,
+                    owner_user_id=_session.user_id,
+                    job_id=None,
+                    did_work=False,
+                )
             raise HTTPException(
                 status_code=409, detail="An assessment is already queued or running."
             ) from exc
@@ -3358,17 +3693,61 @@ def create_app(
     @application.post("/api/code/jobs", response_model=CodeJobResponse, status_code=202)
     def create_code_job(
         payload: CodeJobCreateRequest,
+        request: Request,
         _session: Session = Depends(require_csrf),  # noqa: B008
     ) -> dict[str, Any]:
+        usage_id: str | None = None
+        if _session.user_id and request.state.platform_role == "user":
+            plan = identity_service.account_plan(_session.user_id)
+            try:
+                usage_id = reserve_usage(
+                    repository,
+                    _session.user_id,
+                    "code_assessment",
+                    scan_limit=active_settings.free_code_scans_per_month
+                    if plan == "free"
+                    else None,
+                    concurrent_limit=active_settings.free_code_concurrent_jobs
+                    if plan == "free"
+                    else None,
+                )
+            except EntitlementError as exc:
+                raise HTTPException(
+                    status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}
+                ) from None
         try:
-            return jobs.submit(payload.project_id)
+            return jobs.submit(payload.project_id, usage_event_id=usage_id)
         except ProjectConfigurationError as exc:
+            if usage_id and _session.user_id:
+                finalize_usage(
+                    repository,
+                    usage_id,
+                    owner_user_id=_session.user_id,
+                    job_id=None,
+                    did_work=False,
+                )
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except OverflowError as exc:
+            if usage_id and _session.user_id:
+                finalize_usage(
+                    repository,
+                    usage_id,
+                    owner_user_id=_session.user_id,
+                    job_id=None,
+                    did_work=False,
+                )
             raise HTTPException(
                 status_code=429, detail="The code assessment queue is full."
             ) from exc
         except RuntimeError as exc:
+            if usage_id and _session.user_id:
+                finalize_usage(
+                    repository,
+                    usage_id,
+                    owner_user_id=_session.user_id,
+                    job_id=None,
+                    did_work=False,
+                )
             raise HTTPException(
                 status_code=409,
                 detail="An assessment for this project is already queued or running.",
@@ -3636,10 +4015,14 @@ def create_app(
     @application.post("/api/log/jobs", response_model=LogJobResponse, status_code=202)
     def create_log_job(
         payload: LogJobCreateRequest,
+        request: Request,
         _session: Session = Depends(require_csrf),  # noqa: B008
     ) -> dict[str, Any]:  # noqa: B008
         try:
-            return log_jobs.submit(payload.source_id)
+            return log_jobs.submit(
+                payload.source_id,
+                usage_event_id=getattr(request.state, "entitlement_usage_id", None),
+            )
         except LogSourceError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except OverflowError as exc:
@@ -3978,7 +4361,7 @@ def create_app(
                     "completeness": getattr(record, "status", None)
                     if record_type == "malware_analysis"
                     else None,
-                }
+                },
             )
         view = {
             "case": case.model_dump(mode="json"),
@@ -4555,7 +4938,8 @@ def create_app(
                     "allow_network": bool(body.get("allow_network")),
                     "import_text": body.get("import_text"),
                     "import_format": body.get("import_format", "csv"),
-                }
+                },
+                usage_event_id=getattr(request.state, "entitlement_usage_id", None),
             )
             return _safe_chain_job(job)
         except HTTPException:
