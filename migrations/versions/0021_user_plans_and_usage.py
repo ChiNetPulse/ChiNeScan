@@ -80,7 +80,9 @@ def upgrade() -> None:
         ["owner_user_id", "bucket", "created_at"],
     )
     if op.get_bind().dialect.name == "postgresql":
-        op.execute("GRANT SELECT, INSERT, UPDATE ON TABLE public.usage_events TO chinescan_backend")
+        op.execute(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.usage_events TO chinescan_backend"
+        )
         op.execute("ALTER TABLE public.usage_events ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.usage_events FORCE ROW LEVEL SECURITY")
         op.execute(
@@ -106,7 +108,7 @@ def upgrade() -> None:
             """
         )
         op.execute(
-            "GRANT SELECT, INSERT, DELETE ON TABLE "
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
             "public.user_rate_limit_events TO chinescan_backend"
         )
         op.execute("ALTER TABLE public.user_rate_limit_events ENABLE ROW LEVEL SECURITY")

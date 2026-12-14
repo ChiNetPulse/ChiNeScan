@@ -37,8 +37,8 @@ CREATE TABLE public.user_rate_limit_events (
 );
 CREATE INDEX ix_user_rate_limit_owner_bucket_time
   ON public.user_rate_limit_events(owner_user_id,bucket,created_at);
-GRANT SELECT, INSERT, UPDATE ON TABLE public.usage_events TO chinescan_backend;
-GRANT SELECT, INSERT, DELETE ON TABLE public.user_rate_limit_events TO chinescan_backend;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.usage_events TO chinescan_backend;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_rate_limit_events TO chinescan_backend;
 ALTER TABLE public.usage_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.usage_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY usage_events_backend ON public.usage_events
