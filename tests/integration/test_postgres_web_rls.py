@@ -1564,47 +1564,5 @@ def test_postgres_platform_invitation_acceptance_is_rls_scoped(tmp_path: Path) -
                         is None
                     )
         app.state.repository.close()
-        cleanup_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
-        try:
-            with cleanup_engine.begin() as connection:
-                connection.execute(
-                    text("DELETE FROM public.platform_invitations WHERE email_normalized = :email"),
-                    {"email": email},
-                )
-                connection.execute(
-                    text(
-                        "DELETE FROM public.organization_audit_events "
-                        "WHERE actor_user_id = :user_id"
-                    ),
-                    {"user_id": user_id},
-                )
-                connection.execute(
-                    text("DELETE FROM public.organization_memberships WHERE user_id = :user_id"),
-                    {"user_id": user_id},
-                )
-                connection.execute(
-                    text(
-                        "DELETE FROM public.organization_audit_events "
-                        "WHERE organization_id IN (SELECT id FROM public.organizations "
-                        "WHERE owner_user_id = :user_id)"
-                    ),
-                    {"user_id": user_id},
-                )
-                connection.execute(
-                    text("DELETE FROM public.organizations WHERE owner_user_id = :user_id"),
-                    {"user_id": user_id},
-                )
-                connection.execute(
-                    text("DELETE FROM public.user_sessions WHERE user_id = :user_id"),
-                    {"user_id": user_id},
-                )
-                connection.execute(
-                    text("DELETE FROM public.user_credentials WHERE user_id = :user_id"),
-                    {"user_id": user_id},
-                )
-                connection.execute(
-                    text("DELETE FROM public.users WHERE id = :user_id"),
-                    {"user_id": user_id},
-                )
-        finally:
-            cleanup_engine.dispose()
+        # The acceptance database is disposable. Keep the accepted account and its
+        # audit trail because PostgreSQL correctly enforces append-only audit rows.
