@@ -56,6 +56,26 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _utc_datetime(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _invitation_expired(expires_at: str, now: str) -> bool:
+    expiry = _utc_datetime(expires_at)
+    current = _utc_datetime(now)
+    return expiry is None or current is None or expiry <= current
+
+
+def _platform_invitation_expiry() -> str:
+    return (datetime.now(UTC) + timedelta(days=7)).isoformat(timespec="microseconds")
+
+
 def _user_dict(row: Any) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -656,6 +676,13 @@ class IdentityService:
                         )
                         .values(revoked_at=time.time())
                     )
+                    self._revoke_pending_platform_invitations(
+                        connection,
+                        invited_by_user_id=target_user_id,
+                        audit_actor_user_id=actor_user_id,
+                        stamp=stamp,
+                        reason="inviter_disabled",
+                    )
                 organization_id = connection.execute(
                     select(organizations.c.id).where(
                         organizations.c.owner_user_id == actor_user_id,
@@ -715,6 +742,42 @@ class IdentityService:
             ).all()
             return [dict(row._mapping) for row in rows]
 
+    def _revoke_pending_platform_invitations(
+        self,
+        connection: Any,
+        *,
+        invited_by_user_id: str,
+        audit_actor_user_id: str,
+        stamp: str,
+        reason: str,
+    ) -> None:
+        pending = connection.execute(
+            select(platform_invitations.c.id)
+            .where(
+                platform_invitations.c.invited_by_user_id == invited_by_user_id,
+                platform_invitations.c.used_at.is_(None),
+                platform_invitations.c.revoked_at.is_(None),
+            )
+            .with_for_update()
+        ).all()
+        for row in pending:
+            changed = connection.execute(
+                update(platform_invitations)
+                .where(
+                    platform_invitations.c.id == row.id,
+                    platform_invitations.c.used_at.is_(None),
+                    platform_invitations.c.revoked_at.is_(None),
+                )
+                .values(revoked_at=stamp)
+            )
+            if changed.rowcount == 1:
+                self._platform_invitation_audit(
+                    connection,
+                    audit_actor_user_id,
+                    row.id,
+                    f"platform.invitation_revoked:{reason}",
+                )
+
     def create_platform_invitation(
         self, actor_user_id: str, email: str, platform_role: str
     ) -> dict[str, Any] | None:
@@ -727,7 +790,7 @@ class IdentityService:
         token = secrets.token_urlsafe(32)
         invitation_id = str(uuid4())
         stamp = now_iso()
-        expires_at = (datetime.now(UTC) + timedelta(days=7)).isoformat(timespec="seconds")
+        expires_at = _platform_invitation_expiry()
         with self.engine.connect() as connection:
             begin_immediate(connection)
             try:
@@ -853,7 +916,7 @@ class IdentityService:
                     invitation is None
                     or invitation.used_at
                     or invitation.revoked_at
-                    or invitation.expires_at <= stamp
+                    or _invitation_expired(invitation.expires_at, stamp)
                 ):
                     connection.rollback()
                     return None
@@ -873,7 +936,7 @@ class IdentityService:
                 if resend:
                     raw = secrets.token_urlsafe(32)
                     new_id = str(uuid4())
-                    expiry = (datetime.now(UTC) + timedelta(days=7)).isoformat(timespec="seconds")
+                    expiry = _platform_invitation_expiry()
                     connection.execute(
                         platform_invitations.insert().values(
                             id=new_id,
@@ -950,19 +1013,38 @@ class IdentityService:
         with self.repository.invitation_token_context(digest), self.engine.connect() as connection:
             begin_immediate(connection)
             try:
+                candidate = connection.execute(
+                    select(platform_invitations).where(platform_invitations.c.token_hash == digest)
+                ).first()
+                if candidate is None:
+                    connection.rollback()
+                    raise IdentityError("Invitation is invalid or unavailable.")
+                inviter = connection.execute(
+                    select(users.c.status, users.c.platform_role)
+                    .where(users.c.id == candidate.invited_by_user_id)
+                    .with_for_update()
+                ).first()
                 inv = connection.execute(
                     select(platform_invitations)
-                    .where(platform_invitations.c.token_hash == digest)
+                    .where(platform_invitations.c.id == candidate.id)
                     .with_for_update()
                 ).first()
                 if (
                     inv is None
                     or inv.used_at
                     or inv.revoked_at
-                    or inv.expires_at <= stamp
+                    or _invitation_expired(inv.expires_at, stamp)
                     or not hmac.compare_digest(inv.token_hash, digest)
                     or not hmac.compare_digest(inv.email_normalized, normalized)
                     or inv.platform_role not in {"user", "partner"}
+                    or inv.invited_by_user_id != candidate.invited_by_user_id
+                    or inviter is None
+                    or inviter.status != "active"
+                    or (inv.platform_role == "partner" and inviter.platform_role != "superuser")
+                    or (
+                        inv.platform_role == "user"
+                        and inviter.platform_role not in {"superuser", "partner"}
+                    )
                 ):
                     connection.rollback()
                     raise IdentityError("Invitation is invalid or unavailable.")
@@ -1042,7 +1124,6 @@ class IdentityService:
                         platform_invitations.c.id == inv.id,
                         platform_invitations.c.used_at.is_(None),
                         platform_invitations.c.revoked_at.is_(None),
-                        platform_invitations.c.expires_at > stamp,
                     )
                     .values(used_at=stamp, accepted_by_user_id=user_id)
                 )
@@ -1115,6 +1196,14 @@ class IdentityService:
                         updated_at=stamp,
                     )
                 )
+                if platform_role == "user" and target.platform_role == "partner":
+                    self._revoke_pending_platform_invitations(
+                        connection,
+                        invited_by_user_id=target_user_id,
+                        audit_actor_user_id=actor_user_id,
+                        stamp=stamp,
+                        reason="inviter_demoted",
+                    )
                 self._platform_audit(
                     connection,
                     organization_id,

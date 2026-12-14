@@ -1528,7 +1528,10 @@ def test_postgres_platform_invitation_acceptance_is_rls_scoped(tmp_path: Path) -
                 headers={"Origin": "http://127.0.0.1", "X-CSRF-Token": csrf_owner},
             )
             assert created.status_code == 201, created.text
-            raw_token = created.json()["invitation_url"].split("#", 1)[1]
+            raw_token = (
+                created.json().get("invitation_token")
+                or created.json()["invitation_url"].split("#", 1)[1]
+            )
             accepted = invitee.post(
                 "/api/auth/invitations/accept",
                 json={

@@ -96,6 +96,17 @@ def test_remote_browser_settings_are_explicit_and_environment_driven(
     assert settings.secure_cookie is True
 
 
+def test_public_app_url_is_environment_driven_and_rejects_paths(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path.write_text("", encoding="utf-8")
+    monkeypatch.setenv("CHINESCAN_PUBLIC_APP_URL", "https://chinescan.net/")
+    assert load_settings(config_path).public_app_url == "https://chinescan.net"
+    monkeypatch.setenv("CHINESCAN_PUBLIC_APP_URL", "https://chinescan.net/accept-invitation")
+    with pytest.raises(ConfigurationError):
+        load_settings(config_path)
+
+
 def test_postgres_url_is_opt_in_and_validated(
     config_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

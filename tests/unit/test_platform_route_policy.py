@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 
+from chinescan.core.config.settings import Settings
+from chinescan.core.identity import _invitation_expired
 from chinescan.core.models.investigation import Scan, ScanVerdict
 from chinescan.core.storage.sqlite import (
     SQLiteRepository,
@@ -194,7 +196,12 @@ def test_platform_invitation_creates_personal_accounts_and_limits_partner_invite
     credential = tmp_path / "operator.json"
     create_operator(credential, "owner@example.test", "Synthetic secure passphrase 71!")
     db = tmp_path / "platform-invites.sqlite3"
-    app = create_app(db, credential, serve_frontend=False)
+    app = create_app(
+        db,
+        credential,
+        serve_frontend=False,
+        settings=Settings(public_app_url="https://chinescan.net"),
+    )
     config = SQLiteRepository._alembic_config(f"sqlite:///{db.as_posix()}")
     _upgrade_to_platform_roles(app)
     command.upgrade(config, "0020_platform_invitations")
@@ -216,6 +223,12 @@ def test_platform_invitation_creates_personal_accounts_and_limits_partner_invite
             )
             assert owner_login.status_code == 200
             owner_headers["X-CSRF-Token"] = owner_login.json()["csrf_token"]
+            rejected_host = owner.post(
+                "/api/auth/invitations/partner",
+                json={"email": "spoofed-host@example.test"},
+                headers={**owner_headers, "Host": "spoofed.example.test"},
+            )
+            assert rejected_host.status_code == 400
             assert owner.post(
                 "/api/auth/signup",
                 json={"email": "open@example.test", "password": "Synthetic secure passphrase 71!"},
@@ -225,9 +238,12 @@ def test_platform_invitation_creates_personal_accounts_and_limits_partner_invite
             partner_invite = owner.post(
                 "/api/auth/invitations/partner",
                 json={"email": "partner@example.test", "platform_role": "superuser"},
-                headers=owner_headers,
+                headers={**owner_headers, "X-Forwarded-Host": "spoofed.example.test"},
             )
             assert partner_invite.status_code == 201
+            assert partner_invite.json()["invitation_url"].startswith(
+                "https://chinescan.net/accept-invitation#"
+            )
             partner_token = partner_invite.json()["invitation_url"].split("#", 1)[1]
             accepted_partner = partner.post(
                 "/api/auth/invitations/accept",
@@ -364,7 +380,8 @@ def test_platform_invitation_expiry_revocation_and_atomic_single_use(tmp_path: P
             expired_result = owner.post(
                 "/api/auth/invitations/accept",
                 json={
-                    "token": expired["invitation_url"].split("#", 1)[1],
+                    "token": expired.get("invitation_token")
+                    or expired["invitation_url"].split("#", 1)[1],
                     "email": "expired@example.test",
                     "password": "Expired strong passphrase 29!",
                 },
@@ -384,7 +401,8 @@ def test_platform_invitation_expiry_revocation_and_atomic_single_use(tmp_path: P
             revoked_result = owner.post(
                 "/api/auth/invitations/accept",
                 json={
-                    "token": revoked["invitation_url"].split("#", 1)[1],
+                    "token": revoked.get("invitation_token")
+                    or revoked["invitation_url"].split("#", 1)[1],
                     "email": "revoked@example.test",
                     "password": "Revoked strong passphrase 29!",
                 },
@@ -397,7 +415,9 @@ def test_platform_invitation_expiry_revocation_and_atomic_single_use(tmp_path: P
                 json={"email": "single-use@example.test"},
                 headers=base_headers,
             ).json()
-            token = concurrent["invitation_url"].split("#", 1)[1]
+            token = (
+                concurrent.get("invitation_token") or concurrent["invitation_url"].split("#", 1)[1]
+            )
             barrier = Barrier(2)
 
             def accept_once(port: int) -> int:
@@ -442,6 +462,147 @@ def test_platform_invitation_expiry_revocation_and_atomic_single_use(tmp_path: P
                 headers=base_headers,
             )
             assert limited_accept.status_code == 429
+    finally:
+        app.state.repository.close()
+
+
+def test_platform_invitation_falls_back_to_path_and_one_time_token(tmp_path: Path) -> None:
+    credential = tmp_path / "operator.json"
+    create_operator(credential, "owner@example.test", "Synthetic secure passphrase 71!")
+    db = tmp_path / "fallback-invites.sqlite3"
+    app = create_app(
+        db,
+        credential,
+        serve_frontend=False,
+        settings=Settings(public_app_url=None, cors_allowed_origins=[]),
+    )
+    _upgrade_to_platform_roles(app)
+    command.upgrade(
+        SQLiteRepository._alembic_config(f"sqlite:///{db.as_posix()}"),
+        "0020_platform_invitations",
+    )
+    app.state.repository._owner_migration_applied = True
+    app.state.repository._refresh_owner_tables()
+    try:
+        with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 51077)) as owner:
+            login = owner.post(
+                "/api/auth/login",
+                json={"email": "owner@example.test", "password": "Synthetic secure passphrase 71!"},
+                headers={"Origin": "http://127.0.0.1"},
+            )
+            created = owner.post(
+                "/api/auth/invitations/user",
+                json={"email": "fallback@example.test"},
+                headers={
+                    "Origin": "http://127.0.0.1",
+                    "X-CSRF-Token": login.json()["csrf_token"],
+                    "X-Forwarded-Host": "spoofed.example.test",
+                },
+            )
+            assert created.status_code == 201
+            payload = created.json()
+            assert payload["invitation_path"] == "/accept-invitation"
+            assert payload["invitation_token"]
+            assert "invitation_url" not in payload
+    finally:
+        app.state.repository.close()
+
+
+@pytest.mark.parametrize(
+    ("expires_at", "expired"),
+    [
+        ("2031-04-05T06:07:08.000000+00:00", True),
+        ("2031-04-05T06:07:07.000000+00:00", True),
+        ("2031-04-05T06:07:09.000000+00:00", False),
+    ],
+)
+def test_invitation_expiry_uses_utc_datetime_boundaries(expires_at: str, expired: bool) -> None:
+    assert _invitation_expired(expires_at, "2031-04-05T06:07:08.000000+00:00") is expired
+
+
+def test_invitation_expiry_normalizes_timezone_offsets() -> None:
+    assert _invitation_expired("2031-04-05T07:07:08+01:00", "2031-04-05T06:07:08+00:00")
+
+
+def test_platform_inviter_must_remain_authorized_and_pending_invites_are_revoked(
+    tmp_path: Path,
+) -> None:
+    credential = tmp_path / "operator.json"
+    create_operator(credential, "owner@example.test", "Synthetic secure passphrase 71!")
+    app = create_app(tmp_path / "inviter-state.sqlite3", credential, serve_frontend=False)
+    _upgrade_to_platform_roles(app)
+    command.upgrade(
+        SQLiteRepository._alembic_config(
+            f"sqlite:///{(tmp_path / 'inviter-state.sqlite3').as_posix()}"
+        ),
+        "0020_platform_invitations",
+    )
+    app.state.repository._owner_migration_applied = True
+    app.state.repository._refresh_owner_tables()
+    owner_id = app.state.organization_service.operator_user_id
+    assert owner_id is not None
+    try:
+        with app.state.repository.identity_context(owner_id):
+            owner_invitation = app.state.identity_service.create_platform_invitation(
+                owner_id, "partner@example.test", "partner"
+            )
+        assert owner_invitation is not None
+        accepted = app.state.identity_service.accept_platform_invitation(
+            owner_invitation["token"],
+            "partner@example.test",
+            "Partner strong passphrase 47!",
+        )
+        partner_id = accepted["user"]["id"]
+        with app.state.repository.identity_context(partner_id):
+            pending = app.state.identity_service.create_platform_invitation(
+                partner_id, "pending@example.test", "user"
+            )
+        assert pending is not None
+        with app.state.repository.identity_context(owner_id):
+            assert app.state.identity_service.set_platform_role(owner_id, partner_id, "user")
+        with pytest.raises(ValueError, match="Invitation is invalid or unavailable"):
+            app.state.identity_service.accept_platform_invitation(
+                pending["token"], "pending@example.test", "Pending strong passphrase 47!"
+            )
+        with app.state.repository.engine.connect() as connection:
+            demotion_revocation = connection.execute(
+                select(platform_invitations.c.revoked_at).where(
+                    platform_invitations.c.id == pending["id"]
+                )
+            ).scalar_one()
+            audit_actions = (
+                connection.execute(select(organization_audit_events.c.action)).scalars().all()
+            )
+        assert demotion_revocation is not None
+        assert "platform.invitation_revoked:inviter_demoted" in audit_actions
+
+        active_partner_id, _ = _register_user(app, "partner")
+        with app.state.repository.identity_context(active_partner_id):
+            pending_disabled = app.state.identity_service.create_platform_invitation(
+                active_partner_id, "disabled-inviter@example.test", "user"
+            )
+        assert pending_disabled is not None
+        with app.state.repository.identity_context(owner_id):
+            assert app.state.identity_service.set_account_status(
+                owner_id, active_partner_id, "disabled"
+            )
+        with pytest.raises(ValueError, match="Invitation is invalid or unavailable"):
+            app.state.identity_service.accept_platform_invitation(
+                pending_disabled["token"],
+                "disabled-inviter@example.test",
+                "Disabled strong passphrase 47!",
+            )
+        with app.state.repository.engine.connect() as connection:
+            disabled_revocation = connection.execute(
+                select(platform_invitations.c.revoked_at).where(
+                    platform_invitations.c.id == pending_disabled["id"]
+                )
+            ).scalar_one()
+            audit_actions = (
+                connection.execute(select(organization_audit_events.c.action)).scalars().all()
+            )
+        assert disabled_revocation is not None
+        assert "platform.invitation_revoked:inviter_disabled" in audit_actions
     finally:
         app.state.repository.close()
 

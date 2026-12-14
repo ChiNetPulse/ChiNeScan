@@ -985,7 +985,10 @@ def test_signup_accepts_invitation_and_allows_login(tmp_path):
         headers=headers,
     )
     assert invitation.status_code == 201
-    token = invitation.json()["invitation_url"].rsplit("#", 1)[1]
+    token = (
+        invitation.json().get("invitation_token")
+        or invitation.json()["invitation_url"].rsplit("#", 1)[1]
+    )
     response = client.post(
         "/api/auth/signup",
         json={
@@ -1053,7 +1056,10 @@ def test_email_signup_normalizes_email_and_rejects_invalid_identity(tmp_path):
         },
     )
     assert invitation.status_code == 201
-    token = invitation.json()["invitation_url"].rsplit("#", 1)[1]
+    token = (
+        invitation.json().get("invitation_token")
+        or invitation.json()["invitation_url"].rsplit("#", 1)[1]
+    )
     created = client.post(
         "/api/auth/signup",
         json={

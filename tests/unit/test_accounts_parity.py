@@ -78,7 +78,8 @@ def test_cli_bootstrap_matches_signup_service_state(tmp_path: Path, monkeypatch)
         json={
             "email": "same@example.test",
             "password": "Synthetic secure passphrase 71!",
-            "token": invitation.json()["invitation_url"].split("#", 1)[1],
+            "token": invitation.json().get("invitation_token")
+            or invitation.json()["invitation_url"].split("#", 1)[1],
         },
         headers={"Origin": "http://127.0.0.1"},
     )

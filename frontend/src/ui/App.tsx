@@ -530,7 +530,7 @@ function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
   const [invitations, setInvitations] = useState<Array<{ id: string; email_normalized: string; platform_role: 'partner' | 'user'; expires_at: string; used_at: string | null; revoked_at: string | null }>>([]);
   const [email, setEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'partner' | 'user'>('user');
-  const [link, setLink] = useState('');
+  const [delivery, setDelivery] = useState<{ invitation_url?: string; invitation_path?: string; invitation_token?: string } | null>(null);
   const [error, setError] = useState('');
   const reload = useCallback(async () => {
     setError('');
@@ -545,10 +545,10 @@ function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
   }, [role]);
   useEffect(() => { void reload(); }, [reload]);
   const issue = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); setError(''); setLink('');
+    event.preventDefault(); setError(''); setDelivery(null);
     try {
       const result = await api.createPlatformInvitation(email, role === 'superuser' ? inviteRole : 'user');
-      setLink(result.invitation_url); setEmail(''); await reload();
+      setDelivery(result); setEmail(''); await reload();
     } catch (reason) { setError(messageOf(reason)); }
   };
   const updateRole = async (id: string, next: 'partner' | 'user') => {
@@ -560,7 +560,7 @@ function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
   const manageInvitation = async (id: string, action: 'revoke' | 'resend') => {
     try {
       if (action === 'revoke') await api.revokePlatformInvitation(id);
-      else setLink((await api.resendPlatformInvitation(id)).invitation_url);
+      else setDelivery(await api.resendPlatformInvitation(id));
       await reload();
     } catch (reason) { setError(messageOf(reason)); }
   };
@@ -573,7 +573,8 @@ function UsersWorkspace({ role }: { role: 'superuser' | 'partner' }) {
         {role === 'superuser' && <label>Role<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as 'partner' | 'user')}><option value="user">Public user</option><option value="partner">Partner</option></select></label>}
         <button className="primary-button">Create invitation</button>
       </form>
-      {link && <p role="status">Copy this one-time invitation link now: <input readOnly aria-label="One-time invitation link" value={link} onFocus={(event) => event.currentTarget.select()} /></p>}
+      {delivery?.invitation_url && <p role="status">Copy this one-time invitation link now: <input readOnly aria-label="One-time invitation link" value={delivery.invitation_url} onFocus={(event) => event.currentTarget.select()} /></p>}
+      {delivery?.invitation_token && <div role="status"><p>No public app URL is configured. Copy the path and token separately, then share them with the invitee.</p><label>Invitation path<input readOnly aria-label="Invitation path" value={delivery.invitation_path ?? '/accept-invitation'} /></label><label>One-time invitation token<input readOnly aria-label="One-time invitation token" value={delivery.invitation_token} onFocus={(event) => event.currentTarget.select()} /></label></div>}
       {error && <p role="alert">{error}</p>}
     </article>
     {role === 'superuser' && <article className="panel"><h2>Accounts</h2><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Last login</th><th>Actions</th></tr></thead><tbody>{users.map((account) => <tr key={account.id}><td>{account.email_normalized}</td><td>{account.platform_role === 'superuser' ? 'Owner' : <select aria-label={`Role for ${account.email_normalized}`} value={account.platform_role} onChange={(event) => void updateRole(account.id, event.target.value as 'partner' | 'user')}><option value="user">Public user</option><option value="partner">Partner</option></select>}</td><td>{account.status}</td><td>{dateOf(account.created_at)}</td><td>{account.last_login ? dateOf(account.last_login) : 'Never'}</td><td>{account.platform_role !== 'superuser' && <button onClick={() => void updateStatus(account.id, account.status === 'active' ? 'disabled' : 'active')}>{account.status === 'active' ? 'Disable' : 'Enable'}</button>}</td></tr>)}</tbody></table></article>}

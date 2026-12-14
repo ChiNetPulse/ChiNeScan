@@ -2588,6 +2588,18 @@ def create_app(
             "role": accepted["role"],
         }
 
+    def platform_invitation_delivery(invitation: dict[str, Any]) -> dict[str, Any]:
+        token = str(invitation.pop("token"))
+        public_app_url = active_settings.public_app_url
+        if public_app_url is None and active_settings.cors_allowed_origins:
+            public_app_url = active_settings.cors_allowed_origins[0]
+        if public_app_url is not None:
+            invitation["invitation_url"] = f"{public_app_url.rstrip('/')}/accept-invitation#{token}"
+        else:
+            invitation["invitation_path"] = "/accept-invitation"
+            invitation["invitation_token"] = token
+        return invitation
+
     def create_platform_invite(
         role: str, email: str, request: Request, session: Session
     ) -> dict[str, Any]:
@@ -2610,10 +2622,7 @@ def create_app(
         if invitation is None:
             auth_lockout.fail(keys)
             raise HTTPException(status_code=403, detail="Invitation is not permitted.")
-        invitation["invitation_url"] = (
-            str(request.base_url).rstrip("/") + "/accept-invitation#" + invitation.pop("token")
-        )
-        return invitation
+        return platform_invitation_delivery(invitation)
 
     @application.post("/api/auth/invitations/partner", status_code=201)
     def invite_partner(
@@ -2655,7 +2664,6 @@ def create_app(
     @application.post("/api/auth/invitations/{invitation_id}/resend")
     def resend_platform_invitation(
         invitation_id: str,
-        request: Request,
         session: Session = Depends(require_csrf),  # noqa: B008
     ) -> dict[str, Any]:
         if not session.user_id:
@@ -2665,10 +2673,7 @@ def create_app(
         )
         if result is None:
             raise HTTPException(status_code=404, detail="Invitation not found.")
-        result["invitation_url"] = (
-            str(request.base_url).rstrip("/") + "/accept-invitation#" + result.pop("token")
-        )
-        return result
+        return platform_invitation_delivery(result)
 
     @application.get("/api/auth/users")
     def list_platform_users(session: Session = Depends(current_session)) -> dict[str, Any]:  # noqa: B008

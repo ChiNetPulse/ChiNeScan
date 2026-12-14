@@ -71,6 +71,12 @@ export class UnauthorizedError extends Error {}
 export class ApiError extends Error {
   constructor(message: string, readonly code?: string, readonly status?: number, readonly retryAfter?: string | null) { super(message); }
 }
+export type PlatformInvitationDelivery = {
+  id: string;
+  invitation_url?: string;
+  invitation_path?: string;
+  invitation_token?: string;
+};
 export const api = {
   websiteAudit: (body: { target: string; operator: string; assert_ownership: true }) => request<WebsiteAuditResult>('/api/website-auditor/scans', { method: 'POST', body: JSON.stringify(body) }),
   sslAnalysis: (body: { hostname: string; port: number; operator: string; assert_ownership: true }) => request<SSLAnalysisResult>('/api/ssl-analyzer/scans', { method: 'POST', body: JSON.stringify(body) }),
@@ -104,11 +110,11 @@ export const api = {
   }),
   platformUsers: () => request<{ items: Array<{ id: string; email_normalized: string; display_name: string; platform_role: 'superuser' | 'partner' | 'user'; status: string; created_at: string; last_login: string | null }> }>('/api/auth/users'),
   platformInvitations: () => request<{ items: Array<{ id: string; email_normalized: string; platform_role: 'partner' | 'user'; expires_at: string; used_at: string | null; revoked_at: string | null; created_at: string }> }>('/api/auth/invitations'),
-  createPlatformInvitation: (email: string, role: 'partner' | 'user') => request<{ id: string; invitation_url: string }>('/api/auth/invitations/' + role, { method: 'POST', body: JSON.stringify({ email }) }),
+  createPlatformInvitation: (email: string, role: 'partner' | 'user') => request<PlatformInvitationDelivery>('/api/auth/invitations/' + role, { method: 'POST', body: JSON.stringify({ email }) }),
   updatePlatformRole: (id: string, platform_role: 'partner' | 'user') => request<{ id: string }>('/api/auth/users/' + encodeURIComponent(id) + '/role', { method: 'PATCH', body: JSON.stringify({ platform_role }) }),
   updateAccountStatus: (id: string, status: 'active' | 'disabled') => request<{ id: string }>('/api/auth/users/' + encodeURIComponent(id) + '/status', { method: 'PATCH', body: JSON.stringify({ status }) }),
   revokePlatformInvitation: (id: string) => request<{ id: string }>('/api/auth/invitations/' + encodeURIComponent(id) + '/revoke', { method: 'POST', body: '{}' }),
-  resendPlatformInvitation: (id: string) => request<{ id: string; invitation_url: string }>('/api/auth/invitations/' + encodeURIComponent(id) + '/resend', { method: 'POST', body: '{}' }),
+  resendPlatformInvitation: (id: string) => request<PlatformInvitationDelivery>('/api/auth/invitations/' + encodeURIComponent(id) + '/resend', { method: 'POST', body: '{}' }),
   changePassword: (current_password: string, new_password: string) => request<{ status: string; csrf_token: string }>('/api/auth/password/change', {
     method: 'POST', body: JSON.stringify({ current_password, new_password }),
   }),
