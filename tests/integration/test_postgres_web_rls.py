@@ -868,7 +868,10 @@ def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
                     response = public_user.request(
                         method, path, json={} if method == "POST" else None, headers=user_headers
                     )
-                    assert response.status_code == 403, (
+                    expected_status = (
+                        403 if path in {"/api/nmap/profiles", "/api/nuclei/scans"} else 402
+                    )
+                    assert response.status_code == expected_status, (
                         method,
                         path,
                         response.status_code,
@@ -1628,12 +1631,22 @@ def test_postgres_usage_events_are_isolated_by_authenticated_user(tmp_path: Path
                     == 1
                 )
                 assert usage_summary(app.state.repository, fx.user_b_id)["modules"] == {}
+                with app.state.repository.engine.begin() as connection:
+                    connection.execute(
+                        text("UPDATE public.users SET status = 'disabled' WHERE id = :user_id"),
+                        {"user_id": fx.user_b_id},
+                    )
                 with pytest.raises(EntitlementError, match="Account is unavailable"):
                     reserve_usage(
                         app.state.repository,
                         fx.user_b_id,
                         "code_assessment",
                         scan_limit=10,
+                    )
+                with app.state.repository.engine.begin() as connection:
+                    connection.execute(
+                        text("UPDATE public.users SET status = 'active' WHERE id = :user_id"),
+                        {"user_id": fx.user_b_id},
                     )
         finally:
             app.state.repository.close()
