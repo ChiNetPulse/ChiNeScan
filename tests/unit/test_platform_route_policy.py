@@ -246,6 +246,10 @@ def test_partner_and_user_only_read_their_own_scans_and_cannot_reach_admin(tmp_p
             # owner-only policy still denies partner and user callers now.
             assert client.get("/api/auth/users", headers=headers).status_code == 403
             assert (
+                client.post("/api/projects/approve-folder", json={}, headers=headers).status_code
+                == 403
+            )
+            assert (
                 client.get(
                     "/api/fs/list",
                     params={"directory_id": "root", "capability": "project_directory"},

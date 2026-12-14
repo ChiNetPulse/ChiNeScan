@@ -1477,7 +1477,7 @@ def create_app(
                 route
                 for route in application.router.routes
                 if getattr(route, "name", None) != "frontend"
-                and route.matches(request.scope)[0] is not Match.NONE
+                and route.matches(request.scope)[0] is Match.FULL
             ),
             None,
         )
