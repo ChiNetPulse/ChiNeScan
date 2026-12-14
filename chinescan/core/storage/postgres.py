@@ -198,11 +198,11 @@ class PostgresRepository(SQLiteRepository):
                         """
                     )
                 ).one_or_none()
-                backend_policy_count = int(
+                backend_policy_table_count = int(
                     connection.execute(
                         text(
                             """
-                            SELECT count(*)
+                            SELECT count(DISTINCT tablename)
                               FROM pg_policies
                              WHERE schemaname = 'public'
                                AND policyname LIKE '%\\_backend' ESCAPE '\\'
@@ -320,7 +320,7 @@ class PostgresRepository(SQLiteRepository):
                     "PostgreSQL backend must connect as the dedicated "
                     f"{POSTGRES_BACKEND_ROLE} role."
                 )
-            if backend_policy_count != len(required):
+            if backend_policy_table_count != len(required):
                 raise StorageError(
                     "PostgreSQL baseline is missing explicit policies for the "
                     f"{POSTGRES_BACKEND_ROLE} role."
