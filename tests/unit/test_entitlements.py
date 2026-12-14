@@ -214,6 +214,123 @@ def test_concurrent_last_slot_reservation_is_atomic(tmp_path: Path) -> None:
         app.state.repository.close()
 
 
+def test_concurrent_job_limit_refuses_a_second_active_job(tmp_path: Path) -> None:
+    app, _owner_id = _app_with_plans(tmp_path)
+    try:
+        user_id = _user(app)
+        with app.state.repository.identity_context(user_id):
+            event_id = reserve_usage(
+                app.state.repository,
+                user_id,
+                "code_assessment",
+                scan_limit=10,
+                concurrent_limit=1,
+            )
+            with pytest.raises(EntitlementError) as error:
+                reserve_usage(
+                    app.state.repository,
+                    user_id,
+                    "code_assessment",
+                    scan_limit=10,
+                    concurrent_limit=1,
+                )
+            assert error.value.code == "concurrent_job_limit"
+            assert error.value.status_code == 429
+            finalize_usage(
+                app.state.repository,
+                event_id,
+                owner_user_id=user_id,
+                job_id="synthetic-completed-job",
+                did_work=True,
+            )
+            summary = usage_summary(app.state.repository, user_id)
+            assert summary["modules"]["code_assessment"] == {"used": 1, "active": 0}
+    finally:
+        app.state.repository.close()
+
+
+@pytest.mark.parametrize(
+    ("bucket", "maximum", "window_seconds"),
+    [("", 1, 60), ("invalid", 0, 60), ("invalid", 1, 0)],
+)
+def test_rate_limit_rejects_invalid_configuration(
+    tmp_path: Path, bucket: str, maximum: int, window_seconds: int
+) -> None:
+    app, _owner_id = _app_with_plans(tmp_path)
+    try:
+        user_id = _user(app)
+        with pytest.raises(ValueError, match="rate-limit settings are invalid"):
+            reserve_rate_limit(
+                app.state.repository,
+                user_id,
+                bucket,
+                maximum=maximum,
+                window_seconds=window_seconds,
+            )
+    finally:
+        app.state.repository.close()
+
+
+def test_rate_limit_rejects_disabled_accounts(tmp_path: Path) -> None:
+    app, owner_id = _app_with_plans(tmp_path)
+    user_id = _user(app)
+    try:
+        with (
+            app.state.repository.identity_context(owner_id),
+            app.state.repository.engine.begin() as db,
+        ):
+            db.execute(
+                text("UPDATE users SET status = 'disabled' WHERE id = :user_id"),
+                {"user_id": user_id},
+            )
+        with (
+            app.state.repository.identity_context(user_id),
+            pytest.raises(EntitlementError, match="Account is unavailable") as error,
+        ):
+            reserve_rate_limit(
+                app.state.repository,
+                user_id,
+                "code_assessment",
+                maximum=5,
+                window_seconds=60,
+            )
+        assert error.value.code == "account_unavailable"
+    finally:
+        app.state.repository.close()
+
+
+def test_retention_rejects_invalid_days_and_skips_ineligible_accounts(tmp_path: Path) -> None:
+    app, _owner_id = _app_with_plans(tmp_path)
+    free_user = _user(app)
+    premium_user = _user(app, plan="premium")
+    try:
+        with pytest.raises(ValueError, match="retention_days must be positive"):
+            run_free_code_retention(
+                app.state.repository,
+                free_user,
+                app.state.project_service,
+                retention_days=0,
+                dry_run=True,
+            )
+        for user_id in (premium_user, str(uuid4())):
+            assert run_free_code_retention(
+                app.state.repository,
+                user_id,
+                app.state.project_service,
+                retention_days=30,
+                dry_run=True,
+            ) == {"deleted_count": 0, "candidate_count": 0, "record_ids": []}
+        assert run_free_code_retention(
+            app.state.repository,
+            free_user,
+            app.state.project_service,
+            retention_days=30,
+            dry_run=True,
+        ) == {"deleted_count": 0, "candidate_count": 0, "record_ids": []}
+    finally:
+        app.state.repository.close()
+
+
 def test_usage_isolation_between_users(tmp_path: Path) -> None:
     app, _owner_id = _app_with_plans(tmp_path)
     try:
