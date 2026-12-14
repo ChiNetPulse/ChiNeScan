@@ -10,6 +10,8 @@ SELECT relrowsecurity, relforcerowsecurity
   FROM pg_class WHERE oid='public.usage_events'::regclass;
 SELECT policyname, cmd FROM pg_policies
  WHERE schemaname='public' AND tablename='usage_events';
+SELECT policyname, cmd FROM pg_policies
+ WHERE schemaname='public' AND tablename='user_rate_limit_events';
 SELECT indexname FROM pg_indexes
  WHERE schemaname='public' AND tablename='usage_events'
  ORDER BY indexname;

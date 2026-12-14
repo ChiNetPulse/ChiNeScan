@@ -41,7 +41,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.usage_events TO chinescan_backend;
 GRANT SELECT, INSERT, DELETE ON TABLE public.user_rate_limit_events TO chinescan_backend;
 ALTER TABLE public.usage_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.usage_events FORCE ROW LEVEL SECURITY;
-CREATE POLICY usage_events_user_scope ON public.usage_events
+CREATE POLICY usage_events_backend ON public.usage_events
   FOR ALL TO chinescan_backend
   USING (
     owner_user_id = NULLIF(current_setting('chinescan.user_id', true), '')
@@ -61,7 +61,7 @@ CREATE POLICY usage_events_user_scope ON public.usage_events
   );
 ALTER TABLE public.user_rate_limit_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_rate_limit_events FORCE ROW LEVEL SECURITY;
-CREATE POLICY user_rate_limit_events_user_scope ON public.user_rate_limit_events
+CREATE POLICY user_rate_limit_events_backend ON public.user_rate_limit_events
   FOR ALL TO chinescan_backend
   USING (
     owner_user_id = NULLIF(current_setting('chinescan.user_id', true), '')

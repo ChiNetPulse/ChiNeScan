@@ -85,7 +85,7 @@ def upgrade() -> None:
         op.execute("ALTER TABLE public.usage_events FORCE ROW LEVEL SECURITY")
         op.execute(
             """
-            CREATE POLICY usage_events_user_scope ON public.usage_events
+            CREATE POLICY usage_events_backend ON public.usage_events
             FOR ALL TO chinescan_backend
             USING (
               owner_user_id = NULLIF(current_setting('chinescan.user_id', true), '')
@@ -113,7 +113,7 @@ def upgrade() -> None:
         op.execute("ALTER TABLE public.user_rate_limit_events FORCE ROW LEVEL SECURITY")
         op.execute(
             """
-            CREATE POLICY user_rate_limit_events_user_scope ON public.user_rate_limit_events
+            CREATE POLICY user_rate_limit_events_backend ON public.user_rate_limit_events
             FOR ALL TO chinescan_backend
             USING (
               owner_user_id = NULLIF(current_setting('chinescan.user_id', true), '')
@@ -138,10 +138,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
         op.execute(
-            "DROP POLICY IF EXISTS user_rate_limit_events_user_scope "
-            "ON public.user_rate_limit_events"
+            "DROP POLICY IF EXISTS user_rate_limit_events_backend ON public.user_rate_limit_events"
         )
-        op.execute("DROP POLICY IF EXISTS usage_events_user_scope ON public.usage_events")
+        op.execute("DROP POLICY IF EXISTS usage_events_backend ON public.usage_events")
     op.drop_index("ix_user_rate_limit_owner_bucket_time", table_name="user_rate_limit_events")
     op.drop_table("user_rate_limit_events")
     op.drop_index("ix_usage_events_month_module", table_name="usage_events")
