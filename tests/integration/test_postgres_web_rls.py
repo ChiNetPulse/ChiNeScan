@@ -801,6 +801,7 @@ def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
                     "Origin": "http://127.0.0.1",
                     "X-CSRF-Token": user_csrf,
                     "X-Platform-Role": "superuser",
+                    "X-Chinescan-Organization-ID": fx.org_b_id,
                 }
                 assert (
                     public_user.get("/api/code/projects", headers=user_headers).status_code == 200
