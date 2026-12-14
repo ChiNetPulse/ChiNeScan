@@ -116,7 +116,7 @@ Nmap or Nuclei. Confirm a partner remains unlimited and the owner sees counts
 only, not other users' scan or file content. Per-user scan and upload rate
 limiting is database-backed and defaults to 120 requests per minute using the
 existing `job_start_rate_limit` and `rate_limit_window_seconds` settings.
-Reserved usage without an active queued or running job is reconciled at startup
+Reserved usage with no active worker in this process is reconciled at startup
 and every five minutes after two hours. Override the age with
 `CHINESCAN_FREE_CODE_RESERVATION_STALE_AFTER_SECONDS` (default `7200`).
 

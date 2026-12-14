@@ -1242,6 +1242,7 @@ def create_app(
                                 stale_after_seconds=(
                                     active_settings.free_code_reservation_stale_after_seconds
                                 ),
+                                active_job_ids=active_worker_job_ids(),
                             )
                     except Exception:
                         logging.getLogger("chinescan.entitlements").warning(
@@ -1252,18 +1253,26 @@ def create_app(
                     "usage_reservation_reconcile_cycle_failed"
                 )
 
-        reconcile_account_reservations()
+        def active_worker_job_ids() -> set[str]:
+            managers = [*local_worker_managers]
+            if malware_jobs is not None:
+                malware_manager = getattr(malware_jobs, "manager", None)
+                if malware_manager is not None:
+                    managers.append(malware_manager)
+            job_ids: set[str] = set()
+            for manager in managers:
+                lock = getattr(manager, "_condition", None) or getattr(manager, "condition", None)
+                if lock is None:
+                    job_ids.update(getattr(manager, "_known_job_ids", set()))
+                else:
+                    with lock:
+                        job_ids.update(getattr(manager, "_known_job_ids", set()))
+            return job_ids
 
         def reservation_reconcile_loop() -> None:
             while not reservation_reconcile_stop.wait(300):
                 reconcile_account_reservations()
 
-        reservation_reconcile_thread = threading.Thread(
-            target=reservation_reconcile_loop,
-            name="chinescan-usage-reservation-reconcile",
-            daemon=True,
-        )
-        reservation_reconcile_thread.start()
         for manager in local_worker_managers:
             try:
                 manager.start()
@@ -1312,6 +1321,13 @@ def create_app(
                     "local_worker_start_denied",
                     extra={"worker": type(malware_jobs).__name__},
                 )
+        reconcile_account_reservations()
+        reservation_reconcile_thread = threading.Thread(
+            target=reservation_reconcile_loop,
+            name="chinescan-usage-reservation-reconcile",
+            daemon=True,
+        )
+        reservation_reconcile_thread.start()
         if active_settings.free_code_retention_enabled:
             owner_id = organization_service.operator_user_id
 

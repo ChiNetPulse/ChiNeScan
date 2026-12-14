@@ -197,6 +197,7 @@ def reconcile_stale_usage_reservations(
     *,
     stale_after_seconds: int = 7_200,
     now: datetime | None = None,
+    active_job_ids: set[str] | None = None,
 ) -> int:
     """Fail old reservations whose persisted async job is no longer active."""
     if stale_after_seconds < 1:
@@ -219,19 +220,20 @@ def reconcile_stale_usage_reservations(
                 connection.commit()
                 return 0
             stale_ids = [str(row.id) for row in stale]
+            active_query = select(
+                records.c.payload["usage_event_id"].as_string().label("usage_event_id")
+            ).where(
+                records.c.record_type.in_(["code_job", "log_job", "chain_job", "malware_job"]),
+                records.c.payload["usage_event_id"].as_string().in_(stale_ids),
+                records.c.payload["status"].as_string().in_(["queued", "running"]),
+            )
+            if active_job_ids is not None:
+                active_query = active_query.where(
+                    records.c.payload["job_id"].as_string().in_(sorted(active_job_ids))
+                )
             active = {
                 str(row.usage_event_id)
-                for row in connection.execute(
-                    select(
-                        records.c.payload["usage_event_id"].as_string().label("usage_event_id")
-                    ).where(
-                        records.c.record_type.in_(
-                            ["code_job", "log_job", "chain_job", "malware_job"]
-                        ),
-                        records.c.payload["usage_event_id"].as_string().in_(stale_ids),
-                        records.c.payload["status"].as_string().in_(["queued", "running"]),
-                    )
-                ).all()
+                for row in connection.execute(active_query).all()
                 if row.usage_event_id
             }
             orphaned = [event_id for event_id in stale_ids if event_id not in active]

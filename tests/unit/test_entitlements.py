@@ -371,14 +371,20 @@ def test_stale_reservations_reconcile_crashes_without_touching_live_jobs(
                 scan_limit=10,
                 concurrent_limit=1,
             )
+            orphaned_running = reserve_usage(
+                app.state.repository,
+                user_id,
+                "malware",
+                scan_limit=10,
+                concurrent_limit=1,
+            )
             with app.state.repository.engine.begin() as connection:
-                connection.execute(
-                    text("UPDATE usage_events SET created_at = :created WHERE id = :id"),
-                    {
-                        "created": (now - timedelta(hours=3)).isoformat(timespec="microseconds"),
-                        "id": crashed,
-                    },
-                )
+                stale_stamp = (now - timedelta(hours=3)).isoformat(timespec="microseconds")
+                for event_id in (crashed, orphaned_running):
+                    connection.execute(
+                        text("UPDATE usage_events SET created_at = :created WHERE id = :id"),
+                        {"created": stale_stamp, "id": event_id},
+                    )
                 connection.execute(
                     text("UPDATE usage_events SET created_at = :created WHERE id = :id"),
                     {
@@ -399,11 +405,24 @@ def test_stale_reservations_reconcile_crashes_without_touching_live_jobs(
                         "status": "running",
                     },
                 )
+                app.state.repository.save(
+                    "malware_job",
+                    "synthetic-orphaned-running-job",
+                    {
+                        "job_id": "synthetic-orphaned-running-job",
+                        "usage_event_id": orphaned_running,
+                        "status": "running",
+                    },
+                )
             assert (
                 reconcile_stale_usage_reservations(
-                    app.state.repository, user_id, stale_after_seconds=7_200, now=now
+                    app.state.repository,
+                    user_id,
+                    stale_after_seconds=7_200,
+                    now=now,
+                    active_job_ids={"synthetic-live-job"},
                 )
-                == 1
+                == 2
             )
             with app.state.repository.engine.connect() as connection:
                 live_payload = connection.execute(
@@ -415,8 +434,8 @@ def test_stale_reservations_reconcile_crashes_without_touching_live_jobs(
                 states = {
                     row.id: row.outcome
                     for row in connection.execute(
-                        text("SELECT id, outcome FROM usage_events WHERE id IN (:a, :b, :c)"),
-                        {"a": crashed, "b": younger, "c": live},
+                        text("SELECT id, outcome FROM usage_events WHERE id IN (:a, :b, :c, :d)"),
+                        {"a": crashed, "b": younger, "c": live, "d": orphaned_running},
                     ).all()
                 }
             assert live_payload["status"] == "running"
@@ -425,6 +444,7 @@ def test_stale_reservations_reconcile_crashes_without_touching_live_jobs(
                 crashed: "failed_no_work",
                 younger: "reserved",
                 live: "reserved",
+                orphaned_running: "failed_no_work",
             }
             with pytest.raises(EntitlementError) as still_active:
                 reserve_usage(
