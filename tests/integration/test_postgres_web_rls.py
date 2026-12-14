@@ -524,7 +524,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
             )
 
         # Upgrade only the disposable acceptance database after its single
-        # superuser fixture is present; this exercises revisions 0019 and 0020.
+        # superuser fixture is present; this exercises revisions 0019 through 0021.
         command.upgrade(SQLiteRepository._alembic_config(admin_url), "0021_user_plans_and_usage")
         yield TwoOrgFixture(
             org_a_id=org_a_id,

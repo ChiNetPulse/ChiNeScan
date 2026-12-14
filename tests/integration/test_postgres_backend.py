@@ -35,7 +35,7 @@ def test_postgres_backend_connects_to_reviewed_baseline(tmp_path):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert revision == "0018_owner_defaults_removed"
+            assert revision == "0021_user_plans_and_usage"
             defaults = connection.execute(
                 text(
                     "SELECT table_name, column_default, is_nullable "
