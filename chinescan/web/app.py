@@ -1486,6 +1486,8 @@ def create_app(
         policy = (
             route_policy(request.method, matched_route_path)
             if isinstance(matched_route_path, str) and matched_route_path.startswith("/api/")
+            else route_policy(request.method, path)
+            if path.startswith("/api/")
             else None
         )
         if path.startswith("/api/") and has_matching_api_route and policy is None:
@@ -1497,7 +1499,7 @@ def create_app(
         authorization_kind = policy.classification if policy else "unmatched"
         requires_middleware_session = (
             path.startswith("/api/")
-            and has_matching_api_route
+            and (has_matching_api_route or policy is not None)
             and not unsupported_version_alias
             and (not public_route or path == "/api/auth/session")
         )
@@ -1561,7 +1563,6 @@ def create_app(
         request.state.platform_role = platform_role
         if (
             path.startswith("/api/")
-            and has_matching_api_route
             and not unsupported_version_alias
             and policy is not None
             and policy.allowed_roles is not None

@@ -242,6 +242,9 @@ def test_partner_and_user_only_read_their_own_scans_and_cannot_reach_admin(tmp_p
             (user_client, user_headers),
         ):
             assert client.get("/api/diagnostics", headers=headers).status_code == 403
+            # The collection handler is reserved for PR C, but its declared
+            # owner-only policy still denies partner and user callers now.
+            assert client.get("/api/auth/users", headers=headers).status_code == 403
             assert (
                 client.get(
                     "/api/fs/list",
