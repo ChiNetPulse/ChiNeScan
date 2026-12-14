@@ -13,11 +13,16 @@ from alembic.migration import MigrationContext
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from sqlalchemy import insert, select, text
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from chinescan.core.models.investigation import Scan, ScanVerdict
-from chinescan.core.storage.sqlite import SQLiteRepository, organization_audit_events, users
+from chinescan.core.storage.sqlite import (
+    SQLiteRepository,
+    organization_audit_events,
+    organizations,
+    users,
+)
 from chinescan.web.app import COOKIE_NAME, create_app
 from chinescan.web.auth import create_operator
 from chinescan.web.route_policy import ROUTE_POLICY, route_policy
@@ -303,6 +308,12 @@ def test_role_change_is_owner_only_audited_and_invalidates_target_session(tmp_pa
     _upgrade_to_platform_roles(app)
     owner_id = app.state.organization_service.operator_user_id
     assert owner_id is not None
+    with app.state.repository.engine.begin() as connection:
+        connection.execute(
+            update(organizations)
+            .where(organizations.c.owner_user_id == owner_id)
+            .values(slug="chinescan-administration")
+        )
     user_id, _ = _register_user(app, "user")
     owner_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50004))
     user_client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50005))

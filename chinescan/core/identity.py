@@ -683,6 +683,14 @@ class IdentityService:
                     )
                 ).scalar_one_or_none()
                 if organization_id is None:
+                    organization_id = connection.execute(
+                        select(organizations.c.id).where(
+                            organizations.c.owner_user_id == actor_user_id,
+                            organizations.c.slug == "chinescan-administration",
+                            organizations.c.status == "active",
+                        )
+                    ).scalar_one_or_none()
+                if organization_id is None:
                     raise IdentityError("The platform owner's workspace is unavailable.")
                 connection.execute(
                     update(users)
