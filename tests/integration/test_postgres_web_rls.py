@@ -68,6 +68,7 @@ class TwoOrgFixture:
     viewer_b_id: str
     email_viewer_b: str
     password_viewer_b: str
+    viewer_org_id: str
     inactive_b_id: str
     email_inactive_b: str
     password_inactive_b: str
@@ -101,6 +102,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
     user_b_id = str(uuid4())
     email_b = f"owner-b-{suffix}@example.test"
     viewer_b_id = str(uuid4())
+    viewer_org_id = str(uuid4())
     email_viewer_b = f"viewer-b-{suffix}@example.test"
     inactive_b_id = str(uuid4())
     email_inactive_b = f"inactive-b-{suffix}@example.test"
@@ -289,6 +291,33 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
                         "ts": now,
                     },
                 )
+
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.organizations
+                        (id, name, slug, status, owner_user_id, created_at, updated_at)
+                    VALUES (:id, 'Viewer B Personal Workspace', :slug, 'active', :owner, :ts, :ts)
+                    """
+                ),
+                {
+                    "id": viewer_org_id,
+                    "slug": f"personal-{viewer_b_id.replace('-', '')[:20]}",
+                    "owner": viewer_b_id,
+                    "ts": now,
+                },
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.organization_memberships
+                        (id, organization_id, user_id, role, status, created_at, updated_at,
+                         owner_user_id)
+                    VALUES (:id, :org_id, :uid, 'owner', 'active', :ts, :ts, :uid)
+                    """
+                ),
+                {"id": str(uuid4()), "org_id": viewer_org_id, "uid": viewer_b_id, "ts": now},
+            )
 
             conn.execute(
                 text(
@@ -502,6 +531,7 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
             viewer_b_id=viewer_b_id,
             email_viewer_b=email_viewer_b,
             password_viewer_b=_PASSWORD_VIEWER,
+            viewer_org_id=viewer_org_id,
             inactive_b_id=inactive_b_id,
             email_inactive_b=email_inactive_b,
             password_inactive_b=_PASSWORD_INACTIVE,
@@ -561,6 +591,14 @@ def _seeded_two_orgs(admin_url: str) -> Iterator[TwoOrgFixture]:
             conn.execute(
                 text("DELETE FROM public.clients WHERE id IN (:ca, :cb)"),
                 {"ca": client_a_id, "cb": client_b_id},
+            )
+            conn.execute(
+                text("DELETE FROM public.organization_memberships WHERE organization_id = :oid"),
+                {"oid": viewer_org_id},
+            )
+            conn.execute(
+                text("DELETE FROM public.organizations WHERE id = :oid"),
+                {"oid": viewer_org_id},
             )
             conn.execute(
                 text(
@@ -801,7 +839,7 @@ def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
                     "Origin": "http://127.0.0.1",
                     "X-CSRF-Token": user_csrf,
                     "X-Platform-Role": "superuser",
-                    "X-Chinescan-Organization-ID": fx.org_b_id,
+                    "X-Chinescan-Organization-ID": fx.viewer_org_id,
                 }
                 assert (
                     public_user.get("/api/code/projects", headers=user_headers).status_code == 200
