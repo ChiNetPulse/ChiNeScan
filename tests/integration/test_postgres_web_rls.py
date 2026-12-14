@@ -869,7 +869,14 @@ def test_postgres_partner_routes_are_isolated_from_owner_and_block_admin(
                         method, path, json={} if method == "POST" else None, headers=user_headers
                     )
                     expected_status = (
-                        403 if path in {"/api/nmap/profiles", "/api/nuclei/scans"} else 402
+                        403
+                        if path
+                        in {
+                            "/api/nmap/profiles",
+                            "/api/nuclei/scans",
+                            "/api/github/previews",
+                        }
+                        else 402
                     )
                     assert response.status_code == expected_status, (
                         method,
