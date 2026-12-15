@@ -56,6 +56,10 @@ _CORPUS_PRECISION_FLOORS.update(
         "LOGIN-NO-RATE-LIMIT": 0.9,
         "UPLOAD-NO-CHECKS": 0.9,
         "EMPTY-CATCH": 0.9,
+        "SWALLOWED-PROMISE": 0.9,
+        "ASYNC-ROUTE-ERROR": 0.9,
+        "SENSITIVE-CONSOLE-LOG": 0.9,
+        "SECURITY-TODO": 0.9,
         "CORS-WILDCARD-CREDENTIALS": 0.9,
         "TLS-VERIFY-DISABLED": 0.9,
         "OPEN-REDIRECT": 0.9,
@@ -237,6 +241,37 @@ def test_context_and_handler_rules_pass_post_tuning_heldout_corpus():
         "LOGIN-NO-RATE-LIMIT",
         "UPLOAD-NO-CHECKS",
         "EMPTY-CATCH",
+    }
+    for row in metrics["per_rule"]:
+        assert row["true_positive"] == 3, row["rule_id"]
+        assert row["false_negative"] == 0, row["rule_id"]
+        assert row["false_positive"] == 0, row["rule_id"]
+        assert row["precision"] >= 0.85, row["rule_id"]
+        assert row["recall"] == 1.0, row["rule_id"]
+
+
+def test_logging_sensitive_length_is_not_a_sensitive_value(tmp_path: Path):
+    source = tmp_path / "src" / "app.ts"
+    source.parent.mkdir()
+    source.write_text('console.log("token length", accessToken.length);', encoding="utf-8")
+
+    from chinescan.core.orchestration.code_rules import analyze_source
+
+    assert "SENSITIVE-CONSOLE-LOG" not in {
+        finding.rule_id
+        for finding in analyze_source(tmp_path, source, source.read_text(), is_test=False)
+    }
+
+
+def test_final_rules_pass_post_tuning_heldout_corpus():
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch6.json"
+    metrics = measure_heldout_corpus(heldout)
+
+    assert {row["rule_id"] for row in metrics["per_rule"]} == {
+        "SWALLOWED-PROMISE",
+        "ASYNC-ROUTE-ERROR",
+        "SENSITIVE-CONSOLE-LOG",
+        "SECURITY-TODO",
     }
     for row in metrics["per_rule"]:
         assert row["true_positive"] == 3, row["rule_id"]

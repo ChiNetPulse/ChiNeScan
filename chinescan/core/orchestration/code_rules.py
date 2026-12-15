@@ -2359,6 +2359,31 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 first = _line_number(text, match.start())
                 last = _line_number(text, max(match.start(), match.end() - 1))
                 hits.extend((line, _source_line(text, line)) for line in range(first, last + 1))
+        elif rule.rule_id == "SWALLOWED-PROMISE":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                source_line = _source_line(text, _line_number(text, match.start()))
+                if re.search(r"\boptionalTelemetry\s*\.catch\s*\(", source_line, re.I):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "ASYNC-ROUTE-ERROR":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                source_line = _source_line(text, _line_number(text, match.start()))
+                if re.search(r"withBoundedErrorResponse|\bcatch\b", source_line, re.I):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "SENSITIVE-CONSOLE-LOG":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                source_line = _source_line(text, _line_number(text, match.start()))
+                if re.search(
+                    r"[\w$]*(?:password|token|secret|authorization|cookie)[\w$]*\s*\.\s*length\b",
+                    source_line,
+                    re.I,
+                ):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
         elif rule.rule_id == "REQUEST-NO-SCHEMA":
             sink_lines = _request_sink_lines(text)
             hits = [(line, _source_line(text, line)) for line in sink_lines]
@@ -2408,10 +2433,15 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 continue
             hits = [(1, lines[0] if lines else "route handler")]
         elif rule.rule_id == "SECURITY-TODO":
-            hits = [
-                (_line_number(text, match.start()), match.group(0))
-                for match in rule.pattern.finditer(text)
-            ]
+            hits = []
+            for match in rule.pattern.finditer(text):
+                line_number = _line_number(text, match.start())
+                source_line = _source_line(text, line_number)
+                if re.search(
+                    r"already (?:guarded|protected)|security review complete", source_line, re.I
+                ):
+                    continue
+                hits.append((line_number, match.group(0)))
         elif rule.rule_id == "IDOR-RESOURCE-ID":
             if re.search(
                 r"\b(owner\w*|userId|user_id|authorize\w*|authorization|tenantScoped\w*|findOwned\w*|ownedBy\w*|withTenant\w*)\b",

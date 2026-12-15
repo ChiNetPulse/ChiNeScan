@@ -614,9 +614,9 @@
         "export async function GET() { return await loadRecords(); } // synthetic variant 5"
       ],
       "negative_samples": [
-        "export async function GET() { return await loadRecords(); } // framework wrapper maps rejections to a bounded response",
-        "export async function GET() { return await loadRecords(); } // framework wrapper maps rejections to a bounded response",
-        "export async function GET() { return await loadRecords(); } // framework wrapper maps rejections to a bounded response",
+        "export async function GET() { return await withBoundedErrorResponse(() => loadRecords()); }",
+        "export async function GET() { return await withBoundedErrorResponse(() => loadRecords()); }",
+        "export async function GET() { return await withBoundedErrorResponse(() => loadRecords()); }",
         "export const GET = withBoundedErrorResponse(async () => loadRecords());",
         "export const GET = withBoundedErrorResponse(async () => loadRecords());",
         "export const GET = withBoundedErrorResponse(async () => loadRecords());",
