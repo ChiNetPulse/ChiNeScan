@@ -69,10 +69,19 @@ class DashboardIntelligence:
         records_by_type = self.repository.list_record_types(
             ["scan", "finding", "malware_analysis", "website_audit_result"]
         )
+        website_audit_scan_ids = {
+            str(item.get("scan_id"))
+            for item in records_by_type["website_audit_result"]
+            if item.get("scan_id")
+        }
         for scan in records_by_type["scan"]:
             scanner = str(scan.get("scanner", ""))
             module = _module_for_scanner(scanner)
-            if module == "Website Auditor" and "website-auditor" in scanner.casefold():
+            if (
+                module == "Website Auditor"
+                and "website-auditor" in scanner.casefold()
+                and str(scan.get("scan_id")) in website_audit_scan_ids
+            ):
                 continue
             if str(scan.get("status", "")).casefold() in {
                 "complete",
