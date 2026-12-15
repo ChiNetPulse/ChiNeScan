@@ -8,6 +8,14 @@ from scripts.assess_noise import format_summary, measure_corpus, measure_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "samples.json"
+_CORPUS_PRECISION_FLOORS = {rule.rule_id: 0.5 for rule in RULES}
+_CORPUS_PRECISION_FLOORS.update(
+    {
+        "COOKIE-FLAGS": 1.0,
+        "CLIENT-COMPONENT-SECRET": 1.0,
+        "JWT-ALG-NONE": 1.0,
+    }
+)
 
 
 def test_labelled_synthetic_corpus_reports_rule_precision_and_recall(capsys):
@@ -16,6 +24,9 @@ def test_labelled_synthetic_corpus_reports_rule_precision_and_recall(capsys):
     assert metrics["macro_recall"] == 1.0
     assert all(row["true_positive"] == 3 for row in metrics["per_rule"])
     assert all(row["false_negative"] == 0 for row in metrics["per_rule"])
+    assert all(
+        row["precision"] >= _CORPUS_PRECISION_FLOORS[row["rule_id"]] for row in metrics["per_rule"]
+    )
     print(format_summary(metrics, by_rule=True))
     assert "HARDCODED-CREDENTIAL" in capsys.readouterr().out
 
