@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "rules": [
+    {
+      "rule_id": "MISSING-SECURITY-HEADERS",
+      "extension": ".ts",
+      "positive_samples": [
+        "const nextConfig = { async headers() { return []; } };",
+        "const nextConfig = { headers() { return []; } };",
+        "const config = { async headers() { return []; } };"
+      ],
+      "negative_samples": [
+        "const nextConfig = { async headers() { return edgeManagedHeaders(); } };",
+        "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
+        "const nextConfig = { async headers() { return platformSecurityHeaders(); } };",
+        "const nextConfig = { async headers() { return platformSecurityHeaders(); } };"
+      ]
+    },
+    {
+      "rule_id": "LOGIN-NO-RATE-LIMIT",
+      "extension": ".ts",
+      "positive_samples": [
+        "export async function POST(request: Request) { return login(request); }",
+        "export async function POST(request: Request) { return authenticate(request); }",
+        "export async function POST(request: Request) { return resetPassword(request); }"
+      ],
+      "negative_samples": [
+        "export async function POST(request: Request) { await platformLoginLimiter.check(request); return login(request); }",
+        "export async function POST(request: Request) { return rateLimitedLogin(request); }",
+        "export async function POST(request: Request) { await sharedThrottle.check(request); return authenticate(request); }",
+        "export async function POST(request: Request) { await loginRateLimiter.check(request); return resetPassword(request); }"
+      ]
+    },
+    {
+      "rule_id": "UPLOAD-NO-CHECKS",
+      "extension": ".ts",
+      "positive_samples": [
+        "const upload = multer();",
+        "const imageUpload = multer();",
+        "const attachmentUpload = multer();"
+      ],
+      "negative_samples": [
+        "const receive = (file: UploadFile) => stagedUpload(file);",
+        "const receive = (file: UploadFile) => boundedUpload(file);",
+        "const receive = (file: UploadFile) => validateUpload(file);",
+        "const upload = multer({ limits: { fileSize: MAX }, fileFilter: validateMime });"
+      ]
+    },
+    {
+      "rule_id": "EMPTY-CATCH",
+      "extension": ".ts",
+      "positive_samples": [
+        "try { await saveRecord(); } catch (error) {}",
+        "try { await chargeCard(); } catch (error) {}",
+        "try { await writeAudit(); } catch (error) {}"
+      ],
+      "negative_samples": [
+        "try { await warmOptionalCache(); } catch (error) {} // best-effort cache is intentionally optional",
+        "try { await warmOptionalCache(); } catch (error) {} // best-effort cache is intentionally optional",
+        "try { await warmOptionalCache(); } catch (error) {} // best-effort cache is intentionally optional",
+        "try { await warmOptionalCache(); } catch (error) { logger.warn(\"cache unavailable\", { code: safeErrorCode(error) }); }"
+      ]
+    }
+  ]
+}

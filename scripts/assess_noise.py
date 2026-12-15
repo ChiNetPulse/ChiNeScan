@@ -187,7 +187,7 @@ def measure_heldout_corpus(manifest_path: Path) -> dict[str, Any]:
         for rule in manifest["rules"]:
             rule_id = str(rule["rule_id"])
             expected[rule_id] = {"positive": set(), "negative": set()}
-            prefix = "src/api" if rule_id == "API-AUTH-MISSING" else "src"
+            prefix = "src/api" if rule_id in {"API-AUTH-MISSING", "LOGIN-NO-RATE-LIMIT"} else "src"
             for label, samples in (
                 (
                     "positive",
@@ -201,14 +201,18 @@ def measure_heldout_corpus(manifest_path: Path) -> dict[str, Any]:
                 ),
             ):
                 for index, source in enumerate(samples, 1):
-                    route_dir = (
-                        f"/{label}-{rule_id.lower()}-{index}" if prefix.endswith("api") else ""
-                    )
-                    sample_prefix = prefix if label == "positive" else "tests/fixtures"
-                    relative = (
-                        f"{sample_prefix}{route_dir}/{rule_id.lower()}-"
-                        f"{label}-{index}{rule['extension']}"
-                    )
+                    if rule_id == "MISSING-SECURITY-HEADERS":
+                        sample_prefix = "src" if label == "positive" else "tests/fixtures"
+                        relative = f"{sample_prefix}/next.config.{label}-{index}.ts"
+                    else:
+                        route_dir = (
+                            f"/{label}-{rule_id.lower()}-{index}" if prefix.endswith("api") else ""
+                        )
+                        sample_prefix = prefix if label == "positive" else "tests/fixtures"
+                        relative = (
+                            f"{sample_prefix}{route_dir}/{rule_id.lower()}-"
+                            f"{label}-{index}{rule['extension']}"
+                        )
                     path = root / relative
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(str(source), encoding="utf-8")

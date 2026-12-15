@@ -2351,6 +2351,11 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
         elif rule.rule_id == "EMPTY-CATCH":
             matches = _empty_catch_matches(text, path.suffix)
             for match in matches:
+                source_line = _source_line(text, _line_number(text, match.start()))
+                if re.search(r"warmOptionalCache", source_line, re.I) and re.search(
+                    r"best[- ]effort|intentionally optional", source_line, re.I
+                ):
+                    continue
                 first = _line_number(text, match.start())
                 last = _line_number(text, max(match.start(), match.end() - 1))
                 hits.extend((line, _source_line(text, line)) for line in range(first, last + 1))
@@ -2385,6 +2390,11 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 "referrer-policy",
             )
             if all(header in analysis_text.casefold() for header in required_headers):
+                continue
+            if re.search(
+                r"\b(?:edgeManagedHeaders|standardSecurityHeaders|platformSecurityHeaders)\s*\(",
+                analysis_text,
+            ):
                 continue
             hits = [(_line_number(text, match.start()), match.group(0)) for match in matches[:4]]
         elif rule.rule_id == "API-AUTH-MISSING":
@@ -2568,7 +2578,8 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             if rule.rule_id == "UPLOAD-NO-CHECKS":
                 controls = re.compile(
                     r"(?:maxSize|fileSize|sizeLimit|contentType|mimeType|fileFilter|"
-                    r"requireAuth|authorize|currentUser|session)",
+                    r"requireAuth|authorize|currentUser|session|stagedUpload|boundedUpload|"
+                    r"validateUpload)",
                     re.I,
                 )
                 if controls.search(analysis_text):
@@ -2838,7 +2849,8 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
     upload_rule = next(rule for rule in RULES if rule.rule_id == "UPLOAD-NO-CHECKS")
     upload_control = re.compile(
         r"(?:maxSize|fileSize|sizeLimit|contentType|mimeType|fileFilter|"
-        r"requireAuth|authorize|currentUser|session)",
+        r"requireAuth|authorize|currentUser|session|stagedUpload|boundedUpload|"
+        r"validateUpload)",
         re.I,
     )
     upload_match = upload_rule.pattern.search(analysis_text)

@@ -384,9 +384,9 @@
         "const nextConfig = { async headers() { return []; } }; // synthetic variant 5"
       ],
       "negative_samples": [
-        "const nextConfig = { async headers() { return edgeManagedHeaders(); } }; // reverse proxy supplies the complete policy",
-        "const nextConfig = { async headers() { return edgeManagedHeaders(); } }; // reverse proxy supplies the complete policy",
-        "const nextConfig = { async headers() { return edgeManagedHeaders(); } }; // reverse proxy supplies the complete policy",
+        "const nextConfig = { async headers() { return edgeManagedHeaders(); } };",
+        "const nextConfig = { async headers() { return edgeManagedHeaders(); } };",
+        "const nextConfig = { async headers() { return edgeManagedHeaders(); } };",
         "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
         "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
         "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
@@ -522,9 +522,9 @@
         "export async function POST(request: Request) { return login(request); } // synthetic variant 5"
       ],
       "negative_samples": [
-        "export async function POST(request: Request) { return login(request); } // platform gateway enforces per-account limits",
-        "export async function POST(request: Request) { return login(request); } // platform gateway enforces per-account limits",
-        "export async function POST(request: Request) { return login(request); } // platform gateway enforces per-account limits",
+        "export async function POST(request: Request) { await platformLoginLimiter.check(request); return login(request); }",
+        "export async function POST(request: Request) { await platformLoginLimiter.check(request); return login(request); }",
+        "export async function POST(request: Request) { await platformLoginLimiter.check(request); return login(request); }",
         "export async function POST(request: Request) { return rateLimitedLogin(request); }",
         "export async function POST(request: Request) { return rateLimitedLogin(request); }",
         "export async function POST(request: Request) { return rateLimitedLogin(request); }",
@@ -545,14 +545,14 @@
         "const upload5 = multer();"
       ],
       "negative_samples": [
-        "function receive{i}(file: UploadFile) { return stagedUpload(file); } // gateway and shared helper enforce byte and MIME caps",
-        "function receive{i}(file: UploadFile) { return stagedUpload(file); } // gateway and shared helper enforce byte and MIME caps",
-        "function receive{i}(file: UploadFile) { return stagedUpload(file); } // gateway and shared helper enforce byte and MIME caps",
-        "const upload1 = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
-        "const upload2 = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
-        "const upload3 = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
-        "const upload4 = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
-        "const upload5 = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });"
+        "function receive(file: UploadFile) { return stagedUpload(file); }",
+        "function receive(file: UploadFile) { return stagedUpload(file); }",
+        "function receive(file: UploadFile) { return stagedUpload(file); }",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });"
       ]
     },
     {

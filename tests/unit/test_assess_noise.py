@@ -52,6 +52,10 @@ _CORPUS_PRECISION_FLOORS.update(
 )
 _CORPUS_PRECISION_FLOORS.update(
     {
+        "MISSING-SECURITY-HEADERS": 0.9,
+        "LOGIN-NO-RATE-LIMIT": 0.9,
+        "UPLOAD-NO-CHECKS": 0.9,
+        "EMPTY-CATCH": 0.9,
         "CORS-WILDCARD-CREDENTIALS": 0.9,
         "TLS-VERIFY-DISABLED": 0.9,
         "OPEN-REDIRECT": 0.9,
@@ -215,6 +219,24 @@ def test_transport_and_redirect_rules_pass_post_tuning_heldout_corpus():
         "TLS-VERIFY-DISABLED",
         "OPEN-REDIRECT",
         "SSRF-USER-URL",
+    }
+    for row in metrics["per_rule"]:
+        assert row["true_positive"] == 3, row["rule_id"]
+        assert row["false_negative"] == 0, row["rule_id"]
+        assert row["false_positive"] == 0, row["rule_id"]
+        assert row["precision"] >= 0.85, row["rule_id"]
+        assert row["recall"] == 1.0, row["rule_id"]
+
+
+def test_context_and_handler_rules_pass_post_tuning_heldout_corpus():
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch5.json"
+    metrics = measure_heldout_corpus(heldout)
+
+    assert {row["rule_id"] for row in metrics["per_rule"]} == {
+        "MISSING-SECURITY-HEADERS",
+        "LOGIN-NO-RATE-LIMIT",
+        "UPLOAD-NO-CHECKS",
+        "EMPTY-CATCH",
     }
     for row in metrics["per_rule"]:
         assert row["true_positive"] == 3, row["rule_id"]
