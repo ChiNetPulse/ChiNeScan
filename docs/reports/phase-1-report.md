@@ -2171,3 +2171,38 @@ The workflow run verifies the pushed application tree; it does not verify a live
 VM. Server health, public ingress, Supabase latency, protected list endpoints, and
 restart behavior remain untested pending the required database URL and successful
 first deployment. No reboot was performed.
+
+## Website Auditor and social preview fixes — 2026-12-15
+
+Work was performed on `codex/auditor-and-preview-fixes` from `main`; PR #80 is open as a
+draft. No production system, SSH connection, Supabase database, secret, or Vercel setting
+was accessed or changed. `vercel.json` was inspected and left unchanged because its SPA
+rewrite excludes paths with file extensions, so `/og-image.png` is served as a static PNG.
+
+| Verification | Exact result |
+| --- | --- |
+| Website Auditor focused tests | `py -3.12 -m pytest tests/unit/test_domain_assessment.py tests/unit/test_website_auditor.py -q -W ignore` → exit `0`; `43 passed in 40.87s`. Includes local fake HTTPS/HTTP servers and existing SSRF coverage. |
+| Frontend tests | `npm --prefix frontend test -- --run` → exit `0`; `22` files and `102` tests passed. |
+| Frontend production build | `npm --prefix frontend run build` → exit `0`; TypeScript, Vite, and strict-CSP checks passed. Vite emitted the existing large-chunk advisory. |
+| Preview image generation | `npm --prefix frontend run cover` → exit `0`; `social-preview.png` is `1280x640`, `492877` bytes; `og-image.png` is `1200x630`, `464407` bytes. The generated OG image is copied to `frontend/public/og-image.png`. |
+| Preview image inspection | Opened `frontend/public/og-image.png`; the cyan ChiNeScan emblem is visible and sharp on the upper-left of the navy card, with the dashboard mockup on the right. No broken-image icon or empty logo square is visible. |
+| Full Python suite and measured coverage | GitHub run [49480846198](https://github.com/ChiNetPulse/ChiNeScan/actions/runs/49480846198) → `1192 passed, 11 skipped, 5 deselected, 1 xfailed, 512 warnings in 1101.98s`; coverage `80.40%` (threshold `80.00%`). PostgreSQL integration was enabled. |
+| Python quality and security checks | Same run: Ruff, Ruff format, strict mypy, pip-audit, and Bandit all passed; pip-audit reported `No known vulnerabilities found`, Bandit reported `No issues identified`. |
+| CI check results | Same run: quality, container, PostgreSQL migration/bootstrap acceptance, dashboard build/browser acceptance, Windows managed malware worker acceptance, Ubuntu and Windows Rust redaction engine, secret scan all succeeded. The separate Analyze run [49480840390](https://github.com/ChiNetPulse/ChiNeScan/actions/runs/49480840390) passed Actions, JavaScript/TypeScript, Python, and Rust. CodeQL passed. Vercel preview deployment and preview comments passed; no production deployment or settings change was made. |
+| Diff hygiene | `git diff --check` → exit `0`. |
+
+On an unavailable final HTTPS response, the security-header check reason is exactly
+`The HTTPS request to the site did not complete (<classified reason>), so security headers could not be evaluated.`
+The classification is one of `DNS failure`, `connection refused`, `connection timed out`,
+`connection reset`, `TLS handshake failed (protocol)`, `certificate verification failed`,
+or `other network error`. The HTTP fallback resource reasons carry the same classified label.
+Scanner blocks use `The site refused or challenged the scanner (HTTP <status>)` and remain
+not assessed. The result banner is exactly
+`HTTPS could not be reached from the scanner. Header checks were not assessed. This is not a finding about the site. Reason: <classified reason>.`
+No historical scan records were rewritten.
+
+The local full-suite run was stopped at 63% after the hosted PostgreSQL-enabled full suite
+had passed. The successful hosted run is the full-suite acceptance result above; no local
+full-suite completion is claimed. No live internet target was scanned. The final
+`frontend/public/og-image.png` was inspected locally; no third-party chat crawler cache
+refresh was exercised.
