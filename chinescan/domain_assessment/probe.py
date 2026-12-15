@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import ipaddress
+import logging
 import queue
 import socket
 import ssl
@@ -17,6 +19,8 @@ MAX_ADDRESSES = 5
 CONNECT_TIMEOUT_SECONDS = 3.0
 MAX_RESPONSE_HEADER_BYTES = 16_384
 MAX_HEADER_VALUE_CHARS = 4_096
+HTTPS_RETRY_DELAY_SECONDS = 0.1
+_LOGGER = logging.getLogger(__name__)
 SECURITY_HEADERS = {
     "strict-transport-security": ("DAS-HTTPS-001", "HTTPS response omits HSTS", "low"),
     "content-security-policy": (
@@ -38,6 +42,7 @@ _REPORTED_HEADERS = set(SECURITY_HEADERS) | {
     "referrer-policy",
     "x-frame-options",
     "set-cookie",
+    "cf-mitigated",
 }
 
 
@@ -83,6 +88,9 @@ class ProbeResult:
     errors: tuple[str, ...] = ()
     redirect_chain: tuple[dict[str, object], ...] = ()
     cookies: tuple[dict[str, object], ...] = ()
+    https_reachable: bool = False
+    https_failure_reason: str | None = None
+    scanner_refused: bool = False
 
     def summary(self) -> dict[str, object]:
         return {
@@ -100,6 +108,9 @@ class ProbeResult:
             ],
             "errors": list(self.errors),
             "redirect_chain": list(self.redirect_chain),
+            "https_reachable": self.https_reachable,
+            "https_failure_reason": self.https_failure_reason,
+            "scanner_refused": self.scanner_refused,
         }
 
 
@@ -128,10 +139,22 @@ class NetworkDomainProbe:
         try:
             self._authorize_next_action()
             status, headers, _certificate = _head_request(
-                address, hostname, tls=False, timeout_seconds=self.settings.timeout_seconds
+                address,
+                hostname,
+                tls=False,
+                timeout_seconds=self.settings.timeout_seconds,
+                before_request=self._authorize_next_action,
             )
-        except (OSError, ssl.SSLError, TimeoutError, ValueError):
-            return {"status": "not assessed", "reason": "HTTP posture request failed."}
+        except (OSError, ssl.SSLError, TimeoutError, ValueError) as exc:
+            reason = classify_network_error(exc)
+            _LOGGER.warning("HTTP redirect request failed (%s): %s", type(exc).__name__, reason)
+            return {"status": "not assessed", "reason": reason}
+        if _is_scanner_challenge(status, headers):
+            return {
+                "status": "not assessed",
+                "http_status": status,
+                "reason": f"The site refused or challenged the scanner (HTTP {status})",
+            }
         location = headers.get("location")
         destination = urljoin(f"http://{hostname}/", location) if location else None
         parsed_destination = urlsplit(destination) if destination else None
@@ -151,7 +174,6 @@ class NetworkDomainProbe:
             "http_status": status,
             "location": destination,
             "redirects_to_https": redirects_to_https,
-            "cookies": parse_set_cookie_headers(headers.get("set-cookie", ""), hostname),
         }
 
     def fetch_text_resource(self, hostname: str, path: str) -> dict[str, object]:
@@ -212,10 +234,12 @@ class NetworkDomainProbe:
                     request_path=request_path,
                     max_body_bytes=65_536,
                 )
-            except (OSError, ssl.SSLError, TimeoutError, ValueError):
+            except (OSError, ssl.SSLError, TimeoutError, ValueError) as exc:
+                reason = classify_network_error(exc)
+                _LOGGER.warning("Text resource request failed (%s): %s", type(exc).__name__, reason)
                 return {
                     "status": "not assessed",
-                    "reason": "Resource request failed.",
+                    "reason": reason,
                     "redirect_chain": chain,
                     "cookies": cookies,
                 }
@@ -288,6 +312,14 @@ class NetworkDomainProbe:
                     "redirect_chain": chain,
                     "cookies": cookies,
                 }
+            if _is_scanner_challenge(status, headers):
+                return {
+                    "status": "not assessed",
+                    "reason": f"The site refused or challenged the scanner (HTTP {status})",
+                    "http_status": status,
+                    "redirect_chain": chain,
+                    "cookies": cookies,
+                }
             if not 200 <= status < 300:
                 return {
                     "status": "failed",
@@ -327,23 +359,31 @@ class NetworkDomainProbe:
         try:
             records, resolution_error = records_queue.get(timeout=self.settings.timeout_seconds)
         except queue.Empty:
-            return ProbeResult(errors=("DNS resolution timed out",))
+            reason = "DNS failure"
+            _LOGGER.warning("HTTPS posture request failed (TimeoutError): %s", reason)
+            return ProbeResult(errors=(reason,), https_failure_reason=reason)
         if resolution_error is not None:
-            return ProbeResult(errors=("DNS resolution failed",))
+            reason = classify_network_error(resolution_error)
+            _LOGGER.warning(
+                "HTTPS posture request failed (%s): %s", type(resolution_error).__name__, reason
+            )
+            return ProbeResult(errors=(reason,), https_failure_reason=reason)
         addresses = sorted(
             {
                 str(ipaddress.ip_address(record[4][0]))
                 for record in records
                 if _is_public_address(str(record[4][0]))
-            }
+            },
+            key=lambda value: (ipaddress.ip_address(value).version != 4, value),
         )[: self.settings.max_addresses]
         if not addresses:
-            return ProbeResult(errors=("No public IP addresses were returned",))
+            reason = "DNS failure"
+            return ProbeResult(errors=(reason,), https_failure_reason=reason)
         errors: list[str] = []
         headers: dict[str, str] = {}
         status: int | None = None
         certificate: dict[str, str] = {}
-        checked_addresses = addresses if profile == "deep" else addresses[:1]
+        checked_addresses = addresses if profile == "deep" else addresses[:2]
         last_request_at: float | None = None
 
         def wait_for_request_slot() -> None:
@@ -357,21 +397,38 @@ class NetworkDomainProbe:
 
         redirect_chain: list[dict[str, object]] = []
         cookie_results: list[dict[str, object]] = []
+        final_https_response = False
+        failure_reason: str | None = None
+        scanner_refused = False
         if profile == "deep":
             # Each resolved address is its own pinned probe. It must not share URL-loop
             # state with another address that happens to serve the same root URL.
             for address in checked_addresses:
                 try:
-                    wait_for_request_slot()
-                    self._authorize_next_action()
+
+                    def before_request() -> None:
+                        wait_for_request_slot()
+                        self._authorize_next_action()
+
                     status, headers, certificate = _head_request(
-                        address, hostname, tls=True, timeout_seconds=self.settings.timeout_seconds
+                        address,
+                        hostname,
+                        tls=True,
+                        timeout_seconds=self.settings.timeout_seconds,
+                        before_request=before_request,
                     )
+                    final_https_response = True
                     cookie_results.extend(
                         parse_set_cookie_headers(headers.get("set-cookie", ""), hostname)
                     )
-                except (OSError, ssl.SSLError, TimeoutError, ValueError):
-                    errors.append("HTTPS posture request failed")
+                except (OSError, ssl.SSLError, TimeoutError, ValueError) as exc:
+                    failure_reason = classify_network_error(exc)
+                    _LOGGER.warning(
+                        "HTTPS posture request failed (%s): %s",
+                        type(exc).__name__,
+                        failure_reason,
+                    )
+                    errors.append(failure_reason)
         else:
             current_url = f"https://{hostname}/"
             visited_urls: set[str] = set()
@@ -390,30 +447,64 @@ class NetworkDomainProbe:
                 if not hop_addresses:
                     errors.append("Redirect target did not resolve to a public IP address")
                     break
-                address = hop_addresses[0]
                 try:
-                    wait_for_request_slot()
-                    self._authorize_next_action()
                     request_path = parsed.path or "/"
                     if parsed.query:
                         request_path += f"?{parsed.query}"
-                    if request_path == "/":
-                        status, response_headers, cert = _head_request(
-                            address,
-                            current_hostname,
-                            tls=True,
-                            timeout_seconds=self.settings.timeout_seconds,
-                        )
-                    else:
-                        status, response_headers, cert = _head_request(
-                            address,
-                            current_hostname,
-                            tls=True,
-                            timeout_seconds=self.settings.timeout_seconds,
-                            request_path=request_path,
-                        )
+                    response = None
+                    request_errors: list[BaseException] = []
+                    for address in (
+                        hop_addresses[:2] if current_hostname == hostname else hop_addresses[:1]
+                    ):
+                        for attempt in range(2):
+                            try:
+
+                                def before_request() -> None:
+                                    wait_for_request_slot()
+                                    self._authorize_next_action()
+
+                                status, response_headers, cert = _head_request(
+                                    address,
+                                    current_hostname,
+                                    tls=True,
+                                    timeout_seconds=self.settings.timeout_seconds,
+                                    request_path=request_path,
+                                    before_request=before_request,
+                                )
+                                response = (status, response_headers, cert)
+                                break
+                            except (OSError, ssl.SSLError, TimeoutError, ValueError) as exc:
+                                request_errors.append(exc)
+                                reason = classify_network_error(exc)
+                                _LOGGER.warning(
+                                    "HTTPS posture request failed (%s): %s",
+                                    type(exc).__name__,
+                                    reason,
+                                )
+                                if attempt == 0 and reason in {
+                                    "connection timed out",
+                                    "connection reset",
+                                }:
+                                    time.sleep(HTTPS_RETRY_DELAY_SECONDS)
+                                    continue
+                                break
+                        if response is not None:
+                            break
+                    if response is None:
+                        if request_errors:
+                            failure_reason = classify_network_error(request_errors[-1])
+                            errors.append(failure_reason)
+                        break
+                    status, response_headers, cert = response
+                    final_https_response = True
                     headers = response_headers
                     certificate = cert
+                    if _is_scanner_challenge(status, response_headers):
+                        scanner_refused = True
+                        failure_reason = (
+                            f"The site refused or challenged the scanner (HTTP {status})"
+                        )
+                        break
                     cookie_results.extend(
                         parse_set_cookie_headers(
                             response_headers.get("set-cookie", ""), current_hostname
@@ -466,35 +557,30 @@ class NetworkDomainProbe:
                     if hop == 5:
                         errors.append("Redirect limit exceeded (5 hops)")
                         break
+                    final_https_response = False
                     current_url = next_url
-                except (OSError, ssl.SSLError, TimeoutError, ValueError):
-                    errors.append("HTTPS posture request failed")
-                    break
-        if status is None:
-            for address in checked_addresses:
-                try:
-                    wait_for_request_slot()
-                    self._authorize_next_action()
-                    status, response_headers, _ = _head_request(
-                        address,
-                        hostname,
-                        tls=False,
-                        timeout_seconds=self.settings.timeout_seconds,
+                except (OSError, ssl.SSLError, TimeoutError, ValueError) as exc:
+                    failure_reason = classify_network_error(exc)
+                    _LOGGER.warning(
+                        "HTTPS posture request failed (%s): %s",
+                        type(exc).__name__,
+                        failure_reason,
                     )
-                    headers = response_headers
+                    errors.append(failure_reason)
                     break
-                except (OSError, TimeoutError, ValueError):
-                    errors.append("HTTP posture request failed")
-        findings = _header_findings(headers) if status is not None else ()
+        findings = _header_findings(headers) if final_https_response and not scanner_refused else ()
         return ProbeResult(
             tuple(addresses),
             status,
-            headers,
+            {} if scanner_refused else headers,
             certificate,
             findings,
             tuple(dict.fromkeys(errors)),
             tuple(redirect_chain),
             tuple(cookie_results),
+            final_https_response and not scanner_refused,
+            failure_reason,
+            scanner_refused,
         )
 
 
@@ -528,6 +614,10 @@ def _www_counterpart(hostname: str) -> str:
     return hostname[4:] if hostname.startswith("www.") else f"www.{hostname}"
 
 
+def _is_scanner_challenge(status: int, headers: dict[str, str]) -> bool:
+    return status in {403, 429} or headers.get("cf-mitigated", "").casefold() == "challenge"
+
+
 def _is_public_address(value: str) -> bool:
     try:
         address = ipaddress.ip_address(value)
@@ -549,6 +639,26 @@ class ExecutionCancelled(RuntimeError):
     """Raised when worker cancellation prevents another external operation."""
 
 
+def classify_network_error(exc: BaseException) -> str:
+    """Map transport exceptions to fixed, safe labels without exposing endpoint data."""
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "certificate verification failed"
+    if isinstance(exc, ssl.SSLError):
+        return "TLS handshake failed (protocol)"
+    if isinstance(exc, socket.gaierror):
+        return "DNS failure"
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "connection timed out"
+    error_number = getattr(exc, "errno", None)
+    if error_number == errno.ECONNREFUSED:
+        return "connection refused"
+    if error_number in {errno.ECONNRESET, errno.ECONNABORTED}:
+        return "connection reset"
+    if isinstance(exc, (ConnectionResetError, ConnectionAbortedError)):
+        return "connection reset"
+    return "other network error"
+
+
 def _head_request(
     address: str,
     hostname: str,
@@ -556,15 +666,32 @@ def _head_request(
     tls: bool,
     timeout_seconds: float = CONNECT_TIMEOUT_SECONDS,
     request_path: str = "/",
+    before_request: Callable[[], None] | None = None,
 ) -> tuple[int, dict[str, str], dict[str, str]]:
-    status, headers, certificate, _body, _truncated = _http_request(
-        address,
-        hostname,
-        tls=tls,
-        method="HEAD",
-        timeout_seconds=timeout_seconds,
-        request_path=request_path,
-    )
+    def request(
+        method: str, cap: int = 0
+    ) -> tuple[int, dict[str, str], dict[str, str], bytes, bool]:
+        if before_request is not None:
+            before_request()
+        return _http_request(
+            address,
+            hostname,
+            tls=tls,
+            method=method,
+            timeout_seconds=timeout_seconds,
+            request_path=request_path,
+            max_body_bytes=cap,
+        )
+
+    try:
+        status, headers, certificate, _body, _truncated = request("HEAD")
+    except (OSError, TimeoutError) as exc:
+        if classify_network_error(exc) != "connection reset":
+            raise
+        status, headers, certificate, _body, _truncated = request("GET", 65_536)
+    else:
+        if status in {405, 501}:
+            status, headers, certificate, _body, _truncated = request("GET", 65_536)
     return status, headers, certificate
 
 
@@ -598,7 +725,8 @@ def _http_request(
         connection.settimeout(timeout_seconds)
         request = (
             f"{method} {request_path} HTTP/1.1\r\nHost: {hostname}\r\n"
-            "User-Agent: ChiNeScan/0.1\r\nConnection: close\r\n\r\n"
+            "User-Agent: ChiNeScan-Auditor/1.0 (+https://chinescan.net)\r\n"
+            "Accept: */*\r\nConnection: close\r\n\r\n"
         )
         connection.sendall(request.encode("ascii"))
         response = bytearray()
