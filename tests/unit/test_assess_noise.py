@@ -43,6 +43,10 @@ _CORPUS_PRECISION_FLOORS.update({"API-AUTH-MISSING": 0.5})
 _CORPUS_PRECISION_FLOORS.update(
     dict.fromkeys(
         {
+            "DYNAMIC-EVAL",
+            "NODE-EXEC-INTERPOLATION",
+            "PY-SHELL",
+            "SQL-INJECTION",
             "IDOR-RESOURCE-ID",
             "JWT-ALG-NONE",
             "COOKIE-FLAGS",
@@ -88,6 +92,24 @@ def test_authorization_rules_pass_separate_post_tuning_heldout_corpus(capsys):
             f"{row['precision']:.4f} | {row['recall']:.4f}"
         )
     assert "REQUEST-NO-SCHEMA" in capsys.readouterr().out
+
+
+def test_injection_rules_pass_separate_post_tuning_heldout_corpus():
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch1.json"
+    metrics = measure_heldout_corpus(heldout)
+
+    assert {row["rule_id"] for row in metrics["per_rule"]} == {
+        "DYNAMIC-EVAL",
+        "NODE-EXEC-INTERPOLATION",
+        "PY-SHELL",
+        "SQL-INJECTION",
+    }
+    for row in metrics["per_rule"]:
+        assert row["true_positive"] == 3, row["rule_id"]
+        assert row["false_negative"] == 0, row["rule_id"]
+        assert row["false_positive"] == 0, row["rule_id"]
+        assert row["precision"] >= 0.85, row["rule_id"]
+        assert row["recall"] == 1.0, row["rule_id"]
 
 
 def test_tree_metrics_never_emit_source_or_target_path(tmp_path):

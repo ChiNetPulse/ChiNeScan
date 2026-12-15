@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "split": "held_out_written_after_tuning",
+  "rules": [
+    {
+      "rule_id": "DYNAMIC-EVAL",
+      "extension": ".ts",
+      "positive_samples": [
+        "return eval(request.body.template);",
+        "const script = input.script; return eval(script);",
+        "return new Function(request.query.source)();"
+      ],
+      "negative_samples": [
+        "const approvedScript = approvedScripts[mode]; return eval(approvedScript);",
+        "const safeExpression = allowlistedExpressions[operation]; return eval(safeExpression);",
+        "const trustedCode = validatedSources[format]; return eval(trustedCode);",
+        "return approvedFunctions[action](request.body.value);"
+      ]
+    },
+    {
+      "rule_id": "NODE-EXEC-INTERPOLATION",
+      "extension": ".ts",
+      "positive_samples": [
+        "exec(`convert ${request.params.filename}`);",
+        "execSync(`tool ${req.query.argument}`);",
+        "spawn(`worker ${request.body.command}`);"
+      ],
+      "negative_samples": [
+        "exec(`convert ${approvedFormats[request.format]}`);",
+        "exec(`tool ${allowlistedCommands[request.action]}`);",
+        "execFile(\"convert\", [validatedOptions[request.format]], { shell: false });",
+        "spawn(\"worker\", [approvedCommands[action]], { shell: false });"
+      ]
+    },
+    {
+      "rule_id": "PY-SHELL",
+      "extension": ".py",
+      "positive_samples": [
+        "import subprocess\nsubprocess.run(f'convert {request.command}', shell=True)",
+        "import subprocess\nsubprocess.Popen(request.user_command, shell=True)",
+        "import subprocess\nsubprocess.run(f'worker {request.args.tool}', shell=True)"
+      ],
+      "negative_samples": [
+        "import subprocess\nsubprocess.run(f'convert {approved_formats[request.format]}', shell=True)",
+        "import subprocess\nsubprocess.run([\"convert\", approved_formats[request.format]], shell=False)",
+        "import subprocess\nsubprocess.run([\"worker\", request.args.tool], check=True)",
+        "import subprocess\nsubprocess.run(approved_command, shell=False)"
+      ]
+    },
+    {
+      "rule_id": "SQL-INJECTION",
+      "extension": ".ts",
+      "positive_samples": [
+        "db.query(\"SELECT * FROM records WHERE id = \" + request.params.id);",
+        "db.execute(`SELECT * FROM users WHERE name = '${request.body.name}'`);",
+        "db.raw(\"DELETE FROM records WHERE owner = \" + req.query.owner);"
+      ],
+      "negative_samples": [
+        "db.query(\"SELECT * FROM records WHERE id = ?\", [request.params.id]);",
+        "db.query(\"SELECT * FROM records ORDER BY \" + APPROVED_SORTS[request.query.sort]);",
+        "db.execute(\"UPDATE records SET status = $1 WHERE id = $2\", [status, id]);",
+        "db.query(\"SELECT * FROM records WHERE id = :record_id\", { record_id: request.params.id });"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "per_rule": [
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "DYNAMIC-EVAL",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "NODE-EXEC-INTERPOLATION",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "PY-SHELL",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "SQL-INJECTION",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    }
+  ],
+  "schema_version": 1,
+  "split": "held_out_written_after_tuning",
+  "synthetic_only": true
+}

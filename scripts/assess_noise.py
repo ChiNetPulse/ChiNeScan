@@ -189,8 +189,16 @@ def measure_heldout_corpus(manifest_path: Path) -> dict[str, Any]:
             expected[rule_id] = {"positive": set(), "negative": set()}
             prefix = "src/api" if rule_id == "API-AUTH-MISSING" else "src"
             for label, samples in (
-                ("positive", [rule["positive"]] * 3),
-                ("negative", rule["negative"]),
+                (
+                    "positive",
+                    rule["positive_samples"]
+                    if "positive_samples" in rule
+                    else [rule["positive"]] * 3,
+                ),
+                (
+                    "negative",
+                    rule["negative_samples"] if "negative_samples" in rule else rule["negative"],
+                ),
             ):
                 for index, source in enumerate(samples, 1):
                     route_dir = (

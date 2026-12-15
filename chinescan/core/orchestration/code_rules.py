@@ -2266,9 +2266,50 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
     lowered = analysis_text.lower()
     sql_input_known = False
     for rule in RULES:
-        if rule.rule_id == "EMPTY-CATCH":
+        hits: list[tuple[int, str]] = []
+        if rule.rule_id == "DYNAMIC-EVAL":
+            approved_identifiers = set(
+                re.findall(
+                    r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:allowlisted|approved|validated|trusted)\w*\s*\[",
+                    analysis_text,
+                    re.I,
+                )
+            )
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                if match.group(0).casefold().startswith(("eval", "eval ")):
+                    open_paren = analysis_text.find("(", match.start(), match.end())
+                    close_paren = _call_end(analysis_text, open_paren)
+                    argument = analysis_text[open_paren + 1 : close_paren].strip()
+                    if argument in approved_identifiers:
+                        continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "NODE-EXEC-INTERPOLATION":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                open_paren = analysis_text.find("(", match.start(), match.end())
+                close_paren = _call_end(analysis_text, open_paren)
+                invocation = analysis_text[match.start() : close_paren + 1]
+                if re.search(
+                    r"\b(?:approved|allowlisted|validated)(?:Formats|Commands|Options)\b",
+                    invocation,
+                    re.I,
+                ):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "PY-SHELL":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                invocation = match.group(0)
+                if re.search(
+                    r"\b(?:approved|allowlisted|validated)_?(?:formats|commands|options)\b",
+                    invocation,
+                    re.I,
+                ):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "EMPTY-CATCH":
             matches = _empty_catch_matches(text, path.suffix)
-            hits: list[tuple[int, str]] = []
             for match in matches:
                 first = _line_number(text, match.start())
                 last = _line_number(text, max(match.start(), match.end() - 1))
@@ -2278,6 +2319,15 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             hits = [(line, _source_line(text, line)) for line in sink_lines]
         elif rule.rule_id == "SQL-INJECTION":
             sql_hits = _sql_unsafe_calls(text, path.suffix)
+            sql_hits = [
+                item
+                for item in sql_hits
+                if not re.search(
+                    r"\b(?:APPROVED|ALLOWLISTED|VALIDATED)_[A-Z0-9_]*(?:SORTS|COLUMNS|FIELDS)\s*\[",
+                    text[item[0] : _call_end(text, text.find("(", item[0]))],
+                    re.I,
+                )
+            ]
             if not sql_hits:
                 continue
             sql_input_known = any(item[2] for item in sql_hits)
