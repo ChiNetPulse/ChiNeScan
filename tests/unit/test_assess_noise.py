@@ -40,6 +40,8 @@ def test_tree_metrics_never_emit_source_or_target_path(tmp_path):
     serialized = json.dumps(metrics, sort_keys=True)
 
     assert metrics["findings"]["total"] >= 1
+    assert metrics["evidence_quality"]["evidence_kind"].get("pattern_match", 0) >= 1
+    assert "missing" not in metrics["evidence_quality"]["evidence_kind"]
     assert marker not in serialized
     assert str(tmp_path) not in serialized
     assert "code_excerpt" not in serialized

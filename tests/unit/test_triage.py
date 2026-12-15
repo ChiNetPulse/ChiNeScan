@@ -77,6 +77,69 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
     assert real_secret["bucket"] == "worth_fixing"
     assert real_secret["severity"] == "high"
 
+
+def test_missing_evidence_and_unreachable_paths_are_auditable_and_not_actionable() -> None:
+    no_line = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/app.ts",
+            "line_numbers": [],
+            "evidence": "pattern_match",
+        }
+    )
+    assert no_line["bucket"] == "verify_before_changing"
+    assert "EVIDENCE_LINE_MISSING" in no_line["reason_codes"]
+    assert no_line["confidence_explanation"]
+
+    no_evidence = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/app.ts:12",
+            "line_numbers": [12],
+            "evidence": None,
+        }
+    )
+    assert no_evidence["bucket"] == "verify_before_changing"
+    assert "EVIDENCE_KIND_UNAVAILABLE" in no_evidence["reason_codes"]
+
+    unreachable = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "medium",
+            "confidence": "confirmed",
+            "verdict": "confirmed",
+            "location": "src/app.ts:13",
+            "line_numbers": [13],
+            "evidence": "pattern_match",
+            "tags": ["dead-code"],
+        }
+    )
+    assert unreachable["bucket"] == "verify_before_changing"
+    assert "UNREACHABLE_CODE_PATH" in unreachable["reason_codes"]
+
+
+def test_critical_concrete_finding_remains_actionable_with_visible_confidence() -> None:
+    result = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "verdict": "confirmed",
+            "location": "src/app.ts:14",
+            "line_numbers": [14],
+            "evidence": "pattern_match",
+        }
+    )
+    assert result["bucket"] == "worth_fixing"
+    assert result["severity"] == "critical"
+    assert "Confidence is confirmed" in result["confidence_explanation"]
+
     low_conf = triage_finding(
         {
             "rule_id": "EMPTY-CATCH",
@@ -688,15 +751,15 @@ def test_api_finding_summary_and_detail_include_non_persisted_triage(tmp_path) -
     listing = client.get("/api/findings", headers=headers)
     assert listing.status_code == 200
     item = listing.json()["items"][0]
-    assert item["triage"]["bucket"] == "worth_fixing"
+    assert item["triage"]["bucket"] == "verify_before_changing"
     assert item["assessment"]["headline"] == "Internal error details exposed"
-    assert item["assessment"]["bucket"] == "worth_fixing"
+    assert item["assessment"]["bucket"] == "verify_before_changing"
     assert item["triage"]["edge_function"] == "create-order"
     assert item["triage"]["patch_safety"]["safe_to_apply_blindly"] is False
 
     detail = client.get(f"/api/findings/{finding.finding_id}", headers=headers)
     assert detail.status_code == 200
-    assert detail.json()["triage"]["bucket"] == "worth_fixing"
+    assert detail.json()["triage"]["bucket"] == "verify_before_changing"
     assert detail.json()["assessment"]["verify_steps"]
     assert "status code" in detail.json()["triage"]["verify_first"].casefold()
 
@@ -827,10 +890,11 @@ def test_scan_detail_includes_scope_statement_hints_and_not_covered(tmp_path) ->
     assert body["scope_statement"] == HONEST_SCOPE_STATEMENT
     assert body["framework_hints"] == ["nextjs", "supabase"]
     assert body["framework_hints_inferred"] is False
-    assert body["triage_summary"]["worth_fixing"] == 1
+    assert body["triage_summary"]["verify_before_changing"] == 1
     assert body["triage_summary"]["not_covered"] == len(body["not_covered"])
     assert any("gitleaks git ." in item["commands"] for item in body["not_covered"])
-    assert body["assessment_report"]["fix_list"]
+    assert body["assessment_report"]["fix_list"] == []
+    assert body["assessment_report"]["check_before_changing"]
     markdown = client.get(f"/api/scans/{scan.scan_id}/assessment-report.md", headers=headers)
     assert markdown.status_code == 200
     assert "## FIX LIST" in markdown.text

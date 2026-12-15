@@ -288,6 +288,8 @@ def measure_tree(root: Path) -> dict[str, Any]:
         evidence = finding.get("evidence")
         if isinstance(evidence, Mapping):
             evidence_coverage[str(evidence.get("kind") or "unspecified")] += 1
+        elif isinstance(evidence, str) and evidence.strip():
+            evidence_coverage[evidence.casefold()] += 1
         else:
             evidence_coverage["missing"] += 1
         if rule_id in _SECRET_RULES or "secret" in str(finding.get("category", "")).casefold():
