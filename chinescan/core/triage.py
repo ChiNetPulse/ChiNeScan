@@ -548,6 +548,14 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
     reasons: list[str] = []
     reason_codes: list[str] = []
     non_prod_segment = _classify_non_prod_path(path)
+    source_path_class = next(
+        (
+            tag.partition(":")[2]
+            for tag in tags
+            if tag.startswith("path-class:") and tag.partition(":")[2]
+        ),
+        None,
+    )
     is_placeholder = _has_placeholder_evidence(code_excerpt, title, description)
     is_public_key = _is_public_client_key(rule_id, title, description, code_excerpt)
     is_real_secret = rule_id in _SECRET_RULES and not is_placeholder and not is_public_key
@@ -583,6 +591,8 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
         reason_codes.append("SECRET_PATH_OVERRIDE")
     elif non_prod_segment:
         reason_codes.append(f"NON_PRODUCTION_PATH_{non_prod_segment.upper().replace('-', '_')}")
+    if source_path_class:
+        reason_codes.append(f"NON_PRODUCTION_SOURCE_{source_path_class.upper().replace('-', '_')}")
     line_metadata_present = "line_numbers" in finding or any(
         key in finding for key in ("entry_point", "source_location", "sink_location")
     )

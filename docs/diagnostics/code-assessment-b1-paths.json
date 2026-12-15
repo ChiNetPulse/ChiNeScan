@@ -1,0 +1,574 @@
+{
+  "schema_version": 1,
+  "lever": "B1 path and file classification",
+  "fixed_runtime_baseline_commit": "e8534656a09285432a0c89423fdf2de4e538b77b",
+  "before_commit": "91d7cf46",
+  "historical_single_run_reference_seconds": 24.14,
+  "runtime_gate": {
+    "method": "five interleaved warm scans; +20 percent ceiling applied to fixed-baseline median",
+    "baseline_median_seconds": 25.57,
+    "overlay_median_seconds": 26.217,
+    "limit_seconds": 30.684,
+    "overlay_percent_vs_baseline": 2.53,
+    "passes": true,
+    "runs": [
+      {
+        "variant": "baseline",
+        "run": 1,
+        "start_utc": "2026-12-15T23:25:35.329Z",
+        "end_utc": "2026-12-15T23:26:00.902Z",
+        "seconds": 25.57,
+        "exit_code": 0
+      },
+      {
+        "variant": "overlay",
+        "run": 1,
+        "start_utc": "2026-12-15T23:26:00.923Z",
+        "end_utc": "2026-12-15T23:26:27.070Z",
+        "seconds": 26.147,
+        "exit_code": 0
+      },
+      {
+        "variant": "baseline",
+        "run": 2,
+        "start_utc": "2026-12-15T23:26:27.072Z",
+        "end_utc": "2026-12-15T23:26:52.428Z",
+        "seconds": 25.356,
+        "exit_code": 0
+      },
+      {
+        "variant": "overlay",
+        "run": 2,
+        "start_utc": "2026-12-15T23:26:52.428Z",
+        "end_utc": "2026-12-15T23:27:18.560Z",
+        "seconds": 26.132,
+        "exit_code": 0
+      },
+      {
+        "variant": "baseline",
+        "run": 3,
+        "start_utc": "2026-12-15T23:27:18.560Z",
+        "end_utc": "2026-12-15T23:27:43.979Z",
+        "seconds": 25.419,
+        "exit_code": 0
+      },
+      {
+        "variant": "overlay",
+        "run": 3,
+        "start_utc": "2026-12-15T23:27:43.979Z",
+        "end_utc": "2026-12-15T23:28:10.196Z",
+        "seconds": 26.217,
+        "exit_code": 0
+      },
+      {
+        "variant": "baseline",
+        "run": 4,
+        "start_utc": "2026-12-15T23:28:10.196Z",
+        "end_utc": "2026-12-15T23:28:35.872Z",
+        "seconds": 25.676,
+        "exit_code": 0
+      },
+      {
+        "variant": "overlay",
+        "run": 4,
+        "start_utc": "2026-12-15T23:28:35.872Z",
+        "end_utc": "2026-12-15T23:29:02.341Z",
+        "seconds": 26.469,
+        "exit_code": 0
+      },
+      {
+        "variant": "baseline",
+        "run": 5,
+        "start_utc": "2026-12-15T23:29:02.342Z",
+        "end_utc": "2026-12-15T23:29:31.162Z",
+        "seconds": 28.821,
+        "exit_code": 0
+      },
+      {
+        "variant": "overlay",
+        "run": 5,
+        "start_utc": "2026-12-15T23:29:31.162Z",
+        "end_utc": "2026-12-15T23:29:57.649Z",
+        "seconds": 26.487,
+        "exit_code": 0
+      }
+    ]
+  },
+  "repository_before_after": {
+    "b5_before": {
+      "files": 506,
+      "source_lines": 137161,
+      "findings": 177,
+      "by_severity": {
+        "high": 18,
+        "info": 109,
+        "low": 10,
+        "medium": 40
+      },
+      "by_triage_bucket": {
+        "probably_low_risk": 103,
+        "verify_before_changing": 41,
+        "worth_fixing": 33
+      },
+      "by_path_pattern_and_bucket": {
+        "fixture": {
+          "probably_low_risk": 9,
+          "worth_fixing": 2
+        },
+        "other": {
+          "probably_low_risk": 39,
+          "verify_before_changing": 41,
+          "worth_fixing": 14
+        },
+        "test": {
+          "probably_low_risk": 55,
+          "worth_fixing": 17
+        }
+      }
+    },
+    "b1_after": {
+      "files": 505,
+      "source_lines": 135832,
+      "findings": 177,
+      "by_severity": {
+        "high": 18,
+        "info": 109,
+        "low": 10,
+        "medium": 40
+      },
+      "by_triage_bucket": {
+        "probably_low_risk": 103,
+        "verify_before_changing": 41,
+        "worth_fixing": 33
+      },
+      "by_path_pattern_and_bucket": {
+        "fixture": {
+          "probably_low_risk": 9,
+          "worth_fixing": 2
+        },
+        "other": {
+          "probably_low_risk": 39,
+          "verify_before_changing": 41,
+          "worth_fixing": 14
+        },
+        "test": {
+          "probably_low_risk": 55,
+          "worth_fixing": 17
+        }
+      }
+    },
+    "difference_in_findings": 0,
+    "difference_in_worth_fixing": 0
+  },
+  "direct_scan_times": [
+    {
+      "variant": "b5_before",
+      "start_utc": "2026-12-15T23:21:27.391Z",
+      "end_utc": "2026-12-15T23:21:53.495Z",
+      "seconds": 26.083,
+      "exit_code": 0
+    },
+    {
+      "variant": "b1_after",
+      "start_utc": "2026-12-15T23:24:41.173Z",
+      "end_utc": "2026-12-15T23:25:20.886Z",
+      "seconds": 39.713,
+      "exit_code": 0
+    }
+  ],
+  "non_comparable_scan": {
+    "start_utc": "2026-12-15T23:21:53.515Z",
+    "end_utc": "2026-12-15T23:23:33.812Z",
+    "seconds": 100.296,
+    "exit_code": 0,
+    "target": "main checkout containing untracked files",
+    "status": "excluded from before/after and runtime conclusions; clean worktree comparison rerun"
+  },
+  "in_process_timing": {
+    "start_utc": "2026-12-15T23:30:11.179Z",
+    "end_utc": "2026-12-15T23:30:49.249Z",
+    "wall_seconds": 38.064,
+    "exit_code": 0,
+    "comment_mask_calls": 1421,
+    "comment_mask_seconds": 14.145353,
+    "files_analyzed": 506,
+    "rule_analysis_seconds": {
+      "API-AUTH-MISSING": 0.002676,
+      "ASYNC-ROUTE-ERROR": 0.115642,
+      "CLIENT-COMPONENT-SECRET": 0.097534,
+      "COOKIE-FLAGS": 0.461387,
+      "CORS-WILDCARD-CREDENTIALS": 0.629956,
+      "CSRF-DISABLED": 0.306346,
+      "DYNAMIC-EVAL": 0.651031,
+      "EMPTY-CATCH": 3.800494,
+      "HARDCODED-CREDENTIAL": 0.405278,
+      "IDOR-RESOURCE-ID": 0.251734,
+      "JWT-ALG-NONE": 0.103259,
+      "JWT-NO-EXPIRY": 0.09789,
+      "LOGIN-NO-RATE-LIMIT": 0.575786,
+      "MISSING-SECURITY-HEADERS": 0.018726,
+      "NEXT-PUBLIC-SECRET": 0.10783,
+      "NODE-EXEC-INTERPOLATION": 0.36709,
+      "NOSQL-OPERATOR-INJECTION": 0.022639,
+      "OPEN-REDIRECT": 0.286885,
+      "PATH-TRAVERSAL": 0.362236,
+      "PY-SHELL": 0.284288,
+      "REQUEST-NO-SCHEMA": 0.415265,
+      "SECURITY-TODO": 0.370953,
+      "SENSITIVE-CONSOLE-LOG": 0.097782,
+      "SQL-INJECTION": 5.247837,
+      "SSRF-USER-URL": 0.26986,
+      "SWALLOWED-PROMISE": 0.016858,
+      "TLS-VERIFY-DISABLED": 0.447957,
+      "UPLOAD-NO-CHECKS": 0.900491,
+      "VERBOSE-ERROR-EXPOSURE": 0.447747,
+      "XSS-DANGEROUS-HTML": 0.297253
+    },
+    "schema_version": 1,
+    "total_rule_analysis_seconds": 17.460711
+  },
+  "corpus": {
+    "macro_precision": 1.0,
+    "macro_recall": 1.0,
+    "per_rule": [
+      {
+        "rule_id": "DYNAMIC-EVAL",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "NODE-EXEC-INTERPOLATION",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "PY-SHELL",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "SQL-INJECTION",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "NOSQL-OPERATOR-INJECTION",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "PATH-TRAVERSAL",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "XSS-DANGEROUS-HTML",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "API-AUTH-MISSING",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "IDOR-RESOURCE-ID",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "JWT-ALG-NONE",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "JWT-NO-EXPIRY",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "COOKIE-FLAGS",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "CSRF-DISABLED",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "HARDCODED-CREDENTIAL",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "NEXT-PUBLIC-SECRET",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "CORS-WILDCARD-CREDENTIALS",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "MISSING-SECURITY-HEADERS",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "TLS-VERIFY-DISABLED",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "VERBOSE-ERROR-EXPOSURE",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "OPEN-REDIRECT",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "SSRF-USER-URL",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "REQUEST-NO-SCHEMA",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "LOGIN-NO-RATE-LIMIT",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "UPLOAD-NO-CHECKS",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "EMPTY-CATCH",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "SWALLOWED-PROMISE",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "ASYNC-ROUTE-ERROR",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "SENSITIVE-CONSOLE-LOG",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "SECURITY-TODO",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "CLIENT-COMPONENT-SECRET",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    ]
+  },
+  "classification_reasons": [
+    "generated_header",
+    "generated_filename",
+    "minified_single_line",
+    "base64_heavy",
+    "test/docs/vendor/build/lock/snapshot/i18n path patterns"
+  ],
+  "synthetic_only": true
+}
