@@ -2325,10 +2325,10 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             hits = []
             for match in rule.pattern.finditer(analysis_text):
                 line_number = _line_number(text, match.start())
-                line = _source_line(text, line_number)
+                source_line = _source_line(text, line_number)
                 if re.search(
                     r"\b(?:safePublicErrorCode|mapPublicError|toPublicErrorCode|publicErrorCodeFor)\s*\(",
-                    line,
+                    source_line,
                     re.I,
                 ):
                     continue
