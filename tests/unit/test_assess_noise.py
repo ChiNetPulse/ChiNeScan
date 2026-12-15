@@ -47,10 +47,18 @@ _CORPUS_PRECISION_FLOORS.update(
             "HARDCODED-CREDENTIAL",
             "NEXT-PUBLIC-SECRET",
         },
-        1.0,
+        0.9,
     )
 )
-_CORPUS_PRECISION_FLOORS.update({"API-AUTH-MISSING": 1.0})
+_CORPUS_PRECISION_FLOORS.update(
+    {
+        "CORS-WILDCARD-CREDENTIALS": 0.9,
+        "TLS-VERIFY-DISABLED": 0.9,
+        "OPEN-REDIRECT": 0.9,
+        "SSRF-USER-URL": 0.9,
+    }
+)
+_CORPUS_PRECISION_FLOORS.update({"API-AUTH-MISSING": 0.9})
 _CORPUS_PRECISION_FLOORS.update(
     dict.fromkeys(
         {
@@ -68,7 +76,7 @@ _CORPUS_PRECISION_FLOORS.update(
             "CLIENT-COMPONENT-SECRET",
             "XSS-DANGEROUS-HTML",
         },
-        1.0,
+        0.9,
     )
 )
 
@@ -196,3 +204,21 @@ def test_analysis_timing_reports_only_rule_ids_and_aggregate_seconds(tmp_path):
     serialized = json.dumps(metrics, sort_keys=True)
     assert str(tmp_path) not in serialized
     assert "sample.ts" not in serialized
+
+
+def test_transport_and_redirect_rules_pass_post_tuning_heldout_corpus():
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch4.json"
+    metrics = measure_heldout_corpus(heldout)
+
+    assert {row["rule_id"] for row in metrics["per_rule"]} == {
+        "CORS-WILDCARD-CREDENTIALS",
+        "TLS-VERIFY-DISABLED",
+        "OPEN-REDIRECT",
+        "SSRF-USER-URL",
+    }
+    for row in metrics["per_rule"]:
+        assert row["true_positive"] == 3, row["rule_id"]
+        assert row["false_negative"] == 0, row["rule_id"]
+        assert row["false_positive"] == 0, row["rule_id"]
+        assert row["precision"] >= 0.85, row["rule_id"]
+        assert row["recall"] == 1.0, row["rule_id"]

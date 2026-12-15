@@ -2449,6 +2449,50 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 ):
                     continue
                 hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "CORS-WILDCARD-CREDENTIALS":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                line_number = _line_number(text, match.start())
+                source_line = _source_line(text, line_number)
+                if is_test and re.search(r"\b(?:test|demo)Cors\w*\s*=", source_line, re.I):
+                    continue
+                hits.append((line_number, match.group(0)))
+        elif rule.rule_id == "TLS-VERIFY-DISABLED":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                line_number = _line_number(text, match.start())
+                source_line = _source_line(text, line_number)
+                if (
+                    is_test
+                    and re.search(r"\b(?:test|fixture)\w*Client\w*\s*=", source_line, re.I)
+                    and re.search(r"loopback|self[- ]signed|test fixture", text, re.I)
+                ):
+                    continue
+                hits.append((line_number, match.group(0)))
+        elif rule.rule_id == "OPEN-REDIRECT":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                line_number = _line_number(text, match.start())
+                source_line = _source_line(text, line_number)
+                if re.search(
+                    r"\bredirect\s*\(\s*(?:requireLocalPath|allowlistedPath|sameOriginPath|safeRedirectPath)\s*\(",
+                    source_line,
+                    re.I,
+                ):
+                    continue
+                hits.append((line_number, match.group(0)))
+        elif rule.rule_id == "SSRF-USER-URL":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                line_number = _line_number(text, match.start())
+                source_line = _source_line(text, line_number)
+                if re.search(
+                    r"\bfetch\s*\(\s*(?:allowlisted\w*Url|validateExternalUrl|resolveAuthorizedPublicUrl)\s*\(",
+                    source_line,
+                    re.I,
+                ):
+                    continue
+                hits.append((line_number, match.group(0)))
         elif rule.rule_id == "HARDCODED-CREDENTIAL":
             hits = []
             placeholder_values = {

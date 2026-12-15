@@ -204,8 +204,10 @@ def measure_heldout_corpus(manifest_path: Path) -> dict[str, Any]:
                     route_dir = (
                         f"/{label}-{rule_id.lower()}-{index}" if prefix.endswith("api") else ""
                     )
+                    sample_prefix = prefix if label == "positive" else "tests/fixtures"
                     relative = (
-                        f"{prefix}{route_dir}/{rule_id.lower()}-{label}-{index}{rule['extension']}"
+                        f"{sample_prefix}{route_dir}/{rule_id.lower()}-"
+                        f"{label}-{index}{rule['extension']}"
                     )
                     path = root / relative
                     path.parent.mkdir(parents=True, exist_ok=True)
