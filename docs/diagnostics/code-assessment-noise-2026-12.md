@@ -166,38 +166,37 @@ These measures overlap and must not be added as independent shares.
 
 ## Before/after
 
-### Phase A baseline versus first measured fix
+### Phase A baseline, count reconciliation, and B4 evidence triage
 
 | Measure | Before | After | Change |
 | --- | ---: | ---: | ---: |
-| Total findings | 176 | 176 | 0 |
-| Worth fixing / verify / low risk | 33 / 42 / 101 | 33 / 42 / 101 | 0 |
-| Findings / 1,000 source lines | 1.4773 | 1.4769 | denominator grew by 39 harness/report lines |
-| Report items after grouping | 86 | 86 | 0 |
-| Low-risk grouped rows | 61 | 61 | 0 |
-| Low-risk findings represented in UI and Markdown count | 61 (undercounted) | 101 | +40 correctly counted |
-| Corpus macro precision / positive recall | 55% / 100% | 55% / 100% | 0 |
-| Score effect change | — | 0 | scoring logic unchanged |
+| Source candidates | 394 | 513 | +119 |
+| Source lines | 119,133 | 136,577 | +17,444 |
+| Total findings | 176 | 183 | +7 |
+| Worth fixing / verify / low risk | 33 / 42 / 101 | 34 / 47 / 102 | +1 / +5 / +1 |
+| Findings / 1,000 source lines | 1.4773 | 1.3399 | -0.1374 |
+| Findings / scanned file | 0.4467 | 0.3567 | -0.0900 |
+| Report items after grouping | 86 | 87 | +1 |
+| Corpus macro precision / recall | 55% / 100% | 55% / 100% | unchanged |
+| B4 triage shift on current repository scan | — | 0 findings moved | no findings lacked line/evidence metadata or had unreachable tags |
+| Repository scan runtime | — | 100.6 seconds | completed, exit 0 |
 
-The first behavior change is count reconciliation only. It makes every low-risk
-finding visible in the collapsed-section total and in exports while retaining
-the existing grouped locations. No finding was added, removed, demoted, or
-re-scored. The 39-line source denominator drift comes from diagnostic and test
-code added after the first scan; the finding count and triage distribution are
-identical.
+The original Phase A snapshot and current repository scan are different tree
+states (394 versus 513 source candidates); the aggregate deltas therefore
+describe the tree and accumulated scanner changes together. The B4-specific
+triage rule did not move any finding in the current scan. Five current findings
+have no evidence kind, but all retain a file and line. The harness evidence
+counter was corrected to read the serialized evidence enum; the earlier
+diagnostic claim that all findings lacked evidence was incorrect.
 
 ## Fixes and remaining diagnosis
 
-The report now carries each grouped low-risk problem's underlying finding count,
-and the UI and Markdown show that count without repeating the internal rule ID.
-This change is justified by the measured 40-finding undercount. Corpus precision
-and recall, finding volume, and score inputs remain unchanged. Further scanner
-or triage behavior tuning is not included in this first measured fix: the 55%
-corpus precision is based on small synthetic controls whose comments claim
-mitigations that the static scanner cannot prove. Tuning those broad predicates
-without a larger, independently labelled corpus risks hiding real issues. The
-owner should provide safe aggregate measurements from representative repositories
-before any additional suppression or severity change is made.
+The report carries each grouped low-risk problem's underlying finding count,
+and B4 records reason codes for missing lines/evidence and unreachable tags.
+The synthetic corpus remains 55% precise and 100% recall on its three positive
+samples per rule. It does not yet satisfy the requested five-positive/eight-
+negative expanded corpus or the >=85% actionable precision target; those remain
+open work, not claimed outcomes.
 
 ## Owner run
 

@@ -170,7 +170,9 @@
   },
   "evidence_quality": {
     "evidence_kind": {
-      "missing": 183
+      "confirmed_artifact": 41,
+      "missing": 5,
+      "pattern_match": 137
     },
     "location": {
       "missing": 0,
@@ -203,7 +205,7 @@
     },
     "scanned": 513,
     "source_candidates": 513,
-    "source_lines": 136441
+    "source_lines": 136577
   },
   "findings": {
     "by_path_pattern_and_bucket": {
@@ -584,7 +586,7 @@
       "verify_before_changing": 47,
       "worth_fixing": 34
     },
-    "per_1000_source_lines": 1.3412,
+    "per_1000_source_lines": 1.3399,
     "per_scanned_file": 0.3567,
     "total": 183,
     "worth_fixing_by_path_pattern": {
