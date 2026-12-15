@@ -39,7 +39,7 @@ _CORPUS_PRECISION_FLOORS.update(
         0.625,
     )
 )
-_CORPUS_PRECISION_FLOORS.update({"API-AUTH-MISSING": 0.5})
+_CORPUS_PRECISION_FLOORS.update({"API-AUTH-MISSING": 1.0})
 _CORPUS_PRECISION_FLOORS.update(
     dict.fromkeys(
         {
@@ -48,11 +48,14 @@ _CORPUS_PRECISION_FLOORS.update(
             "PY-SHELL",
             "SQL-INJECTION",
             "IDOR-RESOURCE-ID",
+            "NOSQL-OPERATOR-INJECTION",
+            "PATH-TRAVERSAL",
             "JWT-ALG-NONE",
             "COOKIE-FLAGS",
             "VERBOSE-ERROR-EXPOSURE",
             "REQUEST-NO-SCHEMA",
             "CLIENT-COMPONENT-SECRET",
+            "XSS-DANGEROUS-HTML",
         },
         1.0,
     )
@@ -103,6 +106,24 @@ def test_injection_rules_pass_separate_post_tuning_heldout_corpus():
         "NODE-EXEC-INTERPOLATION",
         "PY-SHELL",
         "SQL-INJECTION",
+    }
+    for row in metrics["per_rule"]:
+        assert row["true_positive"] == 3, row["rule_id"]
+        assert row["false_negative"] == 0, row["rule_id"]
+        assert row["false_positive"] == 0, row["rule_id"]
+        assert row["precision"] >= 0.85, row["rule_id"]
+        assert row["recall"] == 1.0, row["rule_id"]
+
+
+def test_context_rules_pass_separate_post_tuning_heldout_corpus():
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch2.json"
+    metrics = measure_heldout_corpus(heldout)
+
+    assert {row["rule_id"] for row in metrics["per_rule"]} == {
+        "API-AUTH-MISSING",
+        "NOSQL-OPERATOR-INJECTION",
+        "PATH-TRAVERSAL",
+        "XSS-DANGEROUS-HTML",
     }
     for row in metrics["per_rule"]:
         assert row["true_positive"] == 3, row["rule_id"]

@@ -1,0 +1,47 @@
+{
+  "per_rule": [
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "NOSQL-OPERATOR-INJECTION",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "PATH-TRAVERSAL",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "XSS-DANGEROUS-HTML",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "API-AUTH-MISSING",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    }
+  ],
+  "schema_version": 1,
+  "split": "held_out_written_after_tuning",
+  "synthetic_only": true
+}

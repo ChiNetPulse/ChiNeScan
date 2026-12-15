@@ -99,7 +99,7 @@
       "rule_id": "NOSQL-OPERATOR-INJECTION",
       "extension": ".ts",
       "positive": "collection.find({$where: request.body.predicate});",
-      "negative": "collection.find({$ne: request.body.expected}); // value was reduced to a finite enum upstream",
+      "negative": "const expected{i} = String(request.body.expected); collection.find({$ne: expected{i}}); // scalar string, fixed operator",
       "positive_samples": [
         "collection.find({$where: request.body.predicate}); // synthetic variant 1",
         "collection.find({$where: request.body.predicate}); // synthetic variant 2",
@@ -108,9 +108,9 @@
         "collection.find({$where: request.body.predicate}); // synthetic variant 5"
       ],
       "negative_samples": [
-        "collection.find({$ne: request.body.expected}); // value was reduced to a finite enum upstream",
-        "collection.find({$ne: request.body.expected}); // value was reduced to a finite enum upstream",
-        "collection.find({$ne: request.body.expected}); // value was reduced to a finite enum upstream",
+        "const expected{i} = String(request.body.expected); collection.find({$ne: expected{i}});",
+        "const minimum{i} = parseNumber(request.query.minimum); collection.find({$gt: minimum{i}});",
+        "const term{i} = escapeRegex(request.query.search); collection.find({$regex: term{i}});",
         "collection.find({ tenantId: session.tenantId, status: request.body.status });",
         "collection.find({ tenantId: session.tenantId, status: request.body.status });",
         "collection.find({ tenantId: session.tenantId, status: request.body.status });",

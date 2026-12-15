@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "split": "held_out_written_after_tuning",
+  "rules": [
+    {
+      "rule_id": "NOSQL-OPERATOR-INJECTION",
+      "extension": ".ts",
+      "positive_samples": [
+        "collection.find({$where: request.body.predicate});",
+        "collection.find({ [request.query.operator]: request.query.value });",
+        "collection.find({$where: req.body.filter});"
+      ],
+      "negative_samples": [
+        "const expected = String(request.body.expected); collection.find({$ne: expected});",
+        "const minimum = parseNumber(request.query.minimum); collection.find({$gt: minimum});",
+        "const term = escapeRegex(request.query.search); collection.find({$regex: term});",
+        "collection.find({tenantId: session.tenantId, status: request.body.status});"
+      ]
+    },
+    {
+      "rule_id": "PATH-TRAVERSAL",
+      "extension": ".ts",
+      "positive_samples": [
+        "readFile(req.query.path);",
+        "sendFile(req.params.filename);",
+        "createReadStream(req.body.filepath);"
+      ],
+      "negative_samples": [
+        "readFile(safeJoin(PUBLIC_ROOT, request.query.path));",
+        "sendFile(resolveInside(PUBLIC_ROOT, req.params.filename));",
+        "createReadStream(joinWithinRoot(root, request.body.filepath));",
+        "readFile(verifyPathWithin(root, requestedName));"
+      ]
+    },
+    {
+      "rule_id": "XSS-DANGEROUS-HTML",
+      "extension": ".tsx",
+      "positive_samples": [
+        "element.innerHTML = request.body.html;",
+        "target.innerHTML = req.query.markup;",
+        "view.dangerouslySetInnerHTML = request.body.content;"
+      ],
+      "negative_samples": [
+        "const markup = sanitizeHtml(request.body.markup); element.innerHTML = markup;",
+        "const markup = DOMPurify.sanitize(request.body.markup); target.innerHTML = markup;",
+        "const markup = escapeHtml(request.body.text); element.innerHTML = markup;",
+        "element.textContent = request.body.text;"
+      ]
+    },
+    {
+      "rule_id": "API-AUTH-MISSING",
+      "extension": ".ts",
+      "positive_samples": [
+        "export async function GET() { return listPrivateRecords(); }",
+        "export async function POST(request: Request) { return updatePrivateRecord(request); }",
+        "export async function DELETE() { return removePrivateRecord(); }"
+      ],
+      "negative_samples": [
+        "export async function GET() { return withSession(listPrivateRecords); }",
+        "export async function POST(request: Request) { return withAuth(updatePrivateRecord, request); }",
+        "export async function DELETE() { requireAuth(); return removePrivateRecord(); }",
+        "export async function GET() { return protectRoute(listPrivateRecords); }"
+      ]
+    }
+  ]
+}

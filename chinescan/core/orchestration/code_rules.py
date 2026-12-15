@@ -2267,7 +2267,22 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
     sql_input_known = False
     for rule in RULES:
         hits: list[tuple[int, str]] = []
-        if rule.rule_id == "DYNAMIC-EVAL":
+        if rule.rule_id == "NOSQL-OPERATOR-INJECTION":
+            for match in rule.pattern.finditer(analysis_text):
+                if re.search(
+                    r"\b(?:String|Number|parseNumber|escapeRegex|validateScalar)\s*\(",
+                    match.group(0),
+                    re.I,
+                ):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+            for match in re.finditer(
+                r"\{\s*\[\s*(?:req|request)\.(?:body|query|params)\.[\w$.]+\s*\]\s*:",
+                analysis_text,
+                re.I,
+            ):
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "DYNAMIC-EVAL":
             approved_identifiers = set(
                 re.findall(
                     r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:allowlisted|approved|validated|trusted)\w*\s*\[",
@@ -2308,6 +2323,31 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 ):
                     continue
                 hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "PATH-TRAVERSAL":
+            for match in rule.pattern.finditer(analysis_text):
+                line_number = _line_number(text, match.start())
+                source_line = _source_line(text, line_number)
+                if re.search(
+                    r"\b(?:safeJoin|resolveInside|joinWithinRoot|canonicalUnder|verifyPathWithin)\s*\(",
+                    source_line,
+                    re.I,
+                ):
+                    continue
+                hits.append((line_number, match.group(0)))
+        elif rule.rule_id == "XSS-DANGEROUS-HTML":
+            for match in rule.pattern.finditer(analysis_text):
+                line_number = _line_number(text, match.start())
+                source_line = _source_line(text, line_number)
+                assignment = re.search(r"\.innerHTML\s*=\s*([A-Za-z_$][\w$]*)", source_line, re.I)
+                if assignment:
+                    variable = re.escape(assignment.group(1))
+                    if re.search(
+                        rf"\b(?:const|let|var)\s+{variable}\s*=\s*(?:sanitizeHtml|DOMPurify\.sanitize|escapeHtml)\s*\(",
+                        text[: match.start()],
+                        re.I,
+                    ):
+                        continue
+                hits.append((line_number, match.group(0)))
         elif rule.rule_id == "EMPTY-CATCH":
             matches = _empty_catch_matches(text, path.suffix)
             for match in matches:
@@ -2351,7 +2391,7 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             if not ("/api/" in relative.lower() or relative.lower().endswith("route.ts")):
                 continue
             if not rule.pattern.search(analysis_text) or re.search(
-                r"\b(?:authMiddleware|middleware\w*|auth|session|requireUser|requireAuth|currentUser|verifyToken|protectRoute|withAuth)\b",
+                r"\b(?:authMiddleware|middleware\w*|auth|session|requireUser|requireAuth|currentUser|verifyToken|protectRoute|withAuth|withSession)\b",
                 analysis_text,
                 re.I,
             ):
