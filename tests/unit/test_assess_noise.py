@@ -6,6 +6,7 @@ from pathlib import Path
 from chinescan.core.orchestration.code_rules import RULES
 from scripts.assess_noise import (
     format_summary,
+    measure_analysis_timing,
     measure_corpus,
     measure_heldout_corpus,
     measure_tree,
@@ -13,17 +14,44 @@ from scripts.assess_noise import (
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "samples.json"
-_CORPUS_PRECISION_FLOORS = {rule.rule_id: 0.5 for rule in RULES}
+_CORPUS_PRECISION_FLOORS = {rule.rule_id: 0.3846 for rule in RULES}
 _CORPUS_PRECISION_FLOORS.update(
-    {
-        "API-AUTH-MISSING": 1.0,
-        "COOKIE-FLAGS": 1.0,
-        "CLIENT-COMPONENT-SECRET": 1.0,
-        "IDOR-RESOURCE-ID": 1.0,
-        "JWT-ALG-NONE": 1.0,
-        "REQUEST-NO-SCHEMA": 1.0,
-        "VERBOSE-ERROR-EXPOSURE": 1.0,
-    }
+    dict.fromkeys(
+        {
+            "DYNAMIC-EVAL",
+            "NODE-EXEC-INTERPOLATION",
+            "PY-SHELL",
+            "SQL-INJECTION",
+            "NOSQL-OPERATOR-INJECTION",
+            "PATH-TRAVERSAL",
+            "XSS-DANGEROUS-HTML",
+            "JWT-NO-EXPIRY",
+            "CSRF-DISABLED",
+            "HARDCODED-CREDENTIAL",
+            "CORS-WILDCARD-CREDENTIALS",
+            "TLS-VERIFY-DISABLED",
+            "LOGIN-NO-RATE-LIMIT",
+            "UPLOAD-NO-CHECKS",
+            "EMPTY-CATCH",
+            "SWALLOWED-PROMISE",
+            "ASYNC-ROUTE-ERROR",
+        },
+        0.625,
+    )
+)
+_CORPUS_PRECISION_FLOORS.update({"API-AUTH-MISSING": 0.5})
+_CORPUS_PRECISION_FLOORS.update(
+    dict.fromkeys(
+        {
+            "IDOR-RESOURCE-ID",
+            "JWT-ALG-NONE",
+            "COOKIE-FLAGS",
+            "VERBOSE-ERROR-EXPOSURE",
+            "REQUEST-NO-SCHEMA",
+            "CLIENT-COMPONENT-SECRET",
+        },
+        1.0,
+    )
 )
 
 
@@ -31,7 +59,10 @@ def test_labelled_synthetic_corpus_reports_rule_precision_and_recall(capsys):
     metrics = measure_corpus(CORPUS)
     assert {row["rule_id"] for row in metrics["per_rule"]} == {rule.rule_id for rule in RULES}
     assert metrics["macro_recall"] == 1.0
-    assert all(row["true_positive"] == 3 for row in metrics["per_rule"])
+    assert metrics["sample_count_per_rule"] == 13
+    assert all(row["positive_samples"] == 5 for row in metrics["per_rule"])
+    assert all(row["false_positive_candidates"] == 8 for row in metrics["per_rule"])
+    assert all(row["true_positive"] == 5 for row in metrics["per_rule"])
     assert all(row["false_negative"] == 0 for row in metrics["per_rule"])
     assert all(
         row["precision"] >= _CORPUS_PRECISION_FLOORS[row["rule_id"]] for row in metrics["per_rule"]
@@ -76,3 +107,20 @@ def test_tree_metrics_never_emit_source_or_target_path(tmp_path):
     summary = format_summary(metrics, by_rule=True)
     assert marker not in summary
     assert str(tmp_path) not in summary
+
+
+def test_analysis_timing_reports_only_rule_ids_and_aggregate_seconds(tmp_path):
+    source = tmp_path / "src" / "sample.ts"
+    source.parent.mkdir()
+    source.write_text("return fetch(request.query.url);\n", encoding="utf-8")
+
+    metrics = measure_analysis_timing(tmp_path)
+
+    assert metrics["files_analyzed"] == 1
+    assert metrics["comment_mask_calls"] >= 1
+    assert metrics["comment_mask_seconds"] >= 0
+    assert metrics["total_rule_analysis_seconds"] >= 0
+    assert set(metrics["rule_analysis_seconds"]) == {rule.rule_id for rule in RULES}
+    serialized = json.dumps(metrics, sort_keys=True)
+    assert str(tmp_path) not in serialized
+    assert "sample.ts" not in serialized

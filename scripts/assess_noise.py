@@ -15,8 +15,9 @@ import math
 import re
 import sys
 import tempfile
+import time
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -110,7 +111,13 @@ def measure_corpus(manifest_path: Path) -> dict[str, Any]:
             prefix = _PATH_PREFIXES.get(rule_id, "src")
             extension = str(rule["extension"])
             for label in ("positive", "negative"):
-                for index in range(1, int(manifest["samples_per_rule_and_label"]) + 1):
+                fallback_count = int(manifest["samples_per_rule_and_label"])
+                samples = rule.get(f"{label}_samples")
+                if samples is None:
+                    samples = [rule[label]] * fallback_count
+                if not isinstance(samples, list) or not samples:
+                    raise ValueError(f"{rule_id} must have a non-empty {label}_samples list.")
+                for index, sample in enumerate(samples, 1):
                     sample_prefix = prefix if label == "positive" else "tests/fixtures"
                     if rule_id == "MISSING-SECURITY-HEADERS":
                         relative = f"{sample_prefix}/next.config.{label}-{index}.ts"
@@ -121,7 +128,7 @@ def measure_corpus(manifest_path: Path) -> dict[str, Any]:
                         relative = f"{sample_prefix}/{rule_id.lower()}-{label}-{index}{extension}"
                     path = root / relative
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(str(rule[label]).replace("{i}", str(index)), encoding="utf-8")
+                    path.write_text(str(sample).replace("{i}", str(index)), encoding="utf-8")
                     expected[rule_id][label].add(relative.replace("\\", "/"))
 
         profile = detect_project(root, ScanBounds())
@@ -145,6 +152,8 @@ def measure_corpus(manifest_path: Path) -> dict[str, Any]:
                 "false_positive": false_positive,
                 "false_negative": false_negative,
                 "true_negative": true_negative,
+                "positive_samples": len(positives),
+                "false_positive_candidates": len(negatives),
                 "precision": round(true_positive / (true_positive + false_positive), 4)
                 if true_positive + false_positive
                 else 1.0,
@@ -158,7 +167,9 @@ def measure_corpus(manifest_path: Path) -> dict[str, Any]:
         "synthetic_only": True,
         "pipeline": "BuiltinRuleScanner labelled corpus",
         "rule_count": len(rows),
-        "sample_count_per_rule": int(manifest["samples_per_rule_and_label"]) * 2,
+        "sample_count_per_rule": (
+            rows[0]["positive_samples"] + rows[0]["false_positive_candidates"] if rows else 0
+        ),
         "per_rule": rows,
         "macro_precision": round(sum(row["precision"] for row in rows) / len(rows), 4),
         "macro_recall": round(sum(row["recall"] for row in rows) / len(rows), 4),
@@ -461,6 +472,60 @@ def measure_tree(root: Path) -> dict[str, Any]:
     }
 
 
+def measure_analysis_timing(target: Path) -> dict[str, Any]:
+    """Measure in-process rule and comment-mask time without source output."""
+    from chinescan.core.orchestration import code_rules
+    from chinescan.core.orchestration.code_rules import Rule
+
+    rule_seconds: dict[str, float] = defaultdict(float)
+    comment_mask_seconds = 0.0
+    comment_mask_calls = 0
+    original_rules = code_rules.RULES
+    original_mask_comments = code_rules._mask_comments
+
+    class TimedRules:
+        def __iter__(self) -> Iterator[Rule]:
+            caller = sys._getframe(1)
+            if caller.f_code.co_name != "analyze_source":
+                yield from original_rules
+                return
+            for rule in original_rules:
+                started = time.perf_counter()
+                try:
+                    yield rule
+                finally:
+                    rule_seconds[rule.rule_id] += time.perf_counter() - started
+
+    def timed_mask_comments(text: str, suffix: str) -> str:
+        nonlocal comment_mask_calls, comment_mask_seconds
+        started = time.perf_counter()
+        try:
+            return original_mask_comments(text, suffix)
+        finally:
+            comment_mask_calls += 1
+            comment_mask_seconds += time.perf_counter() - started
+
+    root = target.resolve()
+    profile = detect_project(root, ScanBounds())
+    code_rules.RULES = TimedRules()  # type: ignore[assignment]
+    code_rules._mask_comments = timed_mask_comments
+    try:
+        BuiltinRuleScanner(ScanBounds()).scan_profile(profile)
+    finally:
+        code_rules.RULES = original_rules
+        code_rules._mask_comments = original_mask_comments
+    return {
+        "schema_version": 1,
+        "files_analyzed": len(profile.source_files),
+        "comment_mask_calls": comment_mask_calls,
+        "comment_mask_seconds": round(comment_mask_seconds, 6),
+        "total_rule_analysis_seconds": round(sum(rule_seconds.values()), 6),
+        "rule_analysis_seconds": {
+            rule_id: round(seconds, 6) for rule_id, seconds in sorted(rule_seconds.items())
+        },
+    }
+
+
 def format_summary(metrics: dict[str, Any], *, by_rule: bool = False) -> str:
     if metrics.get("pipeline") == "BuiltinRuleScanner labelled corpus":
         lines = [
@@ -508,19 +573,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--corpus", type=Path, help="Measure the labelled synthetic corpus")
     parser.add_argument("--json", dest="json_path", type=Path, help="Write safe metrics JSON")
     parser.add_argument("--by-rule", action="store_true", help="Print per-rule counts")
+    parser.add_argument(
+        "--timing-json", type=Path, help="Write in-process comment-mask and per-rule timings"
+    )
     args = parser.parse_args(argv)
     try:
         if args.corpus:
             metrics = measure_corpus(args.corpus)
         elif args.target:
-            metrics = measure_tree(args.target)
+            metrics = (
+                measure_analysis_timing(args.target)
+                if args.timing_json
+                else measure_tree(args.target)
+            )
         else:
             parser.error("provide a local target directory or --corpus manifest")
     except Exception as exc:
         # Do not print exception details: they can contain local paths.
         print(f"Assessment metrics unavailable ({type(exc).__name__}).", file=sys.stderr)
         return 2
-    print(format_summary(metrics, by_rule=args.by_rule))
+    if args.timing_json:
+        print(
+            f"Files analyzed: {metrics['files_analyzed']}; "
+            f"comment masking: {metrics['comment_mask_seconds']}s; "
+            f"rule analysis: {metrics['total_rule_analysis_seconds']}s"
+        )
+    else:
+        print(format_summary(metrics, by_rule=args.by_rule))
     if args.json_path:
         try:
             args.json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -529,6 +608,15 @@ def main(argv: list[str] | None = None) -> int:
             )
         except OSError:
             print("Could not write metrics JSON.", file=sys.stderr)
+            return 2
+    if args.timing_json:
+        try:
+            args.timing_json.parent.mkdir(parents=True, exist_ok=True)
+            args.timing_json.write_text(
+                json.dumps(metrics, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+        except OSError:
+            print("Could not write timing JSON.", file=sys.stderr)
             return 2
     return 0
 
