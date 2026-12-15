@@ -156,6 +156,9 @@ export type WebsiteAuditResult = {
   authorization_id: string;
   status: string;
   http_status: number | null;
+  https_reachable: boolean;
+  https_failure_reason: string | null;
+  https_banner: string | null;
   headers: Record<string, string>;
   findings: Finding[];
   redirect_chain: Array<{ url: string; status: number; location: string | null; headers: Record<string, string> }>;

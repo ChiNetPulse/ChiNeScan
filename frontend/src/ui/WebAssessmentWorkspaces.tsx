@@ -119,6 +119,7 @@ export function SSLAnalyzerWorkspace({ onUnauthorized }: { onUnauthorized: () =>
 function WebsiteAuditResultView({ result }: { result: WebsiteAuditResult }) {
   return <section className="panel-card security-result" aria-label="Website audit result">
     <h2>Assessment result</h2>
+    {result.https_banner && <p className="status-banner" role="status">{result.https_banner}</p>}
     <dl><ResultValue label="Normalized target">{result.target}</ResultValue><ResultValue label="Status">{result.status}</ResultValue><ResultValue label="HTTP status">{result.http_status ?? 'Unavailable'}</ResultValue></dl>
     <h3>Selected response headers</h3>
     {Object.keys(result.headers).length ? <dl>{Object.entries(result.headers).map(([name, value]) => <ResultValue key={name} label={name}>{value}</ResultValue>)}</dl> : <p>No selected headers were returned.</p>}

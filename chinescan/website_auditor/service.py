@@ -37,6 +37,9 @@ class WebsiteAuditResult(SchemaRecord):
     authorization_id: str
     status: str
     http_status: int | None = None
+    https_reachable: bool = False
+    https_failure_reason: str | None = None
+    https_banner: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
     findings: list[Finding] = Field(default_factory=list)
     deferred_checks: list[str] = Field(default_factory=lambda: list(DEFERRED_CHECKS))
@@ -62,7 +65,7 @@ class WebsiteAuditService:
     ) -> None:
         self.repository = repository
         self.probe = probe or NetworkDomainProbe(
-            ProbeSettings(timeout_seconds=3.0, max_addresses=1)
+            ProbeSettings(timeout_seconds=3.0, max_addresses=2)
         )
 
     def audit(self, target: str, grant: AuthorizationGrant) -> WebsiteAuditResult:
@@ -91,12 +94,56 @@ class WebsiteAuditService:
             if probe.addresses
             else {"status": "not assessed", "reason": "No public HTTPS address was available."}
         )
-        hsts_policy = parse_hsts_policy(probe.headers.get("strict-transport-security", ""))
+        https_reachable = probe.https_reachable and not probe.scanner_refused
+        failure_reason = probe.https_failure_reason or (probe.errors[0] if probe.errors else None)
+        if probe.scanner_refused and failure_reason is None:
+            failure_reason = "The site refused or challenged the scanner (HTTP response)"
+        check_reason = (
+            failure_reason
+            if probe.scanner_refused
+            else f"The HTTPS request to the site did not complete ({failure_reason}), "
+            "so security headers could not be evaluated."
+            if failure_reason
+            else "Evaluated on the final HTTPS response."
+        )
+        https_banner = (
+            "HTTPS could not be reached from the scanner. Header checks were not assessed. "
+            "This is not a finding about the site. "
+            f"Reason: {failure_reason}."
+            if not https_reachable and not probe.scanner_refused and failure_reason
+            else None
+        )
+        if https_banner:
+            scan_record = self.repository.get("scan", result.scan_id)
+            if scan_record is not None:
+                scan_options = scan_record.get("scan_options")
+                if isinstance(scan_options, dict):
+                    scan_record["scan_options"] = {
+                        **scan_options,
+                        "website_https_banner": https_banner,
+                    }
+                    self.repository.save("scan", result.scan_id, scan_record)
+        hsts_policy = parse_hsts_policy(
+            probe.headers.get("strict-transport-security", "") if https_reachable else ""
+        )
         cookies = [dict(cookie) for cookie in probe.cookies]
-        cookies.extend(_cookie_dicts(http_redirect))
-        robots_resource = self.probe.fetch_text_resource(hostname, "/robots.txt")
+        robots_resource: dict[str, object] = (
+            self.probe.fetch_text_resource(hostname, "/robots.txt")
+            if https_reachable
+            else {
+                "status": "not assessed",
+                "reason": failure_reason or "HTTPS response unavailable.",
+            }
+        )
         robots_summary, robots_findings = parse_robots_resource(robots_resource)
-        security_resource = self.probe.fetch_text_resource(hostname, "/.well-known/security.txt")
+        security_resource: dict[str, object] = (
+            self.probe.fetch_text_resource(hostname, "/.well-known/security.txt")
+            if https_reachable
+            else {
+                "status": "not assessed",
+                "reason": failure_reason or "HTTPS response unavailable.",
+            }
+        )
         security_cookies = _cookie_dicts(security_resource)
         if security_resource.get("status") == "missing":
             security_resource = self.probe.fetch_text_resource(hostname, "/security.txt")
@@ -116,7 +163,10 @@ class WebsiteAuditService:
             authorization_id=result.authorization_id,
             status=result.status,
             http_status=probe.http_status,
-            headers=probe.summary()["headers"],
+            https_reachable=https_reachable,
+            https_failure_reason=failure_reason,
+            https_banner=https_banner,
+            headers=probe.summary()["headers"] if https_reachable else {},
             findings=[*result.findings, *cookie_findings, *robots_findings, *security_findings],
             cookies=cookies,
             redirect_chain=list(probe.redirect_chain),
@@ -126,12 +176,26 @@ class WebsiteAuditService:
             security_txt=security_summary,
             checks={
                 "redirects": {
-                    "status": "passed" if probe.redirect_chain and not probe.errors else "failed",
-                    "reason": "; ".join(probe.errors),
+                    "status": (
+                        "not assessed"
+                        if not https_reachable
+                        else "passed"
+                        if probe.redirect_chain and not probe.errors
+                        else "failed"
+                    ),
+                    "reason": check_reason if not https_reachable else "; ".join(probe.errors),
                 },
                 "hsts": {
-                    "status": "passed" if hsts_policy.get("adequate") else "failed",
-                    "reason": (
+                    "status": (
+                        "not assessed"
+                        if not https_reachable
+                        else "passed"
+                        if hsts_policy.get("adequate")
+                        else "failed"
+                    ),
+                    "reason": check_reason
+                    if not https_reachable
+                    else (
                         "Evaluated on the final HTTPS response; one year is the adequacy threshold."
                     ),
                 },
@@ -141,46 +205,58 @@ class WebsiteAuditService:
                 },
                 "csp": {
                     "status": (
-                        "failed"
+                        "not assessed"
+                        if not https_reachable
+                        else "failed"
                         if "content-security-policy" not in probe.headers
                         or any(f[0] == "DAS-HTTPS-004" for f in probe.findings)
                         else "passed with notes"
                         if any(f[0] == "DAS-HTTPS-007" for f in probe.findings)
                         else "passed"
                     ),
-                    "reason": "Evaluated on the final HTTPS response.",
+                    "reason": check_reason,
                 },
                 "x_content_type_options": {
-                    "status": ("passed" if "x-content-type-options" in probe.headers else "failed"),
-                    "reason": "Evaluated on the final HTTPS response.",
+                    "status": "not assessed"
+                    if not https_reachable
+                    else "passed"
+                    if "x-content-type-options" in probe.headers
+                    else "failed",
+                    "reason": check_reason,
                 },
                 "referrer_policy": {
-                    "status": "passed" if "referrer-policy" in probe.headers else "failed",
-                    "reason": "Evaluated on the final HTTPS response.",
+                    "status": "not assessed"
+                    if not https_reachable
+                    else "passed"
+                    if "referrer-policy" in probe.headers
+                    else "failed",
+                    "reason": check_reason,
                 },
                 "frame_protection": {
                     "status": (
-                        "passed"
+                        "not assessed"
+                        if not https_reachable
+                        else "passed"
                         if "x-frame-options" in probe.headers
                         or "frame-ancestors"
                         in probe.headers.get("content-security-policy", "").casefold()
                         else "failed"
                     ),
-                    "reason": "Evaluated on the final HTTPS response.",
+                    "reason": check_reason,
                 },
                 "cookies": {
                     "status": (
                         "failed"
                         if cookie_findings
                         else "not assessed"
-                        if probe.http_status is None and not cookies
+                        if not https_reachable and not cookies
                         else "passed"
                     ),
                     "reason": (
                         "One or more cookies are missing Secure, HttpOnly, or SameSite."
                         if cookie_findings
-                        else "The site root HTTPS request did not complete."
-                        if probe.http_status is None and not cookies
+                        else check_reason
+                        if not https_reachable and not cookies
                         else "Cookie values are never included in this result."
                         if cookies
                         else "None set on the requests made (site root only)."

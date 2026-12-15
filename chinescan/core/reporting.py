@@ -195,6 +195,12 @@ def render_report(scan: Scan, findings: list[Finding], output_format: str) -> st
     }:
         raise ReportingError("Unsupported report format.")
     chain_scan = "chain" in scan.project_types or scan.scanner == "chain_trace"
+    website_https_banner = (
+        str(scan.scan_options.get("website_https_banner"))
+        if scan.scanner == "builtin-website-auditor"
+        and scan.scan_options.get("website_https_banner")
+        else None
+    )
     safe_findings = [_redact_finding(item, chain_scan=chain_scan) for item in findings]
     if (
         output_format in {"json", "csv", "markdown", "html", "sarif"}
@@ -232,18 +238,25 @@ def render_report(scan: Scan, findings: list[Finding], output_format: str) -> st
                 for item in safe_findings
             ],
         }
-        native_report = render_native_report(cast(dict[str, object], request))
+        native_report = (
+            None
+            if scan.scanner == "builtin-website-auditor"
+            else render_native_report(cast(dict[str, object], request))
+        )
         if native_report is not None:
             return native_report
     caveat = VERDICT_CAVEAT.get(scan.verdict) if scan.verdict is not None else None
     if output_format == "share-summary":
-        return _share_summary(scan, findings, caveat)
+        summary = _share_summary(scan, findings, caveat)
+        return f"{summary}\n\n{website_https_banner}" if website_https_banner else summary
     if output_format == "full-json":
         if len(findings) > MAX_COMPLETE_FINDINGS:
             raise ReportingError(
                 f"Complete JSON report exceeds the {MAX_COMPLETE_FINDINGS} finding limit; use a smaller scan."  # noqa: E501
             )
         payload = _complete_report_json(scan, findings, safe_findings, caveat)
+        if website_https_banner:
+            payload["https_banner"] = website_https_banner
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
         if len(encoded.encode("utf-8")) > MAX_COMPLETE_JSON_BYTES:
             raise ReportingError(
@@ -267,6 +280,7 @@ def render_report(scan: Scan, findings: list[Finding], output_format: str) -> st
                 "verdict": scan.verdict.value if scan.verdict else None,
                 "caveat": caveat,
                 "coverage": scan.coverage.model_dump(mode="json") if scan.coverage else None,
+                **({"https_banner": website_https_banner} if website_https_banner else {}),
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -302,6 +316,8 @@ def render_report(scan: Scan, findings: list[Finding], output_format: str) -> st
         if scan.code_assessment is not None:
             return _code_report_markdown(scan, findings, safe_findings, caveat)
         lines = [f"# {title}", "", f"Status: `{scan.status}`", "", f"Findings: {len(findings)}", ""]
+        if website_https_banner:
+            lines.extend(["## Website Auditor", "", f"> {website_https_banner}", ""])
         if scan.verdict is not None:
             lines.extend(["## Verdict", "", f"**{scan.verdict.value}** — {caveat}", ""])
         if scan.coverage is not None:
@@ -400,6 +416,11 @@ def render_report(scan: Scan, findings: list[Finding], output_format: str) -> st
         if scan.verdict
         else ""
     )
+    website_banner_html = (
+        f'<aside role="status">{html.escape(website_https_banner)}</aside>'
+        if website_https_banner
+        else ""
+    )
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8"><title>'
         + html.escape(title)
@@ -408,6 +429,7 @@ def render_report(scan: Scan, findings: list[Finding], output_format: str) -> st
         + "</h1><p>Findings: "
         + str(len(findings))
         + "</p>"
+        + website_banner_html
         + verdict_html
         + coverage_html
         + "<table><thead><tr><th>Severity</th><th>Category</th>"

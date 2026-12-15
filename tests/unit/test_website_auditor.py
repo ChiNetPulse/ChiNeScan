@@ -1,6 +1,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from chinescan.core.models.common import Severity
@@ -101,7 +102,9 @@ def test_website_auditor_persists_findings_and_scores_after_authorized_probe(tmp
         return ProbeResult(
             addresses=("93.184.216.34",),
             http_status=200,
+            https_reachable=True,
             headers={"content-type": "text/html"},
+            redirect_chain=({"url": "https://example.com/", "status": 200},),
             findings=(("DAS-HTTPS-001", "HTTPS response omits HSTS", "low", "HSTS is absent."),),
         )
 
@@ -131,7 +134,10 @@ def test_website_auditor_persists_findings_and_scores_after_authorized_probe(tmp
         assert application.state.repository.get("scan", result["scan_id"])
         assert application.state.repository.get("finding", result["findings"][0]["finding_id"])
     scores = {item["module"]: item for item in client.get("/api/dashboard/scores").json()}
-    assert scores["Website Auditor"]["checks_completed"] == 1
+    assert scores["Website Auditor"]["checks_completed"] == sum(
+        check["status"] in {"passed", "passed with notes", "failed"}
+        for check in result["checks"].values()
+    )
     assert scores["Website Auditor"]["score"] is not None
     assert scores["Website Auditor"]["score"] > 0
     website_score = scores["Website Auditor"]
@@ -143,6 +149,117 @@ def test_website_auditor_persists_findings_and_scores_after_authorized_probe(tmp
     )
     assert website_score["score_ledger_total"] == website_score["score"]
     assert scores["Code Assessment"]["checks_completed"] == 0
+
+
+def test_https_unavailable_only_assesses_http_redirect_and_exports_safe_banner(
+    tmp_path, monkeypatch
+):
+    application, client = _client(tmp_path)
+    headers = _headers(client)
+
+    def failed_https(_probe, _hostname: str, _profile: str) -> ProbeResult:
+        return ProbeResult(
+            addresses=("93.184.216.34",),
+            errors=("connection refused",),
+            https_failure_reason="connection refused",
+        )
+
+    monkeypatch.setattr(NetworkDomainProbe, "assess", failed_https)
+    monkeypatch.setattr(
+        NetworkDomainProbe,
+        "probe_http_redirect",
+        lambda *_args: {
+            "status": "passed",
+            "http_status": 301,
+            "location": "https://example.com/",
+            "redirects_to_https": True,
+        },
+    )
+    monkeypatch.setattr(
+        NetworkDomainProbe,
+        "fetch_text_resource",
+        lambda *_args: pytest.fail("HTTPS resources must not be requested after HTTPS failure"),
+    )
+    response = client.post(
+        "/api/website-auditor/scans",
+        json={"target": "https://example.com/", "authorization_document": _authorization()},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()
+    expected_banner = (
+        "HTTPS could not be reached from the scanner. Header checks were not assessed. "
+        "This is not a finding about the site. Reason: connection refused."
+    )
+    assert result["https_reachable"] is False
+    assert result["https_failure_reason"] == "connection refused"
+    assert result["https_banner"] == expected_banner
+    assert result["http_redirect"]["status"] == "passed"
+    for name in (
+        "redirects",
+        "hsts",
+        "csp",
+        "x_content_type_options",
+        "referrer_policy",
+        "frame_protection",
+        "robots_txt",
+        "security_txt",
+        "cookies",
+    ):
+        assert result["checks"][name]["status"] == "not assessed"
+        assert result["checks"][name]["reason"] in {
+            "The HTTPS request to the site did not complete (connection refused), "
+            "so security headers could not be evaluated.",
+            "connection refused",
+        }
+    assert result["findings"] == []
+    json_report = client.get(f"/api/scans/{result['scan_id']}/report/json")
+    markdown_report = client.get(f"/api/scans/{result['scan_id']}/report/markdown")
+    assert json_report.status_code == markdown_report.status_code == 200
+    assert json_report.json()["https_banner"] == expected_banner
+    assert expected_banner in markdown_report.text
+    scores = {item["module"]: item for item in client.get("/api/dashboard/scores").json()}
+    assert scores["Website Auditor"]["checks_completed"] == 1
+    assert scores["Website Auditor"]["checks_not_assessed"] == 9
+
+
+def test_https_403_is_refused_or_challenged_not_a_header_finding(tmp_path, monkeypatch):
+    application, client = _client(tmp_path)
+    headers = _headers(client)
+    monkeypatch.setattr(
+        NetworkDomainProbe,
+        "assess",
+        lambda *_args: ProbeResult(
+            addresses=("93.184.216.34",),
+            http_status=403,
+            headers={"strict-transport-security": "max-age=31536000"},
+            errors=(),
+            scanner_refused=True,
+            https_failure_reason="The site refused or challenged the scanner (HTTP 403)",
+        ),
+    )
+    monkeypatch.setattr(
+        NetworkDomainProbe,
+        "probe_http_redirect",
+        lambda *_args: {"status": "not assessed", "reason": "connection refused"},
+    )
+    monkeypatch.setattr(
+        NetworkDomainProbe,
+        "fetch_text_resource",
+        lambda *_args: pytest.fail("Resources must not be requested after a scanner challenge"),
+    )
+    response = client.post(
+        "/api/website-auditor/scans",
+        json={"target": "https://example.com/", "authorization_document": _authorization()},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()
+    expected = "The site refused or challenged the scanner (HTTP 403)"
+    assert result["checks"]["hsts"] == {"status": "not assessed", "reason": expected}
+    assert result["https_banner"] is None
+    assert result["headers"] == {}
+    assert result["findings"] == []
 
 
 def test_hsts_policy_reports_adequacy_and_informational_directives():
@@ -218,6 +335,7 @@ def test_website_auditor_csp_notes_and_empty_cookies_status(tmp_path, authorize_
 
     class NotesProbe:
         def __init__(self):
+            self.https_reachable = True
             self.http_status = 200
             self.headers = {
                 "strict-transport-security": "max-age=31536000; includeSubDomains",
@@ -247,6 +365,7 @@ def test_website_auditor_csp_notes_and_empty_cookies_status(tmp_path, authorize_
             return ProbeResult(
                 addresses=("93.184.216.34",),
                 http_status=self.http_status,
+                https_reachable=True,
                 headers=self.headers,
                 findings=self.findings,
                 redirect_chain=tuple(self.redirect_chain),
@@ -283,6 +402,7 @@ def test_website_auditor_csp_notes_and_empty_cookies_status(tmp_path, authorize_
                 http_status=None,
                 headers={},
                 errors=("HTTPS posture request failed",),
+                https_failure_reason="connection refused",
             )
 
     failed_service = WebsiteAuditService(repository, probe=FailedRootProbe())

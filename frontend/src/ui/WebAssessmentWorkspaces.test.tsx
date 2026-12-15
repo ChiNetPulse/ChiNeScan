@@ -26,7 +26,8 @@ describe('Website Auditor and SSL Analyzer workspaces', () => {
       ? reply(emptyScans)
       : reply({
         scan_id: 'scan-1', target: 'example.com', authorization_id: 'auth-1', status: 'complete',
-        http_status: 200, headers: { 'content-type': 'text/html' }, findings: [finding],
+        http_status: 200, https_reachable: true, https_failure_reason: null, https_banner: null,
+        headers: { 'content-type': 'text/html' }, findings: [finding],
         redirect_chain: [{ url: 'https://example.com/', status: 308, location: 'https://www.example.com/', headers: { server: 'test' } }],
         cookies: [{ name: 'sessionid', secure: true, httponly: true, samesite: 'lax', prefix_correct: true, domain_scope: { type: 'host-only', domain: 'example.com' }, persistent: false, max_age: null, expires: null, missing_flags: [] }],
         checks: { csp: { status: 'passed', reason: 'Evaluated on final response.' }, cookies: { status: 'passed', reason: 'Values excluded.' } },
@@ -64,6 +65,25 @@ describe('Website Auditor and SSL Analyzer workspaces', () => {
     expect(postCall).toBeDefined();
     expect(new Headers(postCall?.[1]?.headers).get('X-CSRF-Token')).toBe('test-csrf-token');
     expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({ target: 'https://example.com/', operator: 'Analyst', assert_ownership: true });
+  });
+
+  it('shows the classified HTTPS-not-reached banner at the top of the result', async () => {
+    const banner = 'HTTPS could not be reached from the scanner. Header checks were not assessed. This is not a finding about the site. Reason: connection refused.';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => String(input).includes('/api/scans?')
+      ? reply(emptyScans)
+      : reply({
+        scan_id: 'scan-unreachable', target: 'example.com', authorization_id: 'auth-1', status: 'partial',
+        http_status: null, https_reachable: false, https_failure_reason: 'connection refused', https_banner: banner,
+        headers: {}, findings: [], deferred_checks: [], redirect_chain: [], cookies: [],
+        checks: { hsts: { status: 'not assessed', reason: 'The HTTPS request to the site did not complete (connection refused), so security headers could not be evaluated.' } },
+        http_redirect: { status: 'passed', http_status: 301 }, hsts_policy: {}, robots_txt: {}, security_txt: {},
+      }));
+    render(<WebsiteAuditorWorkspace onUnauthorized={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Target URL or hostname'), { target: { value: 'https://example.com/' } });
+    fireEvent.change(screen.getByLabelText('Operator name'), { target: { value: 'Analyst' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Run Website Audit' }));
+    expect(await screen.findByText(banner)).toBeInTheDocument();
   });
 
   it('submits SSL details using the default port and renders certificate and TLS fields', async () => {

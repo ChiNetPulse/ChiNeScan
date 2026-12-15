@@ -66,9 +66,14 @@ class DashboardIntelligence:
         finding_ledger_inputs: dict[str, list[dict[str, Any]]] = {
             str(module["name"]): [] for module in capabilities
         }
-        records_by_type = self.repository.list_record_types(["scan", "finding", "malware_analysis"])
+        records_by_type = self.repository.list_record_types(
+            ["scan", "finding", "malware_analysis", "website_audit_result"]
+        )
         for scan in records_by_type["scan"]:
-            module = _module_for_scanner(str(scan.get("scanner", "")))
+            scanner = str(scan.get("scanner", ""))
+            module = _module_for_scanner(scanner)
+            if module == "Website Auditor" and "website-auditor" in scanner.casefold():
+                continue
             if str(scan.get("status", "")).casefold() in {
                 "complete",
                 "completed",
@@ -104,6 +109,21 @@ class DashboardIntelligence:
                         labels.add(f"{reason} ({count})")
                 if excluded:
                     labels.add(f"Files excluded by scan policy ({excluded})")
+        for audit in records_by_type["website_audit_result"]:
+            checks = audit.get("checks", {})
+            if not isinstance(checks, dict):
+                continue
+            for name, raw_check in checks.items():
+                if not isinstance(raw_check, dict):
+                    continue
+                status = str(raw_check.get("status", "not assessed")).casefold()
+                if status in {"not assessed", "skipped-with-reason"}:
+                    not_assessed["Website Auditor"] = not_assessed.get("Website Auditor", 0) + 1
+                    not_assessed_labels.setdefault("Website Auditor", set()).add(
+                        f"{name}: {raw_check.get('reason') or 'not assessed'}"
+                    )
+                elif status in {"passed", "passed with notes", "failed"}:
+                    completed["Website Auditor"] = completed.get("Website Auditor", 0) + 1
         for finding in records_by_type["finding"]:
             module_name = _module_for_scanner(str(finding.get("scanner", "")))
             occurred = (

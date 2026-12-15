@@ -1,6 +1,8 @@
 import json
 import socket
 import ssl
+import struct
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -23,6 +25,7 @@ from chinescan.domain_assessment.probe import (
     _http_request,
     _is_public_address,
     _tls_context,
+    classify_network_error,
     parse_set_cookie_headers,
 )
 from chinescan.domain_assessment.service import DomainAssessmentService
@@ -212,7 +215,15 @@ def test_network_probe_caps_destinations_and_profile_requests(monkeypatch) -> No
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: records)
     requests: list[tuple[str, bool]] = []
 
-    def fake_head(address: str, hostname: str, *, tls: bool, timeout_seconds: float):
+    def fake_head(
+        address: str,
+        hostname: str,
+        *,
+        tls: bool,
+        timeout_seconds: float,
+        before_request=None,
+        **_kwargs,
+    ):
         assert hostname == "example.com"
         assert timeout_seconds == 3.0
         requests.append((address, tls))
@@ -234,7 +245,15 @@ def test_deep_profile_uses_independent_loop_state_per_pinned_address(monkeypatch
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: records)
     requested: list[str] = []
 
-    def fake_head(address: str, _hostname: str, *, tls: bool, timeout_seconds: float):
+    def fake_head(
+        address: str,
+        _hostname: str,
+        *,
+        tls: bool,
+        timeout_seconds: float,
+        before_request=None,
+        **_kwargs,
+    ):
         assert tls and timeout_seconds == 3.0
         requested.append(address)
         return 200, {}, {}
@@ -256,7 +275,9 @@ def _mock_redirect_probe(monkeypatch, responses, dns=None):
         family = socket.AF_INET6 if ":" in address else socket.AF_INET
         return [(family, socket.SOCK_STREAM, 6, "", (address, 0))]
 
-    def fake_head(address, hostname, *, tls, timeout_seconds, request_path="/"):
+    def fake_head(
+        address, hostname, *, tls, timeout_seconds, request_path="/", before_request=None, **_kwargs
+    ):
         assert tls
         assert timeout_seconds == 3.0
         requested.append((hostname, request_path))
@@ -582,8 +603,18 @@ def test_probe_settings_validate_limits_and_enforce_request_spacing(monkeypatch)
     requests: list[str] = []
     sleeps: list[float] = []
 
-    def fake_head(address: str, _hostname: str, *, tls: bool, timeout_seconds: float):
+    def fake_head(
+        address: str,
+        _hostname: str,
+        *,
+        tls: bool,
+        timeout_seconds: float,
+        before_request=None,
+        **_kwargs,
+    ):
         assert tls and timeout_seconds == 0.5
+        if before_request is not None:
+            before_request()
         requests.append(address)
         return 200, {}, {}
 
@@ -642,3 +673,242 @@ def test_head_request_stops_after_headers(monkeypatch) -> None:
     assert headers["server"] == "test"
     assert b"HEAD / HTTP/1.1" in fake.request
     assert bytes(fake.response).startswith(b"BODY MUST NOT BE READ")
+
+
+@pytest.mark.parametrize("head_failure", ["reset", "method-not-allowed"])
+def test_head_retries_once_with_bounded_get_on_local_fake_server(monkeypatch, head_failure) -> None:
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+    listener.settimeout(2)
+    endpoint = listener.getsockname()
+    methods: list[bytes] = []
+
+    def serve() -> None:
+        for index in range(2):
+            connection, _address = listener.accept()
+            with connection:
+                request = bytearray()
+                while b"\r\n\r\n" not in request:
+                    request.extend(connection.recv(1))
+                methods.append(bytes(request).split(b" ", 1)[0])
+                if index == 0 and head_failure == "reset":
+                    connection.setsockopt(
+                        socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+                    )
+                    continue
+                if index == 0:
+                    connection.sendall(
+                        b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n"
+                    )
+                else:
+                    connection.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 70000\r\n\r\n" + b"x" * 70000
+                    )
+        listener.close()
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+    real_create_connection = socket.create_connection
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda _address, timeout=None: real_create_connection(endpoint, timeout=timeout),
+    )
+    authorized_requests: list[bool] = []
+    status, _headers, _certificate = _head_request(
+        "8.8.8.8",
+        "example.test",
+        tls=False,
+        timeout_seconds=1,
+        before_request=lambda: authorized_requests.append(True),
+    )
+    server.join(timeout=2)
+    assert not server.is_alive()
+    assert status == 200
+    assert methods == [b"HEAD", b"GET"]
+    assert authorized_requests == [True, True]
+
+
+def test_standard_probe_tries_second_public_address_after_local_first_address_refuses(
+    monkeypatch,
+) -> None:
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(2)
+    good_endpoint = listener.getsockname()
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    closed_port = closed.getsockname()[1]
+    closed.close()
+    addresses = ["8.8.8.1", "8.8.8.2"]
+    records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0)) for address in addresses]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: records)
+
+    def serve() -> None:
+        connection, _address = listener.accept()
+        with connection:
+            request = bytearray()
+            while b"\r\n\r\n" not in request:
+                request.extend(connection.recv(1))
+            connection.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n"
+                b"Strict-Transport-Security: max-age=31536000\r\n\r\n"
+            )
+        listener.close()
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+
+    def route_connection(address, timeout=None):
+        target = good_endpoint if address[0] == addresses[1] else ("127.0.0.1", closed_port)
+        connection = socket.socket()
+        connection.settimeout(timeout)
+        connection.connect(target)
+        return connection
+
+    monkeypatch.setattr(socket, "create_connection", route_connection)
+
+    class PassthroughTlsConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def getpeercert(self):
+            return {}
+
+    class PassthroughTlsContext:
+        def wrap_socket(self, connection, *, server_hostname):
+            assert server_hostname == "example.test"
+            return PassthroughTlsConnection(connection)
+
+    monkeypatch.setattr("chinescan.domain_assessment.probe._tls_context", PassthroughTlsContext)
+    result = NetworkDomainProbe(ProbeSettings(timeout_seconds=0.5, max_addresses=2)).assess(
+        "example.test", "light"
+    )
+    server.join(timeout=2)
+    assert not server.is_alive()
+    assert result.https_reachable is True
+    assert result.headers["strict-transport-security"] == "max-age=31536000"
+    listener.close()
+
+
+def test_http_redirect_check_uses_local_fake_server_and_honest_headers(monkeypatch) -> None:
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(2)
+    endpoint = listener.getsockname()
+    received = bytearray()
+
+    def serve_redirect() -> None:
+        connection, _address = listener.accept()
+        with connection:
+            while b"\r\n\r\n" not in received:
+                received.extend(connection.recv(1))
+            connection.sendall(
+                b"HTTP/1.1 301 Moved Permanently\r\n"
+                b"Location: https://example.test/\r\nContent-Length: 0\r\n\r\n"
+            )
+        listener.close()
+
+    server = threading.Thread(target=serve_redirect, daemon=True)
+    server.start()
+
+    def connect_local(_address, timeout=None):
+        connection = socket.socket()
+        connection.settimeout(timeout)
+        connection.connect(endpoint)
+        return connection
+
+    monkeypatch.setattr(socket, "create_connection", connect_local)
+    result = NetworkDomainProbe().probe_http_redirect("example.test", "8.8.8.8")
+    server.join(timeout=2)
+    assert not server.is_alive()
+    assert result["status"] == "passed"
+    request = bytes(received).lower()
+    assert b"user-agent: chinescan-auditor/1.0 (+https://chinescan.net)" in request
+    assert b"accept: */*" in request
+    assert b"connection: close" in request
+
+
+def test_local_fake_tls_peer_timeout_is_classified_and_never_uses_http_headers(monkeypatch):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+    listener.settimeout(2)
+    endpoint = listener.getsockname()
+    records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: records)
+
+    def serve_silent_tls() -> None:
+        for _ in range(2):
+            connection, _address = listener.accept()
+            with connection:
+                threading.Event().wait(0.35)
+        listener.close()
+
+    server = threading.Thread(target=serve_silent_tls, daemon=True)
+    server.start()
+
+    def connect_local(_address, timeout=None):
+        connection = socket.socket()
+        connection.settimeout(timeout)
+        connection.connect(endpoint)
+        return connection
+
+    monkeypatch.setattr(socket, "create_connection", connect_local)
+    result = NetworkDomainProbe(ProbeSettings(timeout_seconds=0.15, max_addresses=1)).assess(
+        "example.test", "light"
+    )
+    server.join(timeout=2)
+    assert not server.is_alive()
+    assert result.https_reachable is False
+    assert result.https_failure_reason == "connection timed out"
+    assert result.headers == {}
+    assert result.findings == ()
+    assert classify_network_error(ssl.SSLCertVerificationError(1, "certificate rejected")) == (
+        "certificate verification failed"
+    )
+
+
+def test_local_fake_tls_protocol_failure_is_classified(monkeypatch):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(2)
+    endpoint = listener.getsockname()
+
+    def serve_invalid_tls() -> None:
+        connection, _address = listener.accept()
+        with connection:
+            connection.recv(4096)
+        listener.close()
+
+    server = threading.Thread(target=serve_invalid_tls, daemon=True)
+    server.start()
+
+    def connect_local(_address, timeout=None):
+        connection = socket.socket()
+        connection.settimeout(timeout)
+        connection.connect(endpoint)
+        return connection
+
+    monkeypatch.setattr(socket, "create_connection", connect_local)
+
+    class FailingTlsContext:
+        def wrap_socket(self, connection, *, server_hostname):
+            assert server_hostname == "example.test"
+            connection.sendall(b"\x16\x03\x01\x00\x2a")
+            connection.close()
+            raise ssl.SSLError("TLS protocol negotiation failed")
+
+    monkeypatch.setattr("chinescan.domain_assessment.probe._tls_context", FailingTlsContext)
+    with pytest.raises(ssl.SSLError) as failure:
+        _head_request("8.8.8.8", "example.test", tls=True, timeout_seconds=1)
+    server.join(timeout=2)
+    assert not server.is_alive()
+    assert classify_network_error(failure.value) == "TLS handshake failed (protocol)"
