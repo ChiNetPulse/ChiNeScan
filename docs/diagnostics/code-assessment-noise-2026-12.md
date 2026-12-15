@@ -198,6 +198,20 @@ samples per rule. It does not yet satisfy the requested five-positive/eight-
 negative expanded corpus or the >=85% actionable precision target; those remain
 open work, not claimed outcomes.
 
+## Fixed runtime baseline
+
+All subsequent repository comparisons use fixed source commit
+`e8534656a09285432a0c89423fdf2de4e538b77b`, measured in a detached worktree. It
+has 506 source candidates, 136,487 source lines, and 178 findings: 34 worth
+fixing, 42 verify before changing, and 102 low risk (high 18, medium 42, low
+10, informational 108). It produced 1.3042 findings/KLOC and 0.3518 per source
+candidate. The warm scan ran from 2026-12-15T18:24:25.284Z to
+2026-12-15T18:24:49.435Z UTC, exited 0, and took 24.140 seconds. The +20%
+runtime ceiling is 28.968 seconds. The cold first run took 32.864 seconds
+because `uv` created its environment; it is recorded separately and excluded
+from the runtime comparison. At this SHA, corpus precision/recall was 55%/100%
+over 30 rules, six samples per rule. See the [machine-readable runtime baseline](code-assessment-runtime-baseline.json).
+
 ## Owner run
 
 On Windows, run this one line from the repository root and paste back only the

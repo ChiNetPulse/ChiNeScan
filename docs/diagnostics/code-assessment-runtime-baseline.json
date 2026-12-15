@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "fixed_commit": "e8534656a09285432a0c89423fdf2de4e538b77b",
+  "worktree": "C:/Users/CipherChi/.codex/worktrees/assessment-noise-baseline/Chinescan",
+  "warm_run": {
+    "start_utc": "2026-12-15T18:24:25.284Z",
+    "end_utc": "2026-12-15T18:24:49.435Z",
+    "exit_code": 0,
+    "elapsed_seconds": 24.14
+  },
+  "cold_run": {
+    "start_utc": "2026-12-15T18:23:39.677Z",
+    "end_utc": "2026-12-15T18:24:12.551Z",
+    "exit_code": 0,
+    "elapsed_seconds": 32.864,
+    "includes_uv_environment_creation": true
+  },
+  "repository": {
+    "files_scanned": 506,
+    "source_candidates": 506,
+    "source_lines": 136487,
+    "findings": 178,
+    "findings_per_1000_lines": 1.3042,
+    "findings_per_file": 0.3518,
+    "by_severity": {"high": 18, "medium": 42, "low": 10, "info": 108},
+    "by_triage_bucket": {
+      "worth_fixing": 34,
+      "verify_before_changing": 42,
+      "probably_low_risk": 102
+    }
+  },
+  "corpus": {
+    "rules": 30,
+    "samples_per_rule": 6,
+    "macro_precision": 0.55,
+    "macro_recall": 1.0,
+    "start_utc": "2026-12-15T18:24:58.805Z",
+    "end_utc": "2026-12-15T18:25:00.491Z",
+    "exit_code": 0,
+    "elapsed_seconds": 1.679
+  }
+}
