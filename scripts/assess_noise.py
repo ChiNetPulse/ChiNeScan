@@ -165,6 +165,64 @@ def measure_corpus(manifest_path: Path) -> dict[str, Any]:
     }
 
 
+def measure_heldout_corpus(manifest_path: Path) -> dict[str, Any]:
+    """Measure post-tuning synthetic authorization samples separately."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not manifest.get("synthetic_only") or not manifest.get("written_after_tuning"):
+        raise ValueError("Held-out corpus must be synthetic and marked written-after-tuning.")
+    with tempfile.TemporaryDirectory(prefix="assess-noise-heldout-") as temp_name:
+        root = Path(temp_name).resolve()
+        expected: dict[str, dict[str, set[str]]] = {}
+        for rule in manifest["rules"]:
+            rule_id = str(rule["rule_id"])
+            expected[rule_id] = {"positive": set(), "negative": set()}
+            prefix = "src/api" if rule_id == "API-AUTH-MISSING" else "src"
+            for label, samples in (
+                ("positive", [rule["positive"]] * 3),
+                ("negative", rule["negative"]),
+            ):
+                for index, source in enumerate(samples, 1):
+                    route_dir = (
+                        f"/{label}-{rule_id.lower()}-{index}" if prefix.endswith("api") else ""
+                    )
+                    relative = (
+                        f"{prefix}{route_dir}/{rule_id.lower()}-{label}-{index}{rule['extension']}"
+                    )
+                    path = root / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(str(source), encoding="utf-8")
+                    expected[rule_id][label].add(relative)
+        profile = detect_project(root, ScanBounds())
+        predictions: set[tuple[str, str]] = set()
+        for finding in BuiltinRuleScanner(ScanBounds()).scan_profile(profile):
+            relative, _line = _loc_parts(_finding_dict(finding), root)
+            if relative:
+                predictions.add((relative, finding.rule_id))
+    rows = []
+    for rule_id, labels in expected.items():
+        positives, negatives = labels["positive"], labels["negative"]
+        tp = sum((path, rule_id) in predictions for path in positives)
+        fp = sum((path, rule_id) in predictions for path in negatives)
+        rows.append(
+            {
+                "rule_id": rule_id,
+                "true_positive": tp,
+                "false_positive": fp,
+                "false_negative": len(positives) - tp,
+                "true_positive_samples": len(positives),
+                "false_positive_candidates": len(negatives),
+                "precision": round(tp / (tp + fp), 4) if tp + fp else 1.0,
+                "recall": round(tp / len(positives), 4) if positives else 1.0,
+            }
+        )
+    return {
+        "schema_version": 1,
+        "synthetic_only": True,
+        "split": "held_out_written_after_tuning",
+        "per_rule": rows,
+    }
+
+
 def _loc_parts(finding: dict[str, Any], root: Path) -> tuple[str, int | None]:
     location = str(finding.get("location") or "")
     if not location:

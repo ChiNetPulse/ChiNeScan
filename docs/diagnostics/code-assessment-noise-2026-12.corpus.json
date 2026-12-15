@@ -1,5 +1,5 @@
 {
-  "macro_precision": 0.55,
+  "macro_precision": 0.6167,
   "macro_recall": 1.0,
   "per_rule": [
     {
@@ -67,20 +67,20 @@
     },
     {
       "false_negative": 0,
-      "false_positive": 3,
-      "precision": 0.5,
+      "false_positive": 0,
+      "precision": 1.0,
       "recall": 1.0,
       "rule_id": "API-AUTH-MISSING",
-      "true_negative": 0,
+      "true_negative": 3,
       "true_positive": 3
     },
     {
       "false_negative": 0,
-      "false_positive": 3,
-      "precision": 0.5,
+      "false_positive": 0,
+      "precision": 1.0,
       "recall": 1.0,
       "rule_id": "IDOR-RESOURCE-ID",
-      "true_negative": 0,
+      "true_negative": 3,
       "true_positive": 3
     },
     {
@@ -166,11 +166,11 @@
     },
     {
       "false_negative": 0,
-      "false_positive": 3,
-      "precision": 0.5,
+      "false_positive": 0,
+      "precision": 1.0,
       "recall": 1.0,
       "rule_id": "VERBOSE-ERROR-EXPOSURE",
-      "true_negative": 0,
+      "true_negative": 3,
       "true_positive": 3
     },
     {
@@ -193,11 +193,11 @@
     },
     {
       "false_negative": 0,
-      "false_positive": 3,
-      "precision": 0.5,
+      "false_positive": 0,
+      "precision": 1.0,
       "recall": 1.0,
       "rule_id": "REQUEST-NO-SCHEMA",
-      "true_negative": 0,
+      "true_negative": 3,
       "true_positive": 3
     },
     {

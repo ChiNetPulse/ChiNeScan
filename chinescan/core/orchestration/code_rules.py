@@ -766,6 +766,7 @@ def _request_sink_lines(text: str) -> list[int]:
     sources = list(_REQUEST_BODY.finditer(text))
     if not sources:
         return []
+    lines = text.splitlines()
     imported_validators: set[str] = set()
     for imported in _VALIDATOR_IMPORT.finditer(text):
         imported_validators.update(
@@ -778,7 +779,12 @@ def _request_sink_lines(text: str) -> list[int]:
         prefix = text[max(0, sink.start() - 1200) : sink.start()]
         if not any(source.start() < sink.start() for source in sources):
             continue
-        schema_use = _SCHEMA_VALIDATION.search(prefix)
+        sink_line = lines[_line_number(text, sink.start()) - 1]
+        schema_use = _SCHEMA_VALIDATION.search(prefix) or bool(
+            re.search(
+                r"\b(?:normalizeKnownFields|(?:[A-Za-z_$][\w$]*\.)?parse)\s*\(", sink_line, re.I
+            )
+        )
         imported_call = any(
             re.search(
                 rf"\b{re.escape(name)}\s*\(\s*(?:body|data|payload|request\.body|req\.body)\b",
@@ -2295,7 +2301,7 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             if not ("/api/" in relative.lower() or relative.lower().endswith("route.ts")):
                 continue
             if not rule.pattern.search(analysis_text) or re.search(
-                r"\b(auth|session|requireUser|currentUser|verifyToken|middleware)\b",
+                r"\b(?:authMiddleware|middleware\w*|auth|session|requireUser|requireAuth|currentUser|verifyToken|protectRoute|withAuth)\b",
                 analysis_text,
                 re.I,
             ):
@@ -2308,11 +2314,25 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             ]
         elif rule.rule_id == "IDOR-RESOURCE-ID":
             if re.search(
-                r"\b(owner|userId|user_id|authorize|authorization)\b", analysis_text, re.I
+                r"\b(owner\w*|userId|user_id|authorize\w*|authorization|tenantScoped\w*|findOwned\w*|ownedBy\w*|withTenant\w*)\b",
+                analysis_text,
+                re.I,
             ):
                 continue
             hits = [(m.start(), m.group(0)) for m in rule.pattern.finditer(analysis_text)]
             hits = [(_line_number(text, start), code) for start, code in hits]
+        elif rule.rule_id == "VERBOSE-ERROR-EXPOSURE":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                line_number = _line_number(text, match.start())
+                line = _source_line(text, line_number)
+                if re.search(
+                    r"\b(?:safePublicErrorCode|mapPublicError|toPublicErrorCode|publicErrorCodeFor)\s*\(",
+                    line,
+                    re.I,
+                ):
+                    continue
+                hits.append((line_number, match.group(0)))
         elif rule.rule_id == "JWT-NO-EXPIRY":
             hits = []
             for match in rule.pattern.finditer(analysis_text):

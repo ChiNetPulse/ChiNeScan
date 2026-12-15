@@ -205,12 +205,15 @@ All subsequent repository comparisons use fixed source commit
 has 506 source candidates, 136,487 source lines, and 178 findings: 34 worth
 fixing, 42 verify before changing, and 102 low risk (high 18, medium 42, low
 10, informational 108). It produced 1.3042 findings/KLOC and 0.3518 per source
-candidate. The warm scan ran from 2026-12-15T18:24:25.284Z to
-2026-12-15T18:24:49.435Z UTC, exited 0, and took 24.140 seconds. The +20%
-runtime ceiling is 28.968 seconds. The cold first run took 32.864 seconds
-because `uv` created its environment; it is recorded separately and excluded
-from the runtime comparison. At this SHA, corpus precision/recall was 55%/100%
-over 30 rules, six samples per rule. See the [machine-readable runtime baseline](code-assessment-runtime-baseline.json).
+candidate. The original single warm run was 24.140 seconds and remains a
+reference; its former 28.968-second ceiling is superseded by the median-based
+gate. Five interleaved warm runs measured baseline and overlay medians of
+39.217 and 39.309 seconds. The unchanged +20% rule gives a median-based limit
+of 47.060 seconds; overlay passes. The median gate reduces sensitivity to the
+large run-to-run variance seen in these measurements. The cold first run took
+32.864 seconds because `uv` created its environment and is excluded. At this
+SHA, corpus precision/recall was 55%/100% over 30 rules, six samples per rule.
+See the [machine-readable runtime baseline](code-assessment-runtime-baseline.json).
 
 ## Owner run
 

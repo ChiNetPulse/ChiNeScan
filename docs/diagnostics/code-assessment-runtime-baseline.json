@@ -8,6 +8,26 @@
     "exit_code": 0,
     "elapsed_seconds": 24.14
   },
+  "single_run_reference_seconds": 24.14,
+  "median_gate": {
+    "method": "five interleaved warm runs per variant; unchanged +20 percent rule applied to baseline median",
+    "baseline_median_seconds": 39.217,
+    "overlay_median_seconds": 39.309,
+    "limit_seconds": 47.060,
+    "overlay_passes": true,
+    "runs": [
+      {"variant":"baseline","run":1,"start_utc":"2026-12-15T19:04:47.678Z","end_utc":"2026-12-15T19:05:13.622Z","seconds":25.933,"exit_code":0},
+      {"variant":"overlay","run":1,"start_utc":"2026-12-15T19:05:13.723Z","end_utc":"2026-12-15T19:05:44.712Z","seconds":30.989,"exit_code":0},
+      {"variant":"baseline","run":2,"start_utc":"2026-12-15T19:05:44.794Z","end_utc":"2026-12-15T19:06:24.011Z","seconds":39.217,"exit_code":0},
+      {"variant":"overlay","run":2,"start_utc":"2026-12-15T19:06:24.020Z","end_utc":"2026-12-15T19:07:02.444Z","seconds":38.424,"exit_code":0},
+      {"variant":"baseline","run":3,"start_utc":"2026-12-15T19:07:02.516Z","end_utc":"2026-12-15T19:07:41.012Z","seconds":38.496,"exit_code":0},
+      {"variant":"overlay","run":3,"start_utc":"2026-12-15T19:07:41.019Z","end_utc":"2026-12-15T19:08:20.328Z","seconds":39.309,"exit_code":0},
+      {"variant":"baseline","run":4,"start_utc":"2026-12-15T19:08:20.403Z","end_utc":"2026-12-15T19:08:59.627Z","seconds":39.224,"exit_code":0},
+      {"variant":"overlay","run":4,"start_utc":"2026-12-15T19:08:59.635Z","end_utc":"2026-12-15T19:09:39.189Z","seconds":39.554,"exit_code":0},
+      {"variant":"baseline","run":5,"start_utc":"2026-12-15T19:09:39.264Z","end_utc":"2026-12-15T19:10:18.511Z","seconds":39.247,"exit_code":0},
+      {"variant":"overlay","run":5,"start_utc":"2026-12-15T19:10:18.519Z","end_utc":"2026-12-15T19:10:58.193Z","seconds":39.674,"exit_code":0}
+    ]
+  },
   "cold_run": {
     "start_utc": "2026-12-15T18:23:39.677Z",
     "end_utc": "2026-12-15T18:24:12.551Z",

@@ -283,7 +283,9 @@ def test_triage_worth_fixing_rules_and_error_leakage() -> None:
             "severity": "high",
             "confidence": "possible",
             "verdict": "needs_manual_review",
-            "location": "supabase/functions/get-invoice/index.ts",
+            "location": "supabase/functions/get-invoice/index.ts:42",
+            "line_numbers": [42],
+            "evidence": "pattern_match",
         }
     )
     assert idor["bucket"] == "worth_fixing"

@@ -4,16 +4,25 @@ import json
 from pathlib import Path
 
 from chinescan.core.orchestration.code_rules import RULES
-from scripts.assess_noise import format_summary, measure_corpus, measure_tree
+from scripts.assess_noise import (
+    format_summary,
+    measure_corpus,
+    measure_heldout_corpus,
+    measure_tree,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "samples.json"
 _CORPUS_PRECISION_FLOORS = {rule.rule_id: 0.5 for rule in RULES}
 _CORPUS_PRECISION_FLOORS.update(
     {
+        "API-AUTH-MISSING": 1.0,
         "COOKIE-FLAGS": 1.0,
         "CLIENT-COMPONENT-SECRET": 1.0,
+        "IDOR-RESOURCE-ID": 1.0,
         "JWT-ALG-NONE": 1.0,
+        "REQUEST-NO-SCHEMA": 1.0,
+        "VERBOSE-ERROR-EXPOSURE": 1.0,
     }
 )
 
@@ -29,6 +38,25 @@ def test_labelled_synthetic_corpus_reports_rule_precision_and_recall(capsys):
     )
     print(format_summary(metrics, by_rule=True))
     assert "HARDCODED-CREDENTIAL" in capsys.readouterr().out
+
+
+def test_authorization_rules_pass_separate_post_tuning_heldout_corpus(capsys):
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "authorization-heldout.json"
+    metrics = measure_heldout_corpus(heldout)
+    assert len(metrics["per_rule"]) == 4
+    for rule in metrics["per_rule"]:
+        assert rule["true_positive"] == 3, rule["rule_id"]
+        assert rule["false_negative"] == 0, rule["rule_id"]
+        assert rule["false_positive"] == 0, rule["rule_id"]
+        assert rule["precision"] >= 0.85, rule["rule_id"]
+        assert rule["recall"] == 1.0, rule["rule_id"]
+    print("HELD-OUT AUTHORIZATION RULE | TP | FP | PRECISION | RECALL")
+    for row in metrics["per_rule"]:
+        print(
+            f"{row['rule_id']} | {row['true_positive']} | {row['false_positive']} | "
+            f"{row['precision']:.4f} | {row['recall']:.4f}"
+        )
+    assert "REQUEST-NO-SCHEMA" in capsys.readouterr().out
 
 
 def test_tree_metrics_never_emit_source_or_target_path(tmp_path):
