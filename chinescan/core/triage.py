@@ -51,11 +51,6 @@ _NON_PROD_PATH_SEGMENTS = {
     "generated",
 }
 
-_TEST_FILENAME_RE = re.compile(
-    r"(^test_.*|_test\.py|\.test\.[jt]sx?|\.spec\.[jt]sx?)$",
-    re.IGNORECASE,
-)
-
 _PLACEHOLDER_PATTERNS = (
     re.compile(r"\bexample\.(?:com|org|net|test|invalid)\b", re.IGNORECASE),
     re.compile(r"\b[a-z0-9-]+\.(?:invalid|test)\b", re.IGNORECASE),
@@ -293,7 +288,7 @@ def _classify_non_prod_path(path: str) -> str | None:
             return part
     if parts:
         filename = parts[-1]
-        if filename in _NON_PROD_PATH_SEGMENTS or _TEST_FILENAME_RE.search(filename):
+        if filename in _NON_PROD_PATH_SEGMENTS:
             return filename
         if any(token in filename for token in (".fixture.", ".mock.", ".example.", ".sample.")):
             return filename

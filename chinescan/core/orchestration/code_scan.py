@@ -52,6 +52,7 @@ SOURCE_SUFFIXES = {
     ".yaml",
     ".yml",
     ".xml",
+    ".md",
 }
 _COVERAGE_LANGUAGE = {
     ".js": "JavaScript",
@@ -115,7 +116,7 @@ LOCKFILES = {
     "composer.lock",
     "go.sum",
 }
-DEFAULT_EXCLUDED_FILES = {"*.min.js", "*.map"}
+DEFAULT_EXCLUDED_FILES = {"*.map"}
 
 
 @dataclass(frozen=True)
@@ -277,9 +278,13 @@ def detect_project(
             if configured_exclusions and configured_exclusions.match_file(relative):
                 _record_exclusion(excluded, excluded_paths, "configured", relative, 1)
                 continue
-            if name.casefold() == ".env" or (
-                name.casefold().startswith(".env.")
-                and name.casefold() not in {".env.example", ".env.sample", ".env.template"}
+            if (
+                name.casefold() == ".env"
+                or (
+                    name.casefold().startswith(".env.")
+                    and name.casefold() not in {".env.example", ".env.sample", ".env.template"}
+                )
+                or name.casefold() in {".env.example", ".env.sample", ".env.template"}
             ):
                 env_file_paths.append(path)
             files_seen += 1
@@ -289,7 +294,12 @@ def detect_project(
             if bounds and files_seen > bounds.max_files:
                 skipped["max_files"] = skipped.get("max_files", 0) + 1
                 continue
-            if path.suffix.lower() not in SOURCE_SUFFIXES:
+            is_environment_example = name.casefold() in {
+                ".env.example",
+                ".env.sample",
+                ".env.template",
+            }
+            if path.suffix.lower() not in SOURCE_SUFFIXES and not is_environment_example:
                 continue
             if _is_reparse_entry(path):
                 if bounds:
@@ -595,7 +605,8 @@ class BuiltinRuleScanner:
             is_test = any(
                 part.casefold() in {"test", "tests", "fixture", "fixtures", "__tests__"}
                 for part in Path(relative).parts
-            ) or Path(relative).name.casefold().startswith(("test_", "test."))
+                if part != Path(relative).name
+            )
             findings.extend(analyze_source(profile.root, source, text, is_test=is_test))
             if control is not None:
                 try:

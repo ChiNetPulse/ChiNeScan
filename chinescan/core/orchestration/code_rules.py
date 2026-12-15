@@ -1060,7 +1060,9 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                 rule_id=rule_id,
                 title=title,
                 severity=(
-                    Severity.INFO
+                    Severity.HIGH
+                    if rule_id == "HARDCODED-SECRET-SHAPE"
+                    else Severity.INFO
                     if is_launcher
                     or (
                         rule_id in {"ANDROID-DEBUGGABLE", "ANDROID-CLEARTEXT-TRAFFIC"}
@@ -1083,7 +1085,9 @@ def _generic_first_pass(root: Path, path: Path, text: str) -> list[Finding]:
                 ),
                 category="SAST",
                 confidence=(
-                    Confidence.INFORMATIONAL.value
+                    Confidence.CONFIRMED.value
+                    if rule_id == "HARDCODED-SECRET-SHAPE"
+                    else Confidence.INFORMATIONAL.value
                     if rule_id == "FIREBASE-API-KEY-INFO"
                     else Confidence.CONFIRMED.value
                     if rule_id.startswith("ANDROID-")
@@ -2436,7 +2440,7 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
         relative_name = Path(relative).name.casefold()
         is_config = (
             bool(parts & {"config", "configs"})
-            or relative_name.startswith(("test", "example", "sample", "config.", ".config"))
+            or relative_name.startswith(("example", "sample", "config.", ".config"))
             or ".config." in relative_name
             or Path(relative).suffix.casefold() in {".yaml", ".yml", ".toml", ".ini"}
         )

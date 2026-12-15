@@ -1,0 +1,618 @@
+{
+  "duplicates": {
+    "external_cross_scanner_overlap_measured": false,
+    "low_risk_findings_counted_in_report": 102,
+    "low_risk_findings_in_triage": 102,
+    "low_risk_rows_before_reason_grouping": 61,
+    "low_risk_rule_reason_groups_before_grouping": 61,
+    "message_group_duplicate_count": 153,
+    "report_items_after_grouping": 87,
+    "same_rule_repeated_lines_in_one_finding": 177,
+    "same_scanner_rule_message_groups": [
+      {
+        "duplicates": 2,
+        "findings": 3,
+        "rule_id": "ASYNC-ROUTE-ERROR",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 13,
+        "findings": 14,
+        "rule_id": "COOKIE-FLAGS",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "CORS-WILDCARD-CREDENTIALS",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 6,
+        "findings": 7,
+        "rule_id": "CSRF-DISABLED",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 13,
+        "findings": 14,
+        "rule_id": "DYNAMIC-EVAL",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 29,
+        "findings": 30,
+        "rule_id": "EMPTY-CATCH",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 4,
+        "findings": 5,
+        "rule_id": "ENV-FILE-PRESENT",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 20,
+        "findings": 21,
+        "rule_id": "HARDCODED-CREDENTIAL",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "JWT-ALG-NONE",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "JWT-NO-EXPIRY",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 3,
+        "findings": 4,
+        "rule_id": "NEXT-PUBLIC-SECRET",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "NODE-EXEC-INTERPOLATION",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "NOSQL-OPERATOR-INJECTION",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "OPEN-REDIRECT",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 3,
+        "findings": 4,
+        "rule_id": "PY-SHELL",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 4,
+        "findings": 5,
+        "rule_id": "REQUEST-NO-SCHEMA",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "SECURITY-TODO",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "SENSITIVE-CONSOLE-LOG",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 2,
+        "findings": 3,
+        "rule_id": "SSRF-USER-URL",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 5,
+        "findings": 6,
+        "rule_id": "SUPABASE-POLICY-PERMISSIVE",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 34,
+        "findings": 35,
+        "rule_id": "SUPABASE-POLICY-SERVICE-ROLE-INFO",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "SWALLOWED-PROMISE",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "TLS-VERIFY-DISABLED",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 1,
+        "findings": 2,
+        "rule_id": "UPLOAD-CONTROLS-OBSERVED",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 2,
+        "findings": 3,
+        "rule_id": "VERBOSE-ERROR-EXPOSURE",
+        "scanner": "builtin"
+      },
+      {
+        "duplicates": 2,
+        "findings": 3,
+        "rule_id": "XSS-DANGEROUS-HTML",
+        "scanner": "builtin"
+      }
+    ],
+    "within_report_root_cause_collapses": 96
+  },
+  "evidence_quality": {
+    "evidence_kind": {
+      "missing": 183
+    },
+    "location": {
+      "missing": 0,
+      "with_file_and_line": 183,
+      "with_file_no_line": 0
+    }
+  },
+  "files": {
+    "excluded_by_reason": {
+      "generated": 30096,
+      "gitignore": 30211
+    },
+    "extensions": {
+      ".example": 5,
+      ".js": 2,
+      ".md": 113,
+      ".mjs": 3,
+      ".py": 282,
+      ".rs": 11,
+      ".sql": 17,
+      ".ts": 30,
+      ".tsx": 43,
+      ".yml": 7
+    },
+    "path_patterns": {
+      "documentation": 102,
+      "fixture": 10,
+      "other": 304,
+      "test": 97
+    },
+    "scanned": 513,
+    "source_candidates": 513,
+    "source_lines": 136441
+  },
+  "findings": {
+    "by_path_pattern_and_bucket": {
+      "fixture": {
+        "probably_low_risk": 9,
+        "worth_fixing": 2
+      },
+      "other": {
+        "probably_low_risk": 39,
+        "verify_before_changing": 47,
+        "worth_fixing": 14
+      },
+      "test": {
+        "probably_low_risk": 54,
+        "worth_fixing": 18
+      }
+    },
+    "by_rule": [
+      {
+        "by_severity": {
+          "info": 35
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 35
+        },
+        "count": 35,
+        "rule_id": "SUPABASE-POLICY-SERVICE-ROLE-INFO"
+      },
+      {
+        "by_severity": {
+          "high": 8,
+          "info": 14,
+          "low": 8
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 8,
+          "verify_before_changing": 22
+        },
+        "count": 30,
+        "rule_id": "EMPTY-CATCH"
+      },
+      {
+        "by_severity": {
+          "high": 1,
+          "info": 1,
+          "medium": 19
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "worth_fixing": 20
+        },
+        "count": 21,
+        "rule_id": "HARDCODED-CREDENTIAL"
+      },
+      {
+        "by_severity": {
+          "info": 13,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 13,
+          "verify_before_changing": 1
+        },
+        "count": 14,
+        "rule_id": "COOKIE-FLAGS"
+      },
+      {
+        "by_severity": {
+          "high": 1,
+          "info": 13
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 13,
+          "verify_before_changing": 1
+        },
+        "count": 14,
+        "rule_id": "DYNAMIC-EVAL"
+      },
+      {
+        "by_severity": {
+          "high": 4,
+          "info": 3
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 3,
+          "verify_before_changing": 4
+        },
+        "count": 7,
+        "rule_id": "CSRF-DISABLED"
+      },
+      {
+        "by_severity": {
+          "medium": 6
+        },
+        "by_triage_bucket": {
+          "worth_fixing": 6
+        },
+        "count": 6,
+        "rule_id": "SUPABASE-POLICY-PERMISSIVE"
+      },
+      {
+        "by_severity": {
+          "medium": 5
+        },
+        "by_triage_bucket": {
+          "verify_before_changing": 5
+        },
+        "count": 5,
+        "rule_id": "ENV-FILE-PRESENT"
+      },
+      {
+        "by_severity": {
+          "info": 3,
+          "medium": 2
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 3,
+          "worth_fixing": 2
+        },
+        "count": 5,
+        "rule_id": "REQUEST-NO-SCHEMA"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "medium": 3
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1,
+          "worth_fixing": 2
+        },
+        "count": 4,
+        "rule_id": "NEXT-PUBLIC-SECRET"
+      },
+      {
+        "by_severity": {
+          "info": 3,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 3,
+          "verify_before_changing": 1
+        },
+        "count": 4,
+        "rule_id": "PY-SHELL"
+      },
+      {
+        "by_severity": {
+          "info": 2,
+          "low": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 2,
+          "verify_before_changing": 1
+        },
+        "count": 3,
+        "rule_id": "ASYNC-ROUTE-ERROR"
+      },
+      {
+        "by_severity": {
+          "info": 2,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 2,
+          "verify_before_changing": 1
+        },
+        "count": 3,
+        "rule_id": "SSRF-USER-URL"
+      },
+      {
+        "by_severity": {
+          "info": 2,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 2,
+          "worth_fixing": 1
+        },
+        "count": 3,
+        "rule_id": "VERBOSE-ERROR-EXPOSURE"
+      },
+      {
+        "by_severity": {
+          "high": 1,
+          "info": 2
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 2,
+          "verify_before_changing": 1
+        },
+        "count": 3,
+        "rule_id": "XSS-DANGEROUS-HTML"
+      },
+      {
+        "by_severity": {
+          "high": 1,
+          "info": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "CORS-WILDCARD-CREDENTIALS"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "worth_fixing": 1
+        },
+        "count": 2,
+        "rule_id": "JWT-ALG-NONE"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "JWT-NO-EXPIRY"
+      },
+      {
+        "by_severity": {
+          "high": 1,
+          "info": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "NODE-EXEC-INTERPOLATION"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "NOSQL-OPERATOR-INJECTION"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "OPEN-REDIRECT"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "low": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "SECURITY-TODO"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "SENSITIVE-CONSOLE-LOG"
+      },
+      {
+        "by_severity": {
+          "info": 1,
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "SWALLOWED-PROMISE"
+      },
+      {
+        "by_severity": {
+          "high": 1,
+          "info": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1,
+          "verify_before_changing": 1
+        },
+        "count": 2,
+        "rule_id": "TLS-VERIFY-DISABLED"
+      },
+      {
+        "by_severity": {
+          "info": 2
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 2
+        },
+        "count": 2,
+        "rule_id": "UPLOAD-CONTROLS-OBSERVED"
+      },
+      {
+        "by_severity": {
+          "info": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1
+        },
+        "count": 1,
+        "rule_id": "API-AUTH-MISSING"
+      },
+      {
+        "by_severity": {
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "worth_fixing": 1
+        },
+        "count": 1,
+        "rule_id": "CLIENT-COMPONENT-SECRET"
+      },
+      {
+        "by_severity": {
+          "medium": 1
+        },
+        "by_triage_bucket": {
+          "worth_fixing": 1
+        },
+        "count": 1,
+        "rule_id": "IDOR-RESOURCE-ID"
+      },
+      {
+        "by_severity": {
+          "info": 1
+        },
+        "by_triage_bucket": {
+          "probably_low_risk": 1
+        },
+        "count": 1,
+        "rule_id": "PATH-TRAVERSAL"
+      }
+    ],
+    "by_scanner": {
+      "builtin": 183
+    },
+    "by_severity": {
+      "high": 18,
+      "info": 108,
+      "low": 10,
+      "medium": 47
+    },
+    "by_triage_bucket": {
+      "probably_low_risk": 102,
+      "verify_before_changing": 47,
+      "worth_fixing": 34
+    },
+    "per_1000_source_lines": 1.3412,
+    "per_scanned_file": 0.3567,
+    "total": 183,
+    "worth_fixing_by_path_pattern": {
+      "fixture": 2,
+      "other": 14,
+      "test": 18
+    }
+  },
+  "pipeline": "web Code Assessment: BuiltinRuleScanner + CodeScanService + triage",
+  "root_path_emitted": false,
+  "schema_version": 1,
+  "score_effect": {
+    "low_confidence_worth_fixing_share": 0.7941,
+    "low_or_possible_confidence_worth_fixing_count_weight": 27.0,
+    "probably_low_risk_score_factor": 0.0,
+    "score_factors_by_bucket": {
+      "probably_low_risk:0": 102,
+      "verify_before_changing:0.5": 47,
+      "worth_fixing:1": 34
+    },
+    "worth_fixing_count_weight": 34.0
+  },
+  "secrets": {
+    "findings_by_synthetic_safe_class": {
+      "other_or_unclassified": 2,
+      "placeholder": 23,
+      "public_client_key": 1
+    },
+    "secret_finding_count": 26
+  }
+}
