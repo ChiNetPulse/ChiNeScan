@@ -532,6 +532,29 @@ def test_report_keeps_each_grouped_problem_and_renders_low_risk_locations() -> N
     assert "Apply a context-appropriate change" not in markdown
 
 
+def test_low_risk_report_count_includes_findings_grouped_across_files() -> None:
+    findings = [
+        {
+            "rule_id": "SUPABASE-POLICY-SERVICE-ROLE-INFO",
+            "title": "Informational service role policy note",
+            "description": "Policy metadata is present.",
+            "severity": "info",
+            "confidence": "informational",
+            "verdict": "lead",
+            "location": f"supabase/migrations/policy-{index}.sql:{index}",
+            "line_numbers": [index],
+        }
+        for index in range(1, 4)
+    ]
+
+    report = build_assessment_report(findings)
+
+    assert len(report["no_action_needed"]) == 1
+    item = report["no_action_needed"][0]
+    assert item["count"] == 3
+    assert len(item["locations"]) == 3
+
+
 def test_every_builtin_rule_has_rule_specific_fix_and_verification_text() -> None:
     from chinescan.core.triage import RULE_TRIAGE_INVENTORY
 

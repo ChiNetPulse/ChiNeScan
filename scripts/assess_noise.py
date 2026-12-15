@@ -297,6 +297,12 @@ def measure_tree(root: Path) -> dict[str, Any]:
         len(report.get(section) or [])
         for section in ("fix_list", "check_before_changing", "no_action_needed")
     )
+    low_risk_items = list(report.get("no_action_needed") or [])
+    low_risk_reason_groups = {
+        (str(item.get("rule_id") or "UNKNOWN"), str(item.get("reason") or ""))
+        for item in low_risk_items
+    }
+    low_risk_report_count = sum(int(item.get("count", 1) or 1) for item in low_risk_items)
     message_groups = [
         {"scanner": scanner, "rule_id": rule, "findings": count, "duplicates": count - 1}
         for (scanner, rule), count in sorted(same_message_by_rule.items())
@@ -368,6 +374,10 @@ def measure_tree(root: Path) -> dict[str, Any]:
             "same_scanner_rule_message_groups": message_groups,
             "message_group_duplicate_count": sum(item["duplicates"] for item in message_groups),
             "report_items_after_grouping": report_item_count,
+            "low_risk_rows_before_reason_grouping": len(low_risk_items),
+            "low_risk_rule_reason_groups_before_grouping": len(low_risk_reason_groups),
+            "low_risk_findings_counted_in_report": low_risk_report_count,
+            "low_risk_findings_in_triage": bucket.get("probably_low_risk", 0),
             "within_report_root_cause_collapses": max(0, len(findings) - report_item_count),
             "external_cross_scanner_overlap_measured": False,
         },

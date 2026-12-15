@@ -1,6 +1,10 @@
 {
   "duplicates": {
     "external_cross_scanner_overlap_measured": false,
+    "low_risk_findings_counted_in_report": 101,
+    "low_risk_findings_in_triage": 101,
+    "low_risk_rows_before_reason_grouping": 61,
+    "low_risk_rule_reason_groups_before_grouping": 61,
     "message_group_duplicate_count": 147,
     "report_items_after_grouping": 86,
     "same_rule_repeated_lines_in_one_finding": 175,
@@ -190,7 +194,7 @@
     },
     "scanned": 394,
     "source_candidates": 394,
-    "source_lines": 119133
+    "source_lines": 119172
   },
   "findings": {
     "by_path_pattern_and_bucket": {
@@ -561,7 +565,7 @@
       "verify_before_changing": 42,
       "worth_fixing": 33
     },
-    "per_1000_source_lines": 1.4773,
+    "per_1000_source_lines": 1.4769,
     "per_scanned_file": 0.4467,
     "total": 176,
     "worth_fixing_by_path_pattern": {

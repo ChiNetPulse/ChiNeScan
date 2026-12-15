@@ -271,8 +271,11 @@ describe('workspace graph shell and module workspaces', () => {
       }],
       check_before_changing: [],
       no_action_needed: [{
-        reason: 'Informational signal only.', count: 1, rule_id: 'FIREBASE-API-KEY-INFO',
-        headline: 'Firebase client key', locations: [{ file: 'src/config.ts', line_numbers: [12] }],
+        reason: 'Informational signal only.', count: 2, rule_id: 'FIREBASE-API-KEY-INFO',
+        headline: 'Firebase client key', locations: [
+          { file: 'src/config.ts', line_numbers: [12] },
+          { file: 'src/config.ts', line_numbers: [18] },
+        ],
       }],
       not_covered: [], controls_inventory: [],
     } as const;
@@ -310,8 +313,8 @@ describe('workspace graph shell and module workspaces', () => {
     expect(screen.getByText(/generated: 3 excluded/)).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Assessment report' })).toBeInTheDocument();
     expect(screen.getByText('Use a parameterized query.')).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/No action needed \(1\)/));
-    expect(screen.getByText(/src\/config.ts:12: Informational signal only\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/No action needed \(2\)/));
+    expect(screen.getByText((_, node) => node?.tagName === 'LI' && node.textContent?.includes('2 finding(s) at src/config.ts:12; src/config.ts:18: Informational signal only.') === true)).toBeInTheDocument();
     expect(screen.getAllByText('Untrusted query reaches SQL')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Show raw findings' }));
     fireEvent.click(screen.getByRole('button', { name: findings[0].finding_id.slice(0, 12) + ' →' }));

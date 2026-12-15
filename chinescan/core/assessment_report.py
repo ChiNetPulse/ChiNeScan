@@ -114,6 +114,7 @@ def build_assessment_report(
             "verify_steps": assessment["verify_steps"],
             "effort": assessment["effort"],
             "patch_safety": assessment["patch_safety"],
+            "count": 1,
             "locations": [loc],
         }
         logical_file = group["edge_function"] or group["file"]
@@ -160,7 +161,10 @@ def build_assessment_report(
         if duplicate_problem is None:
             item["problems"].append(problem)
         elif loc not in duplicate_problem["locations"]:
+            duplicate_problem["count"] += 1
             duplicate_problem["locations"].append(loc)
+        else:
+            duplicate_problem["count"] += 1
         if item["rule_id"] != rule:
             item["also_matched"].add(rule)
         if item["rule_id"] != rule and assessment["priority_rank"] < item["priority_rank"]:
@@ -263,7 +267,7 @@ def build_assessment_report(
                         "rule_id": problem["rule_id"],
                         "headline": problem["headline"],
                         "locations": problem["locations"],
-                        "count": 1,
+                        "count": int(problem.get("count", 1) or 1),
                     }
                 )
     actionable = [
@@ -311,7 +315,8 @@ def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
     lines.extend(["", "## NO ACTION NEEDED", "", "<details><summary>Low-risk items</summary>", ""])
     for item in report.get("no_action_needed") or []:
         where = _render_locations(item.get("locations") or [])
-        lines.append(f"- **{item['headline']}** ({item['rule_id']}) — {where}: {item['reason']}")
+        count = int(item.get("count", 1) or 1)
+        lines.append(f"- **{item['headline']}** — {count} finding(s) at {where}: {item['reason']}")
     lines.extend(["", "</details>", "", "## NOT COVERED", ""])
     for item in report.get("not_covered") or []:
         lines.append(

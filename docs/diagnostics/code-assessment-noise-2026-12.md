@@ -117,7 +117,10 @@ not available from this local corpus measurement.
 ### Text quality and first-screen report
 
 The report projection has separate fix, verify, and low-risk groups, and the UI
-shows the low-risk list in a collapsed section with an aggregate count. The
+shows the low-risk list in a collapsed section with an aggregate count. Before
+the report-count fix, the repository's 101 low-risk findings were represented by
+61 grouped rows but each row had `count: 1`, so the UI and Markdown total said 61.
+After the fix, those rows preserve a summed count of 101. The
 assessment report is rendered after scan metadata and coverage in the scan detail
 view, rather than at the top of the first screen. It does not provide an
 aggregate suppressed-by-reason counter or a “show everything” switch. Markdown
@@ -163,12 +166,38 @@ These measures overlap and must not be added as independent shares.
 
 ## Before/after
 
-This commit is Phase A measurement only. No finding, triage, report, score, or UI
-behavior changed. Therefore the after baseline is identical to the before
-baseline: 176 findings, 33 worth-fixing, 42 verify-before-changing, 101 low-risk,
-1.4773 findings/1,000 lines, 51.1% report grouping collapse, corpus macro
-precision 55%, and positive-sample recall 100%. Phase C will add measured results
-for any subsequent behavior changes.
+### Phase A baseline versus first measured fix
+
+| Measure | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Total findings | 176 | 176 | 0 |
+| Worth fixing / verify / low risk | 33 / 42 / 101 | 33 / 42 / 101 | 0 |
+| Findings / 1,000 source lines | 1.4773 | 1.4769 | denominator grew by 39 harness/report lines |
+| Report items after grouping | 86 | 86 | 0 |
+| Low-risk grouped rows | 61 | 61 | 0 |
+| Low-risk findings represented in UI and Markdown count | 61 (undercounted) | 101 | +40 correctly counted |
+| Corpus macro precision / positive recall | 55% / 100% | 55% / 100% | 0 |
+| Score effect change | — | 0 | scoring logic unchanged |
+
+The first behavior change is count reconciliation only. It makes every low-risk
+finding visible in the collapsed-section total and in exports while retaining
+the existing grouped locations. No finding was added, removed, demoted, or
+re-scored. The 39-line source denominator drift comes from diagnostic and test
+code added after the first scan; the finding count and triage distribution are
+identical.
+
+## Fixes and remaining diagnosis
+
+The report now carries each grouped low-risk problem's underlying finding count,
+and the UI and Markdown show that count without repeating the internal rule ID.
+This change is justified by the measured 40-finding undercount. Corpus precision
+and recall, finding volume, and score inputs remain unchanged. Further scanner
+or triage behavior tuning is not included in this first measured fix: the 55%
+corpus precision is based on small synthetic controls whose comments claim
+mitigations that the static scanner cannot prove. Tuning those broad predicates
+without a larger, independently labelled corpus risks hiding real issues. The
+owner should provide safe aggregate measurements from representative repositories
+before any additional suppression or severity change is made.
 
 ## Owner run
 
