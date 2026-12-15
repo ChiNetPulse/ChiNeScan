@@ -1,0 +1,391 @@
+{
+  "schema_version": 1,
+  "batch": "B5 batch 3",
+  "fixed_baseline_commit": "e8534656a09285432a0c89423fdf2de4e538b77b",
+  "overlay_head_before_commit": "1770a45b",
+  "old_single_run_reference_seconds": 24.14,
+  "gate": {
+    "method": "5 interleaved warm repository scans per variant; unchanged +20 percent rule applied to baseline median",
+    "baseline_median_seconds": 28.226,
+    "overlay_median_seconds": 28.978,
+    "limit_seconds": 33.871,
+    "overlay_percent_vs_baseline": 2.664,
+    "passes": true,
+    "runs": [
+      {
+        "run": 1,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:29:13.033Z",
+        "end_utc": "2026-12-15T22:29:41.264Z",
+        "seconds": 28.226,
+        "exit_code": 0
+      },
+      {
+        "run": 2,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:30:09.302Z",
+        "end_utc": "2026-12-15T22:30:38.093Z",
+        "seconds": 28.791,
+        "exit_code": 0
+      },
+      {
+        "run": 3,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:31:13.245Z",
+        "end_utc": "2026-12-15T22:31:45.999Z",
+        "seconds": 32.754,
+        "exit_code": 0
+      },
+      {
+        "run": 4,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:32:15.416Z",
+        "end_utc": "2026-12-15T22:32:43.263Z",
+        "seconds": 27.847,
+        "exit_code": 0
+      },
+      {
+        "run": 5,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:33:12.242Z",
+        "end_utc": "2026-12-15T22:33:39.969Z",
+        "seconds": 27.727,
+        "exit_code": 0
+      },
+      {
+        "run": 1,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:29:41.283Z",
+        "end_utc": "2026-12-15T22:30:09.299Z",
+        "seconds": 28.017,
+        "exit_code": 0
+      },
+      {
+        "run": 2,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:30:38.093Z",
+        "end_utc": "2026-12-15T22:31:13.245Z",
+        "seconds": 35.152,
+        "exit_code": 0
+      },
+      {
+        "run": 3,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:31:45.999Z",
+        "end_utc": "2026-12-15T22:32:15.416Z",
+        "seconds": 29.416,
+        "exit_code": 0
+      },
+      {
+        "run": 4,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:32:43.263Z",
+        "end_utc": "2026-12-15T22:33:12.242Z",
+        "seconds": 28.978,
+        "exit_code": 0
+      },
+      {
+        "run": 5,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:33:39.969Z",
+        "end_utc": "2026-12-15T22:34:07.817Z",
+        "seconds": 27.847,
+        "exit_code": 0
+      }
+    ]
+  },
+  "superseded_pre_final_series": {
+    "reason": "A follow-up kept global csrfProtection=false checks detectable; final timing series above uses the corrected context logic.",
+    "baseline_median_seconds": 28.176,
+    "overlay_median_seconds": 27.202,
+    "runs": [
+      {
+        "run": 1,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:09:21.970Z",
+        "end_utc": "2026-12-15T22:10:03.734Z",
+        "seconds": 41.758,
+        "exit_code": 0
+      },
+      {
+        "run": 2,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:10:38.945Z",
+        "end_utc": "2026-12-15T22:11:09.224Z",
+        "seconds": 30.279,
+        "exit_code": 0
+      },
+      {
+        "run": 3,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:11:35.283Z",
+        "end_utc": "2026-12-15T22:12:00.637Z",
+        "seconds": 25.354,
+        "exit_code": 0
+      },
+      {
+        "run": 4,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:12:26.105Z",
+        "end_utc": "2026-12-15T22:12:54.198Z",
+        "seconds": 28.093,
+        "exit_code": 0
+      },
+      {
+        "run": 5,
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:13:21.400Z",
+        "end_utc": "2026-12-15T22:13:49.577Z",
+        "seconds": 28.176,
+        "exit_code": 0
+      },
+      {
+        "run": 1,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:10:03.773Z",
+        "end_utc": "2026-12-15T22:10:38.943Z",
+        "seconds": 35.171,
+        "exit_code": 0
+      },
+      {
+        "run": 2,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:11:09.224Z",
+        "end_utc": "2026-12-15T22:11:35.283Z",
+        "seconds": 26.059,
+        "exit_code": 0
+      },
+      {
+        "run": 3,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:12:00.638Z",
+        "end_utc": "2026-12-15T22:12:26.105Z",
+        "seconds": 25.467,
+        "exit_code": 0
+      },
+      {
+        "run": 4,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:12:54.198Z",
+        "end_utc": "2026-12-15T22:13:21.400Z",
+        "seconds": 27.202,
+        "exit_code": 0
+      },
+      {
+        "run": 5,
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:13:49.577Z",
+        "end_utc": "2026-12-15T22:14:16.868Z",
+        "seconds": 27.291,
+        "exit_code": 0
+      }
+    ]
+  },
+  "failed_diagnostic_invocations": [
+    {
+      "start_utc": "2026-12-15T22:07:55.353Z",
+      "end_utc": "2026-12-15T22:07:55.794Z",
+      "command": "py -3.12 C:\\Users\\CipherChi\\.codex\\worktrees\\assessment-noise-baseline\\Chinescan\\scripts\\assess_noise.py C:\\Users\\CipherChi\\.codex\\worktrees\\assessment-noise-baseline\\Chinescan --json <temp-json>",
+      "exit_code": 1,
+      "error": "ModuleNotFoundError: No module named chinescan.core"
+    },
+    {
+      "start_utc": "2026-12-15T22:08:14.949Z",
+      "end_utc": "2026-12-15T22:08:15.453Z",
+      "command": "py -3.12 scripts\\assess_noise.py . --json <temp-json> (from parent working directory)",
+      "exit_code": 1,
+      "error": "ModuleNotFoundError: No module named chinescan.core"
+    }
+  ],
+  "resolution": "Use py -3.12 -m scripts.assess_noise from inside the selected worktree. All final runtime and scan invocations completed with exit code 0.",
+  "repository_scan": {
+    "final_direct_scans": [
+      {
+        "variant": "baseline",
+        "start_utc": "2026-12-15T22:37:59.521Z",
+        "end_utc": "2026-12-15T22:38:28.139Z",
+        "seconds": 28.614,
+        "exit_code": 0
+      },
+      {
+        "variant": "overlay",
+        "start_utc": "2026-12-15T22:38:28.159Z",
+        "end_utc": "2026-12-15T22:39:00.527Z",
+        "seconds": 32.369,
+        "exit_code": 0
+      }
+    ],
+    "baseline": {
+      "files": 506,
+      "source_lines": 136565,
+      "findings": 178,
+      "by_severity": {
+        "high": 18,
+        "info": 108,
+        "low": 10,
+        "medium": 42
+      },
+      "by_triage_bucket": {
+        "probably_low_risk": 102,
+        "verify_before_changing": 42,
+        "worth_fixing": 34
+      }
+    },
+    "overlay": {
+      "files": 506,
+      "source_lines": 136975,
+      "findings": 177,
+      "by_severity": {
+        "high": 18,
+        "info": 109,
+        "low": 10,
+        "medium": 40
+      },
+      "by_triage_bucket": {
+        "probably_low_risk": 103,
+        "verify_before_changing": 41,
+        "worth_fixing": 33
+      }
+    }
+  },
+  "in_process": {
+    "start_utc": "2026-12-15T22:35:28.841Z",
+    "end_utc": "2026-12-15T22:35:56.092Z",
+    "wall_seconds": 27.25,
+    "exit_code": 0,
+    "files_analyzed": 506,
+    "comment_mask_calls": 1421,
+    "comment_mask_seconds": 10.027685,
+    "total_rule_analysis_seconds": 12.434614,
+    "rule_analysis_seconds": {
+      "API-AUTH-MISSING": 0.002064,
+      "ASYNC-ROUTE-ERROR": 0.06802,
+      "CLIENT-COMPONENT-SECRET": 0.065906,
+      "COOKIE-FLAGS": 0.322495,
+      "CORS-WILDCARD-CREDENTIALS": 0.425501,
+      "CSRF-DISABLED": 0.214436,
+      "DYNAMIC-EVAL": 0.462421,
+      "EMPTY-CATCH": 2.65347,
+      "HARDCODED-CREDENTIAL": 0.302374,
+      "IDOR-RESOURCE-ID": 0.188956,
+      "JWT-ALG-NONE": 0.071562,
+      "JWT-NO-EXPIRY": 0.073477,
+      "LOGIN-NO-RATE-LIMIT": 0.379884,
+      "MISSING-SECURITY-HEADERS": 0.015407,
+      "NEXT-PUBLIC-SECRET": 0.074923,
+      "NODE-EXEC-INTERPOLATION": 0.262309,
+      "NOSQL-OPERATOR-INJECTION": 0.016236,
+      "OPEN-REDIRECT": 0.195065,
+      "PATH-TRAVERSAL": 0.271273,
+      "PY-SHELL": 0.201891,
+      "REQUEST-NO-SCHEMA": 0.293557,
+      "SECURITY-TODO": 0.251645,
+      "SENSITIVE-CONSOLE-LOG": 0.063435,
+      "SQL-INJECTION": 3.923097,
+      "SSRF-USER-URL": 0.191534,
+      "SWALLOWED-PROMISE": 0.01173,
+      "TLS-VERIFY-DISABLED": 0.295651,
+      "UPLOAD-NO-CHECKS": 0.606142,
+      "VERBOSE-ERROR-EXPOSURE": 0.311748,
+      "XSS-DANGEROUS-HTML": 0.218405
+    }
+  },
+  "corpus": {
+    "macro_precision": 0.8099,
+    "macro_recall": 1.0,
+    "per_rule": [
+      {
+        "rule_id": "JWT-NO-EXPIRY",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "CSRF-DISABLED",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "HARDCODED-CREDENTIAL",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "NEXT-PUBLIC-SECRET",
+        "true_positive": 5,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_negative": 8,
+        "positive_samples": 5,
+        "false_positive_candidates": 8,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    ]
+  },
+  "heldout": {
+    "schema_version": 1,
+    "synthetic_only": true,
+    "split": "held_out_written_after_tuning",
+    "per_rule": [
+      {
+        "rule_id": "JWT-NO-EXPIRY",
+        "true_positive": 3,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_positive_samples": 3,
+        "false_positive_candidates": 4,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "CSRF-DISABLED",
+        "true_positive": 3,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_positive_samples": 3,
+        "false_positive_candidates": 4,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "HARDCODED-CREDENTIAL",
+        "true_positive": 3,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_positive_samples": 3,
+        "false_positive_candidates": 4,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "rule_id": "NEXT-PUBLIC-SECRET",
+        "true_positive": 3,
+        "false_positive": 0,
+        "false_negative": 0,
+        "true_positive_samples": 3,
+        "false_positive_candidates": 4,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    ]
+  },
+  "synthetic_only": true
+}

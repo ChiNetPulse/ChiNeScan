@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "rules": [
+    {
+      "rule_id": "JWT-NO-EXPIRY",
+      "extension": ".ts",
+      "positive_samples": [
+        "const signed = jwt.sign(accountClaims, signingKey);",
+        "return jwt.sign(sessionClaims, privateKey);",
+        "const bearer = jwt.sign(identity, key);"
+      ],
+      "negative_samples": [
+        "const jwtExample = jwt.sign(examplePayload, fixtureKey);",
+        "const demoToken = jwt.sign(sampleClaims, dummyKey);",
+        "const testToken = jwt.sign(testClaims, ephemeralKey);",
+        "return jwt.sign(payload, key, { expiresIn: \"5m\" });"
+      ]
+    },
+    {
+      "rule_id": "CSRF-DISABLED",
+      "extension": ".ts",
+      "positive_samples": [
+        "csrfProtection = false; router.patch('/profile', saveProfile);",
+        "csrf.enabled = false; app.post('/billing/change', updateBilling);",
+        "xsrfProtection = disabled; router.delete('/account/item', deleteItem);"
+      ],
+      "negative_samples": [
+        "csrfProtection = false; verifyWebhookSignature(request);",
+        "csrfProtection = false; validateHmacWebhook(request);",
+        "csrfProtection = false; checkWebhookHmac(request);",
+        "csrfProtection = true; app.post(\"/account\", updateAccount);"
+      ]
+    },
+    {
+      "rule_id": "HARDCODED-CREDENTIAL",
+      "extension": ".ts",
+      "positive_samples": [
+        "const API_KEY = 'synthetic_live_key_74Kp2Q';",
+        "PASSWORD = 'Synthetic-Only-Password-82!';",
+        "private_key = 'SYNTHETIC_PRIVATE_KEY_6da90';"
+      ],
+      "negative_samples": [
+        "API_KEY = 'YOUR_PROVIDER_API_KEY';",
+        "password = 'changeme';",
+        "secret = 'xxxxxx';",
+        "token = process.env.APP_TOKEN;"
+      ]
+    },
+    {
+      "rule_id": "NEXT-PUBLIC-SECRET",
+      "extension": ".ts",
+      "positive_samples": [
+        "const key = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;",
+        "const token = process.env.NEXT_PUBLIC_ADMIN_ACCESS_TOKEN;",
+        "const secret = process.env.NEXT_PUBLIC_SIGNING_SECRET;"
+      ],
+      "negative_samples": [
+        "const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;",
+        "const browserKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;",
+        "const publishable = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;",
+        "const maps = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY;"
+      ]
+    }
+  ]
+}

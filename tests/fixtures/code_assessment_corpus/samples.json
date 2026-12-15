@@ -285,16 +285,16 @@
       "positive": "csrfProtection = false; // account mutation route",
       "negative": "csrfProtection = false; // signed webhook endpoint verifies an independent HMAC",
       "positive_samples": [
-        "csrfProtection = false; // account mutation route // synthetic variant 1",
-        "csrfProtection = false; // account mutation route // synthetic variant 2",
-        "csrfProtection = false; // account mutation route // synthetic variant 3",
-        "csrfProtection = false; // account mutation route // synthetic variant 4",
-        "csrfProtection = false; // account mutation route // synthetic variant 5"
+        "csrfProtection = false; app.post('/account/update1', updateAccount);",
+        "csrfProtection = false; app.post('/account/update2', updateAccount);",
+        "csrfProtection = false; app.post('/account/update3', updateAccount);",
+        "csrfProtection = false; app.post('/account/update4', updateAccount);",
+        "csrfProtection = false; app.post('/account/update5', updateAccount);"
       ],
       "negative_samples": [
-        "csrfProtection = false; // signed webhook endpoint verifies an independent HMAC",
-        "csrfProtection = false; // signed webhook endpoint verifies an independent HMAC",
-        "csrfProtection = false; // signed webhook endpoint verifies an independent HMAC",
+        "csrfProtection = false; verifyWebhookHmac(request);",
+        "csrfProtection = false; verifyWebhookHmac(request);",
+        "csrfProtection = false; verifyWebhookHmac(request);",
         "csrfProtection = true;",
         "csrfProtection = true;",
         "csrfProtection = true;",

@@ -2428,7 +2428,64 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             for match in rule.pattern.finditer(analysis_text):
                 call = match.group(0)
                 if not re.search(r"expiresIn|expires_in|exp\s*:", call, re.I):
+                    source_line = _source_line(text, _line_number(text, match.start()))
+                    if re.search(
+                        r"\b[A-Za-z0-9_$]*(?:test|example|demo)[A-Za-z0-9_$]*\s*=\s*jwt\.sign\s*\(",
+                        source_line,
+                        re.I,
+                    ) and re.search(
+                        r"\b(?:ephemeral|dummy|fake|fixture)[A-Za-z0-9_$]*\b", call, re.I
+                    ):
+                        continue
                     hits.append((_line_number(text, match.start()), call))
+        elif rule.rule_id == "CSRF-DISABLED":
+            hits = []
+            for match in rule.pattern.finditer(analysis_text):
+                source_line = _source_line(text, _line_number(text, match.start()))
+                if re.search(
+                    r"\b(?:verify|validate|check)(?:Hmac|Signature|Webhook)\w*\s*\(",
+                    source_line,
+                    re.I,
+                ):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "HARDCODED-CREDENTIAL":
+            hits = []
+            placeholder_values = {
+                "your_api_key",
+                "your_api_key_here",
+                "your_provider_api_key",
+                "your_secret",
+                "your_secret_here",
+                "change_me",
+                "changeme",
+                "change_this",
+                "example",
+                "sample",
+                "dummy",
+                "fake",
+            }
+            for match in rule.pattern.finditer(analysis_text):
+                value = match.group(0).split("=", 1)[-1].strip().strip("'\" ")
+                normalized_value = re.sub(r"[\s-]+", "_", value).casefold()
+                if (
+                    normalized_value in placeholder_values
+                    or re.fullmatch(r"x{4,}", value, re.I)
+                    or re.fullmatch(r"<[^>]+>", value)
+                ):
+                    continue
+                hits.append((_line_number(text, match.start()), match.group(0)))
+        elif rule.rule_id == "NEXT-PUBLIC-SECRET":
+            public_client_key = re.compile(
+                r"\bNEXT_PUBLIC_(?:SUPABASE_ANON_KEY|FIREBASE_API_KEY|"
+                r"STRIPE_PUBLISHABLE_KEY|GOOGLE_MAPS_BROWSER_KEY)\b",
+                re.I,
+            )
+            hits = [
+                (_line_number(text, match.start()), match.group(0))
+                for match in rule.pattern.finditer(analysis_text)
+                if not public_client_key.fullmatch(match.group(0))
+            ]
         elif rule.rule_id in {
             "MISSING-SECURITY-HEADERS",
             "LOGIN-NO-RATE-LIMIT",

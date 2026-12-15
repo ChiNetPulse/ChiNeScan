@@ -67,8 +67,8 @@ CASES: dict[str, tuple[str, str, str]] = {
         "src/auth.js",
     ),
     "CSRF-DISABLED": (
-        "csrfProtection = false",
-        "csrfProtection = true",
+        "csrfProtection = false; router.post('/account/update', updateAccount);",
+        "csrfProtection = true; router.post('/account/update', updateAccount);",
         "src/auth.js",
     ),
     "HARDCODED-CREDENTIAL": (
@@ -197,6 +197,17 @@ def test_upload_rule_ignores_file_existence_suffix_and_reads(tmp_path: Path) -> 
     text = "if (path.is_file() && path.endsWith('.zip')) { await readFile(path); }"
     path.write_text(text, encoding="utf-8")
     assert "UPLOAD-NO-CHECKS" not in {
+        item.rule_id for item in analyze_source(root, path, text, is_test=False)
+    }
+
+
+def test_csrf_disabled_global_setting_is_still_reported(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    path = root / "src" / "security.ts"
+    path.parent.mkdir(parents=True)
+    text = "export const csrfProtection = false;"
+
+    assert "CSRF-DISABLED" in {
         item.rule_id for item in analyze_source(root, path, text, is_test=False)
     }
 

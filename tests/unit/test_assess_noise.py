@@ -39,6 +39,17 @@ _CORPUS_PRECISION_FLOORS.update(
         0.625,
     )
 )
+_CORPUS_PRECISION_FLOORS.update(
+    dict.fromkeys(
+        {
+            "JWT-NO-EXPIRY",
+            "CSRF-DISABLED",
+            "HARDCODED-CREDENTIAL",
+            "NEXT-PUBLIC-SECRET",
+        },
+        1.0,
+    )
+)
 _CORPUS_PRECISION_FLOORS.update({"API-AUTH-MISSING": 1.0})
 _CORPUS_PRECISION_FLOORS.update(
     dict.fromkeys(
@@ -124,6 +135,24 @@ def test_context_rules_pass_separate_post_tuning_heldout_corpus():
         "NOSQL-OPERATOR-INJECTION",
         "PATH-TRAVERSAL",
         "XSS-DANGEROUS-HTML",
+    }
+    for row in metrics["per_rule"]:
+        assert row["true_positive"] == 3, row["rule_id"]
+        assert row["false_negative"] == 0, row["rule_id"]
+        assert row["false_positive"] == 0, row["rule_id"]
+        assert row["precision"] >= 0.85, row["rule_id"]
+        assert row["recall"] == 1.0, row["rule_id"]
+
+
+def test_auth_and_credential_rules_pass_post_tuning_heldout_corpus():
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch3.json"
+    metrics = measure_heldout_corpus(heldout)
+
+    assert {row["rule_id"] for row in metrics["per_rule"]} == {
+        "JWT-NO-EXPIRY",
+        "CSRF-DISABLED",
+        "HARDCODED-CREDENTIAL",
+        "NEXT-PUBLIC-SECRET",
     }
     for row in metrics["per_rule"]:
         assert row["true_positive"] == 3, row["rule_id"]
