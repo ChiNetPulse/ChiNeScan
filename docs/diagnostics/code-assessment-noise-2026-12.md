@@ -215,6 +215,38 @@ large run-to-run variance seen in these measurements. The cold first run took
 SHA, corpus precision/recall was 55%/100% over 30 rules, six samples per rule.
 See the [machine-readable runtime baseline](code-assessment-runtime-baseline.json).
 
+## Subsequent measured changes (B5 through B8)
+
+These comparisons use the fixed baseline SHA above and the same 506-file tree
+shape in clean worktrees. Counts reflect scanner and triage output; report
+grouping and score-policy changes do not rewrite stored scans.
+
+| Measure | Fixed baseline | B8 overlay | Change |
+| --- | ---: | ---: | ---: |
+| Source candidates | 506 | 506 | 0 |
+| Source lines | 136,487 | 137,606 | +1,119 |
+| Findings | 178 | 177 | -1 |
+| Worth fixing / verify / low risk | 34 / 42 / 102 | 33 / 41 / 103 | -1 / -1 / +1 |
+| Findings / 1,000 source lines | 1.3042 | 1.2863 | -0.0179 |
+| Corpus precision / recall | 55% / 100% (6 samples per rule) | 100% / 100% (5 TP + 8 FP per rule) | +45 pp / unchanged |
+| B8 runtime median | — | 39.928s vs 39.195s baseline | +1.87%, within 47.034s limit |
+
+The expanded corpus is synthetic; its precision is not a claim about customer
+repositories. B5's four authorization/context rules also have separate held-out
+sets written after tuning; each retained 100% precision and recall on those
+small held-out sets. Batch-level per-rule tuning and runtime records are in the
+`code-assessment-b5-batch*-*.json` files. B1 path classification, B2 secret
+reason codes, B3 cross-scanner fixtures, B6 report layout, B7 score factors,
+and B8 audit partitions each have a result file.
+
+B8 partitions all 177 findings across worth-fixing, verify, and low-risk buckets
+(33/41/103); its audit records reason code, rule ID, path pattern, and count
+for demotions. “Show everything” retrieves original redacted finding records
+through the existing authenticated JSONL endpoint. A first working-directory
+timing attempt measured 149.004s on an overlay with an unmatched dirty file set;
+it was discarded and the five-pair clean-worktree series above was rerun. No
+cause is inferred from that discarded measurement.
+
 ## Owner run
 
 On Windows, run this one line from the repository root and paste back only the

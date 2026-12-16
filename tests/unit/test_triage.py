@@ -124,6 +124,57 @@ def test_missing_evidence_and_unreachable_paths_are_auditable_and_not_actionable
     assert "UNREACHABLE_CODE_PATH" in unreachable["reason_codes"]
 
 
+def test_assessment_partition_and_audit_preserve_every_original_finding() -> None:
+    findings = [
+        {
+            "rule_id": "SQL-INJECTION",
+            "title": "Query uses untrusted input",
+            "description": "Synthetic query reaches an SQL execution call.",
+            "severity": "high",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "src/query.py:12",
+            "line_numbers": [12],
+            "evidence": "pattern_match",
+        },
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "title": "Missing line evidence",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/legacy.ts",
+            "line_numbers": [],
+            "evidence": "pattern_match",
+        },
+        {
+            "rule_id": "EMPTY-CATCH",
+            "title": "Non-production example",
+            "severity": "high",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "tests/examples/test_demo.py:8",
+            "line_numbers": [8],
+            "evidence": "pattern_match",
+        },
+    ]
+    report = build_assessment_report(findings)
+    partition = report["triage_partition"]
+    assert partition["unfiltered_findings"] == 3
+    assert partition["partition_total"] == 3
+    assert partition["by_bucket"] == {
+        "probably_low_risk": 1,
+        "verify_before_changing": 1,
+        "worth_fixing": 1,
+    }
+    audit = report["suppression_audit"]
+    assert audit["demoted_findings"] == 2
+    assert sum(partition["by_bucket"].values()) == partition["unfiltered_findings"]
+    assert {item["reason_code"] for item in audit["by_reason_rule_path"]} >= {
+        "EVIDENCE_LINE_MISSING",
+    }
+
+
 def test_critical_concrete_finding_remains_actionable_with_visible_confidence() -> None:
     result = triage_finding(
         {
@@ -442,6 +493,19 @@ def test_assessment_report_groups_locations_and_renders_concise_sections() -> No
         },
     ]
     report = build_assessment_report(findings)
+    partition = report["triage_partition"]
+    assert partition["unfiltered_findings"] == len(findings)
+    assert partition["partition_total"] == len(findings)
+    assert sum(partition["by_bucket"].values()) == len(findings)
+    audit = report["suppression_audit"]
+    assert audit["demoted_findings"] == (
+        partition["by_bucket"].get("verify_before_changing", 0)
+        + partition["by_bucket"].get("probably_low_risk", 0)
+    )
+    assert all(
+        row["reason_code"] and row["rule_id"] and row["path_pattern"] and row["count"] > 0
+        for row in audit["by_reason_rule_path"]
+    )
     assert len(report["fix_list"]) == 2
     function_group = next(item for item in report["fix_list"] if item["edge_function"])
     overlap_group = next(item for item in report["fix_list"] if not item["edge_function"])
@@ -456,6 +520,8 @@ def test_assessment_report_groups_locations_and_renders_concise_sections() -> No
     assert markdown.count(HONEST_SCOPE_STATEMENT) == 1
     assert "sos-monitor returns internal error text to clients" in markdown
     assert "Where: supabase/functions/sos-monitor/index.ts:20" in markdown
+    assert "## Triage audit" in markdown
+    assert "Original findings: 4; partitioned findings: 4;" in markdown
 
 
 def test_assessment_report_deduplicates_same_rule_across_files_and_lints_prose() -> None:

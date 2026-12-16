@@ -102,6 +102,20 @@ export type AssessmentReport = {
     locations?: Array<{ file: string; line_numbers: number[] }>;
   }>;
   low_risk_summary?: { items: number; by_reason: Record<string, number> };
+  triage_partition?: {
+    unfiltered_findings: number;
+    partition_total: number;
+    by_bucket: Partial<Record<TriageBucket, number>>;
+  };
+  suppression_audit?: {
+    demoted_findings: number;
+    by_reason_rule_path: Array<{
+      reason_code: string;
+      rule_id: string;
+      path_pattern: string;
+      count: number;
+    }>;
+  };
   not_covered: NotCoveredItem[];
   controls_inventory: Array<{ function: string; controls: Record<string, string> }>;
 };

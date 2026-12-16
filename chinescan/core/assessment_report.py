@@ -261,6 +261,19 @@ def build_assessment_report(
     items.sort(
         key=lambda item: (item["priority_rank"], item["headline"].casefold(), item["rule_id"])
     )
+    partition_counts: Counter[str] = Counter()
+    suppression_audit: Counter[tuple[str, str, str]] = Counter()
+    for finding in findings:
+        assessment = triage_finding(finding)
+        bucket = str(assessment["bucket"])
+        partition_counts[bucket] += 1
+        if bucket == "worth_fixing":
+            continue
+        rule_id = str(finding.get("rule_id") or "UNKNOWN")
+        reason_codes = assessment.get("reason_codes") or ["TRIAGE_REVIEW"]
+        path_pattern = _audit_path_pattern(finding, reason_codes)
+        for reason_code in reason_codes:
+            suppression_audit[(str(reason_code), rule_id, path_pattern)] += 1
     low_risk: list[dict[str, Any]] = []
     low_risk_reasons: Counter[str] = Counter()
     for item in items:
@@ -299,9 +312,63 @@ def build_assessment_report(
             "items": sum(int(item.get("count", 1) or 1) for item in low_risk),
             "by_reason": dict(sorted(low_risk_reasons.items())),
         },
+        "triage_partition": {
+            "unfiltered_findings": len(findings),
+            "by_bucket": dict(sorted(partition_counts.items())),
+            "partition_total": sum(partition_counts.values()),
+        },
+        "suppression_audit": {
+            "demoted_findings": partition_counts["verify_before_changing"]
+            + partition_counts["probably_low_risk"],
+            "by_reason_rule_path": [
+                {
+                    "reason_code": reason,
+                    "rule_id": rule,
+                    "path_pattern": path_pattern,
+                    "count": count,
+                }
+                for (reason, rule, path_pattern), count in sorted(suppression_audit.items())
+            ],
+        },
         "not_covered": list(not_covered),
         "controls_inventory": list(controls_inventory),
     }
+
+
+def _audit_path_pattern(finding: Mapping[str, Any], reason_codes: Sequence[str]) -> str:
+    for tag in finding.get("tags") or []:
+        if isinstance(tag, str) and tag.startswith("path-class:"):
+            return tag.partition(":")[2].casefold() or "other"
+    for reason in reason_codes:
+        if reason.startswith("NON_PRODUCTION_PATH_"):
+            return reason.removeprefix("NON_PRODUCTION_PATH_").casefold()
+        if reason.startswith("NON_PRODUCTION_SOURCE_"):
+            return reason.removeprefix("NON_PRODUCTION_SOURCE_").casefold()
+    path = str(finding.get("location") or "").replace("\\", "/").casefold()
+    parts = path.split("/")
+    known = {
+        "test",
+        "tests",
+        "fixture",
+        "fixtures",
+        "example",
+        "examples",
+        "docs",
+        "doc",
+        "vendor",
+        "third_party",
+        "node_modules",
+        "dist",
+        "build",
+        "coverage",
+        "generated",
+        "snapshot",
+        "snapshots",
+        "i18n",
+        "locale",
+        "locales",
+    }
+    return next((part for part in parts if part in known), "other")
 
 
 def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
@@ -345,7 +412,27 @@ def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
         where = _render_locations(item.get("locations") or [])
         count = int(item.get("count", 1) or 1)
         lines.append(f"- **{item['headline']}** — {count} finding(s) at {where}: {item['reason']}")
-    lines.extend(["", "</details>", "", "## NOT COVERED", ""])
+    lines.extend(["", "</details>", ""])
+    partition = report.get("triage_partition") or {}
+    audit = report.get("suppression_audit") or {}
+    lines.extend(
+        [
+            "## Triage audit",
+            "",
+            f"Original findings: {partition.get('unfiltered_findings', 'unknown')}; "
+            f"partitioned findings: {partition.get('partition_total', 'unknown')}; "
+            f"demoted findings: {audit.get('demoted_findings', 'unknown')}.",
+            "",
+        ]
+    )
+    for item in audit.get("by_reason_rule_path") or []:
+        lines.append(
+            f"- {item.get('reason_code')} · {item.get('rule_id')} · "
+            f"{item.get('path_pattern')}: {item.get('count')} finding(s)"
+        )
+    if not audit.get("by_reason_rule_path"):
+        lines.append("No findings were demoted from the fix-first bucket.")
+    lines.extend(["", "## NOT COVERED", ""])
     for item in report.get("not_covered") or []:
         lines.append(
             f"- {item.get('title', 'Check')}: {item.get('note', 'Not assessed by this scan.')}"

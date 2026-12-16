@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "lever": "B8 triage audit and show-everything switch",
+  "fixed_runtime_baseline_commit": "e8534656a09285432a0c89423fdf2de4e538b77b",
+  "single_run_reference_seconds": 24.14,
+  "median_gate": {
+    "method": "five interleaved warm baseline/overlay runs; unchanged +20 percent rule applied to baseline median",
+    "baseline_median_seconds": 39.195,
+    "overlay_median_seconds": 39.928,
+    "limit_seconds": 47.034,
+    "overlay_percent_vs_baseline": 1.87,
+    "overlay_passes": true,
+    "runs": [
+      {"variant":"baseline","run":1,"start_utc":"2026-12-16T01:15:57.871327Z","end_utc":"2026-12-16T01:16:37.103813Z","seconds":39.220,"exit_code":0},
+      {"variant":"overlay","run":1,"start_utc":"2026-12-16T01:16:37.103813Z","end_utc":"2026-12-16T01:17:17.028275Z","seconds":39.928,"exit_code":0},
+      {"variant":"baseline","run":2,"start_utc":"2026-12-16T01:17:17.028275Z","end_utc":"2026-12-16T01:17:56.227679Z","seconds":39.195,"exit_code":0},
+      {"variant":"overlay","run":2,"start_utc":"2026-12-16T01:17:56.227679Z","end_utc":"2026-12-16T01:18:36.136009Z","seconds":39.908,"exit_code":0},
+      {"variant":"baseline","run":3,"start_utc":"2026-12-16T01:18:36.136009Z","end_utc":"2026-12-16T01:19:15.169646Z","seconds":39.034,"exit_code":0},
+      {"variant":"overlay","run":3,"start_utc":"2026-12-16T01:19:15.169646Z","end_utc":"2026-12-16T01:19:54.984870Z","seconds":39.819,"exit_code":0},
+      {"variant":"baseline","run":4,"start_utc":"2026-12-16T01:19:54.984870Z","end_utc":"2026-12-16T01:20:33.885508Z","seconds":38.897,"exit_code":0},
+      {"variant":"overlay","run":4,"start_utc":"2026-12-16T01:20:33.886509Z","end_utc":"2026-12-16T01:21:14.300997Z","seconds":40.415,"exit_code":0},
+      {"variant":"baseline","run":5,"start_utc":"2026-12-16T01:21:14.300997Z","end_utc":"2026-12-16T01:21:53.757742Z","seconds":39.456,"exit_code":0},
+      {"variant":"overlay","run":5,"start_utc":"2026-12-16T01:21:53.757742Z","end_utc":"2026-12-16T01:22:34.210766Z","seconds":40.461,"exit_code":0}
+    ]
+  },
+  "in_process": {
+    "files_analyzed": 506,
+    "comment_mask_seconds": 14.845667,
+    "rule_analysis_seconds": 18.471829,
+    "slowest_rules": {
+      "SQL-INJECTION": 5.662938,
+      "EMPTY-CATCH": 4.012422,
+      "UPLOAD-NO-CHECKS": 0.874472
+    }
+  },
+  "discarded_dirty_working_tree_attempt": {
+    "status": "excluded from gate due to mismatched file set and untracked junk in the active working tree",
+    "baseline_run_1_seconds": 39.075,
+    "overlay_run_1_seconds": 149.004,
+    "rerun": "The five-pair series above used fixed clean worktrees; no cause is inferred from the discarded timing."
+  }
+}
