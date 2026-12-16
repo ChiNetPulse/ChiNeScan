@@ -695,7 +695,7 @@ class CodeScanResult:
 
 
 def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
-    """Merge duplicate locations deterministically, retaining the strongest signal."""
+    """Merge duplicate locations and known cross-scanner root causes deterministically."""
     severity_rank = {
         Severity.INFO: 0,
         Severity.LOW: 1,
@@ -704,9 +704,19 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
         Severity.CRITICAL: 4,
     }
     confidence_rank = {"INFORMATIONAL": 0, "POSSIBLE": 1, "LIKELY": 2, "CONFIRMED": 3}
-    grouped: dict[str, list[Finding]] = {}
+    grouped: dict[tuple[str, str], list[Finding]] = {}
     for finding in findings:
-        grouped.setdefault(finding.fingerprint, []).append(finding)
+        root_cause = _known_root_cause(finding)
+        location = (finding.location or "").replace("\\", "/").casefold()
+        key = (
+            ("root-cause:" + root_cause, location)
+            if root_cause and location
+            else (
+                "fingerprint",
+                finding.fingerprint,
+            )
+        )
+        grouped.setdefault(key, []).append(finding)
 
     merged: list[Finding] = []
     for duplicates in grouped.values():
@@ -721,6 +731,20 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
         ).confidence
         scanners = ",".join(sorted({item.scanner for item in duplicates}))
         tags = sorted({tag for item in duplicates for tag in item.tags})
+        contributing_rules = sorted(
+            {rule for item in duplicates for rule in [item.rule_id, *item.contributing_rule_ids]}
+        )
+        affected_locations = sorted(
+            {
+                location
+                for item in duplicates
+                for location in [item.location, *item.affected_locations]
+                if location
+            }
+        )
+        fingerprint = canonical.fingerprint
+        if len(duplicates) > 1 and key[0].startswith("root-cause:"):
+            fingerprint = hashlib.sha256(f"{key[0]}|{key[1]}".encode()).hexdigest()
         merged.append(
             canonical.model_copy(
                 update={
@@ -728,10 +752,29 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
                     "confidence": confidence,
                     "scanner": scanners,
                     "tags": tags,
+                    "contributing_rule_ids": contributing_rules,
+                    "affected_locations": affected_locations,
+                    "fingerprint": fingerprint,
+                    "finding_id": str(uuid.uuid5(uuid.NAMESPACE_URL, fingerprint)),
                 }
             )
         )
     return sorted(merged, key=lambda item: (item.location or "", item.rule_id, item.scanner))
+
+
+def _known_root_cause(finding: Finding) -> str | None:
+    """Map scanner-specific rule names to narrowly defined shared causes."""
+    rule = finding.rule_id.casefold().replace("_", "-")
+    evidence_text = " ".join((finding.title, finding.description, *finding.tags)).casefold()
+    if finding.category.value == "SECRETS" or any(
+        marker in rule for marker in ("secret", "credential", "generic-api-key", "gitleaks")
+    ):
+        return "secret-exposure"
+    if "sql-injection" in rule or "sqli" in rule or "sql injection" in evidence_text:
+        return "sql-injection"
+    if "xss" in rule or "cross-site scripting" in evidence_text or "dangerous-html" in rule:
+        return "cross-site-scripting"
+    return None
 
 
 def _coverage_for_project(

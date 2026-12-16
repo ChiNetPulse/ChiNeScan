@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "lever": "B3 cross-scanner root-cause grouping",
+  "fixed_runtime_baseline_commit": "e8534656a09285432a0c89423fdf2de4e538b77b",
+  "historical_single_run_reference_seconds": 24.14,
+  "baseline_median_seconds": 39.407,
+  "overlay_median_seconds": 40.225,
+  "limit_seconds": 47.288,
+  "overlay_percent_vs_baseline": 2.076,
+  "passes": true,
+  "runs": [
+    {
+      "variant": "baseline",
+      "run": 1,
+      "start_utc": "2026-12-16T00:11:10.396Z",
+      "end_utc": "2026-12-16T00:11:49.462Z",
+      "seconds": 39.05,
+      "exit_code": 0
+    },
+    {
+      "variant": "overlay",
+      "run": 1,
+      "start_utc": "2026-12-16T00:11:49.501Z",
+      "end_utc": "2026-12-16T00:12:29.849Z",
+      "seconds": 40.347,
+      "exit_code": 0
+    },
+    {
+      "variant": "baseline",
+      "run": 2,
+      "start_utc": "2026-12-16T00:12:29.851Z",
+      "end_utc": "2026-12-16T00:13:09.259Z",
+      "seconds": 39.407,
+      "exit_code": 0
+    },
+    {
+      "variant": "overlay",
+      "run": 2,
+      "start_utc": "2026-12-16T00:13:09.260Z",
+      "end_utc": "2026-12-16T00:13:49.022Z",
+      "seconds": 39.762,
+      "exit_code": 0
+    },
+    {
+      "variant": "baseline",
+      "run": 3,
+      "start_utc": "2026-12-16T00:13:49.022Z",
+      "end_utc": "2026-12-16T00:14:28.616Z",
+      "seconds": 39.593,
+      "exit_code": 0
+    },
+    {
+      "variant": "overlay",
+      "run": 3,
+      "start_utc": "2026-12-16T00:14:28.616Z",
+      "end_utc": "2026-12-16T00:15:09.176Z",
+      "seconds": 40.559,
+      "exit_code": 0
+    },
+    {
+      "variant": "baseline",
+      "run": 4,
+      "start_utc": "2026-12-16T00:15:09.177Z",
+      "end_utc": "2026-12-16T00:15:48.718Z",
+      "seconds": 39.541,
+      "exit_code": 0
+    },
+    {
+      "variant": "overlay",
+      "run": 4,
+      "start_utc": "2026-12-16T00:15:48.719Z",
+      "end_utc": "2026-12-16T00:16:28.573Z",
+      "seconds": 39.854,
+      "exit_code": 0
+    },
+    {
+      "variant": "baseline",
+      "run": 5,
+      "start_utc": "2026-12-16T00:16:28.574Z",
+      "end_utc": "2026-12-16T00:17:07.746Z",
+      "seconds": 39.172,
+      "exit_code": 0
+    },
+    {
+      "variant": "overlay",
+      "run": 5,
+      "start_utc": "2026-12-16T00:17:07.747Z",
+      "end_utc": "2026-12-16T00:17:47.973Z",
+      "seconds": 40.225,
+      "exit_code": 0
+    }
+  ]
+}

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from chinescan.core.orchestration.code_scan import ScannerError
+from chinescan.core.models.common import Severity
+from chinescan.core.orchestration.code_scan import ScannerError, deduplicate_findings, make_finding
 from chinescan.scanners.external import (
     GitleaksScanner,
     NpmAuditScanner,
@@ -99,6 +100,65 @@ def test_external_adapters_normalize_json_without_evidence(tmp_path: Path, monke
     assert "must-not-leak" not in gitleaks[0].model_dump_json()
     assert trivy[0].category == "SCA"
     assert trivy[0].severity.value == "high"
+
+
+def test_synthetic_external_outputs_group_known_secret_root_cause(
+    tmp_path: Path, monkeypatch
+) -> None:
+    fixture_path = (
+        Path(__file__).parents[1]
+        / "fixtures"
+        / "code_assessment_corpus"
+        / "external-scanner-output-fixture.json"
+    )
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert fixture["synthetic_only"] is True
+    rules = tmp_path / "rules.yml"
+    rules.write_text("rules: []\n", encoding="utf-8")
+    monkeypatch.setattr(
+        SemgrepScanner,
+        "_run",
+        lambda self, target, args, accepted: fixture["semgrep"],
+    )
+    monkeypatch.setattr(
+        GitleaksScanner,
+        "_run",
+        lambda self, target, args, accepted: fixture["gitleaks"],
+    )
+    monkeypatch.setattr(
+        TrivyScanner,
+        "_run",
+        lambda self, target, args, accepted: fixture["trivy"],
+    )
+    built_in = make_finding(
+        target=tmp_path,
+        scanner="builtin",
+        rule_id="HARDCODED-SECRET-SHAPE",
+        title="Provider token shape in source",
+        severity=Severity.HIGH,
+        category="SECRETS",
+        location="src/config.js:7",
+    )
+
+    findings = [
+        *SemgrepScanner(config_path=rules).scan(tmp_path),
+        *GitleaksScanner().scan(tmp_path),
+        *TrivyScanner().scan(tmp_path),
+        built_in,
+    ]
+    grouped = deduplicate_findings(findings)
+    secret_group = next(item for item in grouped if len(item.contributing_rule_ids) > 1)
+
+    assert len(findings) == 4
+    assert len(grouped) == 2
+    assert secret_group.scanner == "builtin,gitleaks,semgrep"
+    assert secret_group.affected_locations == ["src/config.js:7"]
+    reversed_group = next(
+        item
+        for item in deduplicate_findings(list(reversed(findings)))
+        if len(item.contributing_rule_ids) > 1
+    )
+    assert secret_group.fingerprint == reversed_group.fingerprint
 
 
 def test_external_adapter_has_safe_missing_binary_error(monkeypatch, tmp_path: Path) -> None:

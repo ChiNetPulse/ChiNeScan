@@ -1,0 +1,26 @@
+{
+  "synthetic_only": true,
+  "semgrep": {
+    "results": [
+      {
+        "check_id": "javascript.express.security.audit.hardcoded-secret",
+        "path": "src/config.js",
+        "start": {"line": 7},
+        "extra": {"severity": "ERROR", "message": "synthetic fixture only"}
+      }
+    ]
+  },
+  "gitleaks": [
+    {"RuleID": "generic-api-key", "File": "src/config.js", "StartLine": 7}
+  ],
+  "trivy": {
+    "Results": [
+      {
+        "Target": "src/config.js",
+        "Secrets": [
+          {"RuleID": "generic-api-key", "Severity": "HIGH"}
+        ]
+      }
+    ]
+  }
+}
