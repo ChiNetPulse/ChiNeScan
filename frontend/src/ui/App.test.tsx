@@ -313,7 +313,8 @@ describe('workspace graph shell and module workspaces', () => {
     expect(screen.getByText(/generated: 3 excluded/)).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Assessment report' })).toBeInTheDocument();
     expect(screen.getByText('Use a parameterized query.')).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/No action needed \(2\)/));
+    fireEvent.click(screen.getByText(/Low risk and suppressed \(2 items, by reason\)/));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all reasons' }));
     expect(screen.getByText((_, node) => node?.tagName === 'LI' && node.textContent?.includes('2 finding(s) at src/config.ts:12; src/config.ts:18: Informational signal only.') === true)).toBeInTheDocument();
     expect(screen.getAllByText('Untrusted query reaches SQL')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Show raw findings' }));

@@ -494,7 +494,9 @@ def test_assessment_report_deduplicates_same_rule_across_files_and_lints_prose()
     assert len(normalized_sentences) == len(set(normalized_sentences))
     assert "requires review" not in markdown.casefold()
     assert "static first-pass evidence only" not in markdown.casefold()
-    assert "confidence" not in markdown.casefold()
+    assert "Confidence is possible" in markdown
+    assert "Problem (worth_fixing)" not in markdown
+    assert "Problem (verify_before_changing)" not in markdown
     assert "verdict" not in markdown.casefold()
 
 
@@ -589,7 +591,11 @@ def test_report_keeps_each_grouped_problem_and_renders_low_risk_locations() -> N
     assert "Submit handler returns internal error details" in markdown
     assert "Return a generic client error and log redacted diagnostics server-side." in markdown
     assert "Assert the response hides error details and logs remain redacted." in markdown
-    assert "probably_low_risk" in markdown
+    assert "Low risk and suppressed (1 items, by reason)" in markdown
+    assert "Problem (probably_low_risk)" not in markdown
+    assert "Fix these first" in markdown
+    assert "Verify before changing" in markdown
+    assert "Confidence is" in markdown
     assert "supabase/functions/submit/index.ts:40" in markdown
     assert "src/route.ts:20:20" not in markdown
     assert "(also matched: REQUEST-NO-SCHEMA)" in markdown
@@ -901,6 +907,7 @@ def test_scan_detail_includes_scope_statement_hints_and_not_covered(tmp_path) ->
     assert body["assessment_report"]["check_before_changing"]
     markdown = client.get(f"/api/scans/{scan.scan_id}/assessment-report.md", headers=headers)
     assert markdown.status_code == 200
-    assert "## FIX LIST" in markdown.text
+    assert "## Fix these first" in markdown.text
+    assert "## Verify before changing" in markdown.text
     assert markdown.text.count(HONEST_SCOPE_STATEMENT) == 1
     app.state.repository.close()

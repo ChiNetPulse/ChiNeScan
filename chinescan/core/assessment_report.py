@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -107,7 +107,9 @@ def build_assessment_report(
             "headline": assessment["headline"],
             "severity": assessment["severity"],
             "confidence": assessment["confidence"],
+            "confidence_explanation": assessment["confidence_explanation"],
             "bucket": assessment["bucket"],
+            "reason_codes": assessment["reason_codes"],
             "priority_rank": assessment["priority_rank"],
             "why_it_matters": assessment["why_it_matters"],
             "fix_steps": assessment["fix_steps"],
@@ -126,6 +128,7 @@ def build_assessment_report(
                 "headline": assessment["headline"],
                 "severity": assessment["severity"],
                 "confidence": assessment["confidence"],
+                "confidence_explanation": assessment["confidence_explanation"],
                 "bucket": assessment["bucket"],
                 "priority_rank": assessment["priority_rank"],
                 "why_it_matters": assessment["why_it_matters"],
@@ -174,6 +177,7 @@ def build_assessment_report(
                     "headline": assessment["headline"],
                     "severity": assessment["severity"],
                     "confidence": assessment["confidence"],
+                    "confidence_explanation": assessment["confidence_explanation"],
                     "bucket": assessment["bucket"],
                     "priority_rank": assessment["priority_rank"],
                     "why_it_matters": assessment["why_it_matters"],
@@ -258,16 +262,21 @@ def build_assessment_report(
         key=lambda item: (item["priority_rank"], item["headline"].casefold(), item["rule_id"])
     )
     low_risk: list[dict[str, Any]] = []
+    low_risk_reasons: Counter[str] = Counter()
     for item in items:
         for problem in item["problems"]:
             if problem["bucket"] == "probably_low_risk":
+                reason_codes = problem.get("reason_codes") or ["LOW_RISK_CONTEXT"]
+                count = int(problem.get("count", 1) or 1)
+                low_risk_reasons.update({str(code): count for code in reason_codes})
                 low_risk.append(
                     {
                         "reason": problem["why_it_matters"],
+                        "reason_codes": reason_codes,
                         "rule_id": problem["rule_id"],
                         "headline": problem["headline"],
                         "locations": problem["locations"],
-                        "count": int(problem.get("count", 1) or 1),
+                        "count": count,
                     }
                 )
     actionable = [
@@ -286,6 +295,10 @@ def build_assessment_report(
         "fix_list": actionable,
         "check_before_changing": checks,
         "no_action_needed": low_risk,
+        "low_risk_summary": {
+            "items": sum(int(item.get("count", 1) or 1) for item in low_risk),
+            "by_reason": dict(sorted(low_risk_reasons.items())),
+        },
         "not_covered": list(not_covered),
         "controls_inventory": list(controls_inventory),
     }
@@ -298,21 +311,36 @@ def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
         "",
         str(report.get("scope_statement") or HONEST_SCOPE_STATEMENT),
         "",
-        "## FIX LIST",
+        "## Fix these first",
         "",
     ]
     fixes = report.get("fix_list") or []
-    for index, item in enumerate(fixes, 1):
+    for index, item in enumerate(fixes[:10], 1):
         lines.extend(_render_item(index, item))
+    if len(fixes) > 10:
+        lines.append(f"{len(fixes) - 10} additional fix items are available in the full report.")
     if not fixes:
         lines.append("No items are currently ranked for fixing.")
-    lines.extend(["", "## CHECK BEFORE CHANGING", ""])
+    lines.extend(["", "## Verify before changing", ""])
     checks = report.get("check_before_changing") or []
     for index, item in enumerate(checks, 1):
         lines.extend(_render_item(index, item))
     if not checks:
         lines.append("No items need an intent check before changing.")
-    lines.extend(["", "## NO ACTION NEEDED", "", "<details><summary>Low-risk items</summary>", ""])
+    low_count = int((report.get("low_risk_summary") or {}).get("items", 0))
+    lines.extend(
+        [
+            "",
+            f"## Low risk and suppressed ({low_count} items, by reason)",
+            "",
+            "<details><summary>Expand low-risk and suppressed items</summary>",
+            "",
+        ]
+    )
+    for reason_code, count in (report.get("low_risk_summary") or {}).get("by_reason", {}).items():
+        lines.append(f"- {reason_code}: {count}")
+    if (report.get("low_risk_summary") or {}).get("by_reason"):
+        lines.append("")
     for item in report.get("no_action_needed") or []:
         where = _render_locations(item.get("locations") or [])
         count = int(item.get("count", 1) or 1)
@@ -343,9 +371,11 @@ def _render_item(index: int, item: Mapping[str, Any]) -> list[str]:
         verify = "; ".join(str(step) for step in problem.get("verify_steps") or [])
         lines.extend(
             [
-                f"   - Problem ({problem.get('bucket')}): {problem.get('headline')}",
+                f"   - Finding: {problem.get('headline')}",
                 f"     - Where: {where}",
                 f"     - Why it matters: {problem.get('why_it_matters')}",
+                "     - Confidence: "
+                f"{problem.get('confidence')} — {problem.get('confidence_explanation')}",
                 f"     - Fix: {fix}",
                 f"     - Verify: {verify}",
                 f"     - Effort: {problem.get('effort')}",

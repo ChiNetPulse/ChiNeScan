@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "lever": "B6 report text, confidence, and layout",
+  "repo_scans": [
+    {
+      "start_utc": "2026-12-16T00:39:36.448Z",
+      "exit_code": 0,
+      "wall_seconds": 40.377,
+      "end_utc": "2026-12-16T00:40:16.826Z",
+      "variant": "before",
+      "metrics_file": "code-assessment-b6-before.json"
+    },
+    {
+      "start_utc": "2026-12-16T00:40:16.827Z",
+      "exit_code": 0,
+      "wall_seconds": 40.074,
+      "end_utc": "2026-12-16T00:40:56.901Z",
+      "variant": "after",
+      "metrics_file": "code-assessment-b6-after.json"
+    }
+  ],
+  "repository_counts": {
+    "findings_before": 177,
+    "low_risk_before": 103,
+    "low_risk_after": 103,
+    "worth_fixing_after": 33,
+    "findings_after": 177,
+    "verify_after": 41,
+    "worth_fixing_before": 33,
+    "verify_before": 41
+  },
+  "runtime_file": "code-assessment-b6-runtime.json",
+  "in_process_timing_file": "code-assessment-b6-analysis-timing.json",
+  "validation": {
+    "frontend_focused": "18 passed",
+    "coverage_corpus": "100% precision, 100% recall synthetic corpus unchanged",
+    "frontend_typecheck": "passed",
+    "python_focused": "37 passed"
+  }
+}
