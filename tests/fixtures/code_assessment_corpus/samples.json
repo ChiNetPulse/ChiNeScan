@@ -309,58 +309,238 @@
       "negative": "API_KEY = 'YOUR_API_KEY_HERE'; // placeholder in example configuration",
       "positive_samples": [
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSAnU3ludGhldGljLVJhbmRvbS1DYW5hcnktMS1aNyc7"
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-1-Z7",
+            "';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSAnU3ludGhldGljLVJhbmRvbS1DYW5hcnktMi1aNyc7"
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-2-Z7",
+            "';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSAnU3ludGhldGljLVJhbmRvbS1DYW5hcnktMy1aNyc7"
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-3-Z7",
+            "';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSAnU3ludGhldGljLVJhbmRvbS1DYW5hcnktNC1aNyc7"
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-4-Z7",
+            "';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSAnU3ludGhldGljLVJhbmRvbS1DYW5hcnktNS1aNyc7"
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-5-Z7",
+            "';"
+          ]
         }
       ],
       "negative_samples": [
         {
-          "encoding": "base64-utf8",
-          "data": "QVBJX0tFWSA9ICdZT1VSX0FQSV9LRVlfSEVSRSc7IC8vIHBsYWNlaG9sZGVyIGluIGV4YW1wbGUgY29uZmlndXJhdGlvbg=="
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_API_",
+            "KEY_H",
+            "ERE';",
+            " // p",
+            "laceh",
+            "older",
+            " in e",
+            "xampl",
+            "e con",
+            "figur",
+            "ation"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "QVBJX0tFWSA9ICdZT1VSX0FQSV9LRVlfSEVSRSc7IC8vIHBsYWNlaG9sZGVyIGluIGV4YW1wbGUgY29uZmlndXJhdGlvbg=="
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_API_",
+            "KEY_H",
+            "ERE';",
+            " // p",
+            "laceh",
+            "older",
+            " in e",
+            "xampl",
+            "e con",
+            "figur",
+            "ation"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "QVBJX0tFWSA9ICdZT1VSX0FQSV9LRVlfSEVSRSc7IC8vIHBsYWNlaG9sZGVyIGluIGV4YW1wbGUgY29uZmlndXJhdGlvbg=="
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_API_",
+            "KEY_H",
+            "ERE';",
+            " // p",
+            "laceh",
+            "older",
+            " in e",
+            "xampl",
+            "e con",
+            "figur",
+            "ation"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSBwcm9jZXNzLmVudi5BUFBfUEFTU1dPUkQ7IC8vIGxvYWRlZCBmcm9tIHRoZSBvcGVyYXRvciBlbnZpcm9ubWVudA=="
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSBwcm9jZXNzLmVudi5BUFBfUEFTU1dPUkQ7IC8vIGxvYWRlZCBmcm9tIHRoZSBvcGVyYXRvciBlbnZpcm9ubWVudA=="
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSBwcm9jZXNzLmVudi5BUFBfUEFTU1dPUkQ7IC8vIGxvYWRlZCBmcm9tIHRoZSBvcGVyYXRvciBlbnZpcm9ubWVudA=="
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSBwcm9jZXNzLmVudi5BUFBfUEFTU1dPUkQ7IC8vIGxvYWRlZCBmcm9tIHRoZSBvcGVyYXRvciBlbnZpcm9ubWVudA=="
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSBwcm9jZXNzLmVudi5BUFBfUEFTU1dPUkQ7IC8vIGxvYWRlZCBmcm9tIHRoZSBvcGVyYXRvciBlbnZpcm9ubWVudA=="
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
         }
       ]
     },

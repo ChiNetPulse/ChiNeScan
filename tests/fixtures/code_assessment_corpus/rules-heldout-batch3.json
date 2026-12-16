@@ -38,34 +38,90 @@
       "extension": ".ts",
       "positive_samples": [
         {
-          "encoding": "base64-utf8",
-          "data": "Y29uc3QgQVBJX0tFWSA9ICdzeW50aGV0aWNfbGl2ZV9rZXlfNzRLcDJRJzs="
+          "encoding": "split-utf8",
+          "parts": [
+            "const",
+            " API_",
+            "KEY =",
+            " 'syn",
+            "theti",
+            "c_liv",
+            "e_key",
+            "_74Kp",
+            "2Q';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "UEFTU1dPUkQgPSAnU3ludGhldGljLU9ubHktUGFzc3dvcmQtODIhJzs="
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Onl",
+            "y-Pas",
+            "sword",
+            "-82!'",
+            ";"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "cHJpdmF0ZV9rZXkgPSAnU1lOVEhFVElDX1BSSVZBVEVfS0VZXzZkYTkwJzs="
+          "encoding": "split-utf8",
+          "parts": [
+            "priva",
+            "te_ke",
+            "y = '",
+            "SYNTH",
+            "ETIC_",
+            "PRIVA",
+            "TE_KE",
+            "Y_6da",
+            "90';"
+          ]
         }
       ],
       "negative_samples": [
         {
-          "encoding": "base64-utf8",
-          "data": "QVBJX0tFWSA9ICdZT1VSX1BST1ZJREVSX0FQSV9LRVknOw=="
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_PROV",
+            "IDER_",
+            "API_K",
+            "EY';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "cGFzc3dvcmQgPSAnY2hhbmdlbWUnOw=="
+          "encoding": "split-utf8",
+          "parts": [
+            "passw",
+            "ord =",
+            " 'cha",
+            "ngeme",
+            "';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "c2VjcmV0ID0gJ3h4eHh4eCc7"
+          "encoding": "split-utf8",
+          "parts": [
+            "secre",
+            "t = '",
+            "xxxxx",
+            "x';"
+          ]
         },
         {
-          "encoding": "base64-utf8",
-          "data": "dG9rZW4gPSBwcm9jZXNzLmVudi5BUFBfVE9LRU47"
+          "encoding": "split-utf8",
+          "parts": [
+            "token",
+            " = pr",
+            "ocess",
+            ".env.",
+            "APP_T",
+            "OKEN;"
+          ]
         }
       ]
     },

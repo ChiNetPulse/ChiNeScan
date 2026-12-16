@@ -9,7 +9,6 @@ rule identifiers, file extensions, and stable path-pattern categories.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import logging
 import math
@@ -65,12 +64,12 @@ _SECRET_RULES = {
 
 
 def _corpus_sample_text(sample: Any) -> str:
-    """Decode protected synthetic credential corpus samples at load time."""
-    if isinstance(sample, dict) and sample.get("encoding") == "base64-utf8":
-        encoded = sample.get("data")
-        if not isinstance(encoded, str):
-            raise ValueError("Encoded corpus sample is missing its data field.")
-        return base64.b64decode(encoded, validate=True).decode("utf-8")
+    """Join protected, short synthetic credential chunks at load time."""
+    if isinstance(sample, dict) and sample.get("encoding") == "split-utf8":
+        parts = sample.get("parts")
+        if not isinstance(parts, list) or not all(isinstance(part, str) for part in parts):
+            raise ValueError("Split corpus sample must contain string parts.")
+        return "".join(parts)
     return str(sample)
 
 

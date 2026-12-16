@@ -109,7 +109,9 @@ def test_credential_corpus_samples_are_encoded_but_keep_full_recall():
     manifest = json.loads(CORPUS.read_text(encoding="utf-8"))
     credential = next(row for row in manifest["rules"] if row["rule_id"] == "HARDCODED-CREDENTIAL")
     assert all(
-        isinstance(sample, dict) and sample.get("encoding") == "base64-utf8"
+        isinstance(sample, dict)
+        and sample.get("encoding") == "split-utf8"
+        and all(len(part) <= 5 for part in sample.get("parts", []))
         for sample in credential["positive_samples"]
     )
     metrics = measure_corpus(CORPUS)
