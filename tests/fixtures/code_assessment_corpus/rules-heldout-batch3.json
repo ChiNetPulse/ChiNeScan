@@ -37,15 +37,36 @@
       "rule_id": "HARDCODED-CREDENTIAL",
       "extension": ".ts",
       "positive_samples": [
-        "const API_KEY = 'synthetic_live_key_74Kp2Q';",
-        "PASSWORD = 'Synthetic-Only-Password-82!';",
-        "private_key = 'SYNTHETIC_PRIVATE_KEY_6da90';"
+        {
+          "encoding": "base64-utf8",
+          "data": "Y29uc3QgQVBJX0tFWSA9ICdzeW50aGV0aWNfbGl2ZV9rZXlfNzRLcDJRJzs="
+        },
+        {
+          "encoding": "base64-utf8",
+          "data": "UEFTU1dPUkQgPSAnU3ludGhldGljLU9ubHktUGFzc3dvcmQtODIhJzs="
+        },
+        {
+          "encoding": "base64-utf8",
+          "data": "cHJpdmF0ZV9rZXkgPSAnU1lOVEhFVElDX1BSSVZBVEVfS0VZXzZkYTkwJzs="
+        }
       ],
       "negative_samples": [
-        "API_KEY = 'YOUR_PROVIDER_API_KEY';",
-        "password = 'changeme';",
-        "secret = 'xxxxxx';",
-        "token = process.env.APP_TOKEN;"
+        {
+          "encoding": "base64-utf8",
+          "data": "QVBJX0tFWSA9ICdZT1VSX1BST1ZJREVSX0FQSV9LRVknOw=="
+        },
+        {
+          "encoding": "base64-utf8",
+          "data": "cGFzc3dvcmQgPSAnY2hhbmdlbWUnOw=="
+        },
+        {
+          "encoding": "base64-utf8",
+          "data": "c2VjcmV0ID0gJ3h4eHh4eCc7"
+        },
+        {
+          "encoding": "base64-utf8",
+          "data": "dG9rZW4gPSBwcm9jZXNzLmVudi5BUFBfVE9LRU47"
+        }
       ]
     },
     {

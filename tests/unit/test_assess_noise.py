@@ -105,6 +105,20 @@ def test_labelled_synthetic_corpus_reports_rule_precision_and_recall(capsys):
     assert "HARDCODED-CREDENTIAL" in capsys.readouterr().out
 
 
+def test_credential_corpus_samples_are_encoded_but_keep_full_recall():
+    manifest = json.loads(CORPUS.read_text(encoding="utf-8"))
+    credential = next(row for row in manifest["rules"] if row["rule_id"] == "HARDCODED-CREDENTIAL")
+    assert all(
+        isinstance(sample, dict) and sample.get("encoding") == "base64-utf8"
+        for sample in credential["positive_samples"]
+    )
+    metrics = measure_corpus(CORPUS)
+    result = next(row for row in metrics["per_rule"] if row["rule_id"] == "HARDCODED-CREDENTIAL")
+    assert result["true_positive"] == 5
+    assert result["false_negative"] == 0
+    assert result["recall"] == 1.0
+
+
 def test_authorization_rules_pass_separate_post_tuning_heldout_corpus(capsys):
     heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "authorization-heldout.json"
     metrics = measure_heldout_corpus(heldout)

@@ -9,6 +9,7 @@ rule identifiers, file extensions, and stable path-pattern categories.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import logging
 import math
@@ -61,6 +62,18 @@ _SECRET_RULES = {
     "CLIENT-COMPONENT-SECRET",
     "NEXT-PUBLIC-SECRET",
 }
+
+
+def _corpus_sample_text(sample: Any) -> str:
+    """Decode protected synthetic credential corpus samples at load time."""
+    if isinstance(sample, dict) and sample.get("encoding") == "base64-utf8":
+        encoded = sample.get("data")
+        if not isinstance(encoded, str):
+            raise ValueError("Encoded corpus sample is missing its data field.")
+        return base64.b64decode(encoded, validate=True).decode("utf-8")
+    return str(sample)
+
+
 _VALUE_RE = re.compile(r"(?:=|:|\()\s*['\"]([^'\"]{4,256})['\"]")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_./:-]{3,100}$")
 _PATH_PREFIXES = {
@@ -128,7 +141,9 @@ def measure_corpus(manifest_path: Path) -> dict[str, Any]:
                         relative = f"{sample_prefix}/{rule_id.lower()}-{label}-{index}{extension}"
                     path = root / relative
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(str(sample).replace("{i}", str(index)), encoding="utf-8")
+                    path.write_text(
+                        _corpus_sample_text(sample).replace("{i}", str(index)), encoding="utf-8"
+                    )
                     expected[rule_id][label].add(relative.replace("\\", "/"))
 
         profile = detect_project(root, ScanBounds())
@@ -215,7 +230,7 @@ def measure_heldout_corpus(manifest_path: Path) -> dict[str, Any]:
                         )
                     path = root / relative
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(str(source), encoding="utf-8")
+                    path.write_text(_corpus_sample_text(source), encoding="utf-8")
                     expected[rule_id][label].add(relative)
         profile = detect_project(root, ScanBounds())
         predictions: set[tuple[str, str]] = set()
