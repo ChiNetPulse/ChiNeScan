@@ -1084,7 +1084,7 @@ function AssessmentReportView({ scanId, report, onUnauthorized }: { scanId: stri
       {showEverything ? <>
         <button className="text-button" type="button" onClick={() => setShowEverything(false)}>Hide everything</button>
         <ol>{allFindings.map(({ finding, bucket }, index) => <li key={`${finding.finding_id}-${index}`}>
-          <strong>{finding.title}</strong> · {finding.rule_id} · {finding.severity} · {bucket}
+          <strong>{finding.title}</strong> · {finding.rule_id} · {finding.severity} · <span>{TRIAGE_BUCKET_LABELS[bucket as TriageBucket] ?? 'Not classified'}</span>
           {finding.location && <p className="mono">{finding.location}</p>}
         </li>)}</ol>
       </> : <button className="text-button" type="button" disabled={everythingLoading} onClick={() => void loadEverything()}>{everythingLoading ? 'Loading original findings…' : 'Show everything'}</button>}

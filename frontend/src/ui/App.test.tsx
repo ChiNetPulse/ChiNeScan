@@ -324,7 +324,7 @@ describe('workspace graph shell and module workspaces', () => {
     expect(screen.getByText('0 findings moved out of “Fix these first”. Audit counts are grouped by reason, rule, and path class.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show everything' }));
     expect(await screen.findByText('Original finding retained before triage')).toBeInTheDocument();
-    expect(screen.getByText(/verify_before_changing$/)).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Original findings' })).getByText('Verify before changing', { exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Hide everything' }));
     fireEvent.click(screen.getByText(/Low risk and suppressed \(2 items, by reason\)/));
     fireEvent.click(screen.getByRole('button', { name: 'Expand all reasons' }));
