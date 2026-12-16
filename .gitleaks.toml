@@ -40,3 +40,57 @@ regexes = [
   '''^const\ API_KEY\ =\ 'synthetic_live_key_74Kp2Q';$''',
   '''^private_key\ =\ 'SYNTHETIC_PRIVATE_KEY_6da90';$''',
 ]
+
+# Exact synthetic source literals used by Code Assessment scanner regression tests.
+# Values are allowlisted only in the specific corpus/test files; other paths and values stay scanned.
+
+[[allowlists]]
+description = "Exact synthetic Code Assessment values in samples.json"
+condition = "AND"
+paths = ['''(^|/)tests/fixtures/code_assessment_corpus/samples\.json$''']
+regexTarget = "secret"
+regexes = [
+  '''^Synthetic\-Random\-Canary\-1\-Z7$''',
+  '''^Synthetic\-Random\-Canary\-2\-Z7$''',
+  '''^Synthetic\-Random\-Canary\-3\-Z7$''',
+  '''^Synthetic\-Random\-Canary\-4\-Z7$''',
+  '''^Synthetic\-Random\-Canary\-5\-Z7$''',
+  '''^YOUR_API_KEY_HERE$''',
+]
+
+[[allowlists]]
+description = "Exact synthetic Code Assessment values in rules-heldout-batch3.json"
+condition = "AND"
+paths = ['''(^|/)tests/fixtures/code_assessment_corpus/rules\-heldout\-batch3\.json$''']
+regexTarget = "secret"
+regexes = [
+  '''^Synthetic\-Only\-Password\-82!$''',
+  '''^YOUR_PROVIDER_API_KEY$''',
+  '''^changeme$''',
+  '''^synthetic_live_key_74Kp2Q$''',
+  '''^xxxxxx$''',
+]
+
+[[allowlists]]
+description = "Exact synthetic Code Assessment values in test_code_rules_behavior.py"
+condition = "AND"
+paths = ['''(^|/)tests/unit/test_code_rules_behavior\.py$''']
+regexTarget = "secret"
+regexes = [
+  '''^00000000$''',
+  '''^Synthetic\-Only\-Provider\-Credential\-79xQ$''',
+  '''^example\-realistic\-secret$''',
+  '''^long\-hardcoded\-password$''',
+  '''^placeholder$''',
+  '''^xxxxxxxx$''',
+]
+
+[[allowlists]]
+description = "Exact synthetic Code Assessment values in test_triage.py"
+condition = "AND"
+paths = ['''(^|/)tests/unit/test_triage\.py$''']
+regexTarget = "secret"
+regexes = [
+  '''^changeme$''',
+  '''^your\-api\-token\-here$''',
+]
