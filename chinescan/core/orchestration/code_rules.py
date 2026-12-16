@@ -626,6 +626,26 @@ def _mask_literals(text: str) -> str:
     return "".join(chars)
 
 
+_JSX_SECRET_TEXT = re.compile(
+    r">([^<>{}\n]*\bprocess\.env\.[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASSWORD)[^<>{}\n]*)<",
+    re.I,
+)
+
+
+def _mask_client_secret_examples(text: str, suffix: str) -> str:
+    """Ignore quoted or rendered examples when checking executable client code."""
+    masked = _mask_literals(text)
+    if suffix.casefold() not in {".tsx", ".jsx"}:
+        return masked
+    chars = list(masked)
+    for match in _JSX_SECRET_TEXT.finditer(masked):
+        start, end = match.span(1)
+        for index in range(start, end):
+            if chars[index] not in "\r\n":
+                chars[index] = " "
+    return "".join(chars)
+
+
 def _call_end(text: str, open_paren: int) -> int:
     depth = 0
     quote = ""
@@ -2652,7 +2672,20 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
             "UPLOAD-NO-CHECKS",
             "COOKIE-FLAGS",
         }:
-            matches = list(rule.pattern.finditer(analysis_text))
+            rule_text = (
+                _mask_literals(analysis_text) if rule.rule_id == "COOKIE-FLAGS" else analysis_text
+            )
+            matches = list(rule.pattern.finditer(rule_text))
+            if rule.rule_id == "COOKIE-FLAGS":
+                matches = [
+                    match
+                    for match in matches
+                    if not re.search(
+                        r"\bfunction\s*$",
+                        analysis_text[max(0, match.start() - 32) : match.start()],
+                        re.I,
+                    )
+                ]
             if not matches:
                 continue
             if rule.rule_id == "LOGIN-NO-RATE-LIMIT":
@@ -2692,7 +2725,11 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                     continue
             if rule.rule_id == "COOKIE-FLAGS":
                 matches = [
-                    match for match in matches if not _cookie_call_has_flags(text, match.group(0))
+                    match
+                    for match in matches
+                    if not _cookie_call_has_flags(
+                        analysis_text, analysis_text[match.start() : match.end()]
+                    )
                 ]
                 if not matches:
                     continue
@@ -2707,7 +2744,9 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
 
     if "use client" in lowered:
         client_rule = next(rule for rule in RULES if rule.rule_id == "CLIENT-COMPONENT-SECRET")
-        client_hits = list(client_rule.pattern.finditer(analysis_text))
+        client_hits = list(
+            client_rule.pattern.finditer(_mask_client_secret_examples(analysis_text, path.suffix))
+        )
         if client_hits:
             matched[client_rule.rule_id] = (
                 client_rule,

@@ -140,6 +140,40 @@ def test_authorization_rules_pass_separate_post_tuning_heldout_corpus(capsys):
     assert "REQUEST-NO-SCHEMA" in capsys.readouterr().out
 
 
+def test_credential_cookie_and_jwt_rules_pass_new_post_tuning_heldout_corpus():
+    heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch7.json"
+    metrics = measure_heldout_corpus(heldout)
+
+    assert {row["rule_id"] for row in metrics["per_rule"]} == {
+        "CLIENT-COMPONENT-SECRET",
+        "COOKIE-FLAGS",
+        "JWT-ALG-NONE",
+    }
+    for row in metrics["per_rule"]:
+        assert row["true_positive_samples"] == 3, row["rule_id"]
+        assert row["false_positive_candidates"] == 4, row["rule_id"]
+        assert row["true_positive"] == 3, row["rule_id"]
+        assert row["false_positive"] == 0, row["rule_id"]
+        assert row["false_negative"] == 0, row["rule_id"]
+        assert row["precision"] >= 0.85, row["rule_id"]
+        assert row["recall"] == 1.0, row["rule_id"]
+
+
+def test_all_builtin_rules_have_post_tuning_heldout_coverage():
+    heldout_paths = sorted(
+        (ROOT / "tests" / "fixtures" / "code_assessment_corpus").glob("*-heldout*.json")
+    )
+    covered: set[str] = set()
+    for path in heldout_paths:
+        metrics = measure_heldout_corpus(path)
+        for row in metrics["per_rule"]:
+            covered.add(row["rule_id"])
+            assert row["precision"] >= 0.85, row["rule_id"]
+            assert row["recall"] == 1.0, row["rule_id"]
+
+    assert covered == {rule.rule_id for rule in RULES}
+
+
 def test_injection_rules_pass_separate_post_tuning_heldout_corpus():
     heldout = ROOT / "tests" / "fixtures" / "code_assessment_corpus" / "rules-heldout-batch1.json"
     metrics = measure_heldout_corpus(heldout)

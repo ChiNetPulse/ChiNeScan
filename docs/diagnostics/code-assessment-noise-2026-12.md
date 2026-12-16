@@ -232,12 +232,16 @@ grouping and score-policy changes do not rewrite stored scans.
 | B8 runtime median | — | 39.928s vs 39.195s baseline | +1.87%, within 47.034s limit |
 
 The expanded corpus is synthetic; its precision is not a claim about customer
-repositories. B5's four authorization/context rules also have separate held-out
-sets written after tuning; each retained 100% precision and recall on those
-small held-out sets. Batch-level per-rule tuning and runtime records are in the
-`code-assessment-b5-batch*-*.json` files. B1 path classification, B2 secret
-reason codes, B3 cross-scanner fixtures, B6 report layout, B7 score factors,
-and B8 audit partitions each have a result file.
+repositories. Every built-in rule now has post-tuning held-out coverage. The
+three additional held-out rules (`CLIENT-COMPONENT-SECRET`, `COOKIE-FLAGS`, and
+`JWT-ALG-NONE`) each retained 3/3 true positives, 0/4 false positives, 100%
+precision, and 100% recall. Combined with the earlier held-out sets, coverage
+is 30/30 rules with no lost true positives and no false positives. Their
+measured results are in `code-assessment-b5-batch7-heldout.json`; batch-level
+per-rule tuning and runtime records are in the `code-assessment-b5-batch*-*.json`
+files. B1 path classification, B2 secret reason codes, B3 cross-scanner
+fixtures, B6 report layout, B7 score factors, and B8 audit partitions each
+have a result file.
 
 B8 partitions all 177 findings across worth-fixing, verify, and low-risk buckets
 (33/41/103); its audit records reason code, rule ID, path pattern, and count

@@ -1,0 +1,37 @@
+{
+  "per_rule": [
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "CLIENT-COMPONENT-SECRET",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "COOKIE-FLAGS",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "JWT-ALG-NONE",
+      "true_positive": 3,
+      "true_positive_samples": 3
+    }
+  ],
+  "schema_version": 1,
+  "split": "held_out_written_after_tuning",
+  "synthetic_only": true
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "rules": [
+    {
+      "rule_id": "CLIENT-COMPONENT-SECRET",
+      "extension": ".tsx",
+      "positive_samples": [
+        "'use client'; export function Panel() { return process.env.APP_SECRET; }",
+        "'use client'; const token = process.env.INTERNAL_TOKEN; export default token;",
+        "'use client'; const key = process.env.PRIVATE_KEY; export default key;"
+      ],
+      "negative_samples": [
+        "'use client'; const example = \"process.env.APP_SECRET\";",
+        "'use client'; const rendered = <code>process.env.PRIVATE_KEY</code>;",
+        "const serverValue = process.env.APP_SECRET; export function Panel() { return serverValue; }",
+        "'use client'; const token = useSessionToken(); export default token;"
+      ]
+    },
+    {
+      "rule_id": "COOKIE-FLAGS",
+      "extension": ".ts",
+      "positive_samples": [
+        "res.cookie('sid', sessionId);",
+        "cookies.set('auth_session', session);",
+        "setCookie('refresh_token', refreshToken);"
+      ],
+      "negative_samples": [
+        "res.cookie('prefs', theme, { httpOnly: true, secure: true, sameSite: 'lax' });",
+        "const safeOptions = { httpOnly: true, secure: true, sameSite: 'strict' }; res.cookie('session', token, safeOptions);",
+        "const example = \"res.cookie('session', token)\";",
+        "function setCookie(name: string, value: string) { return mockCookieStore(name, value); }"
+      ]
+    },
+    {
+      "rule_id": "JWT-ALG-NONE",
+      "extension": ".ts",
+      "positive_samples": [
+        "verifyToken(token, key, { algorithm: 'none' });",
+        "const claims = jwtVerify(rawToken, key, { algorithm: \"none\" });",
+        "return verifyJwt(compactToken, key, { algorithms: 'none' });"
+      ],
+      "negative_samples": [
+        "verifyToken(token, key, { algorithms: ['RS256'] });",
+        "const algorithm = header.alg; if (algorithm === 'none') throw new Error('Reject unsigned token');",
+        "const checked = await verifier.verify(token, { algorithms: ['ES256'] });",
+        "// Documentation example: algorithm: 'none' must be rejected by the verifier.\nverifyToken(token, key, { algorithms: ['HS256'] });"
+      ]
+    }
+  ]
+}
