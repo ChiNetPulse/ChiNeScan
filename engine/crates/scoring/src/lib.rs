@@ -103,7 +103,20 @@ pub fn score(input: ModuleInput) -> ScoreResult {
             total
         )
     };
-    ScoreResult { module: input.module, inputs: explicit_inputs, score, checks_completed: input.checks_completed, checks_total: total, checks_not_assessed: not_assessed, coverage_fraction: coverage, coverage_penalty, finding_penalty, findings: breakdown, formula: SCORE_FORMULA.into(), why_this_score: why }
+    ScoreResult {
+        module: input.module,
+        inputs: explicit_inputs,
+        score,
+        checks_completed: input.checks_completed,
+        checks_total: total,
+        checks_not_assessed: not_assessed,
+        coverage_fraction: coverage,
+        coverage_penalty,
+        finding_penalty,
+        findings: breakdown,
+        formula: SCORE_FORMULA.into(),
+        why_this_score: why,
+    }
 }
 
 pub fn score_json(request: &str) -> Result<String, serde_json::Error> {
