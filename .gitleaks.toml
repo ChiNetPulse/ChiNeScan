@@ -21,3 +21,22 @@ regexes = ['''^example-fixture-password$''']
 [[allowlists]]
 description = "Test-only self-signed private key fixture for local SSL analyzer loopback tests"
 paths = ['''(^|/)tests/fixtures/ssl_test_key\.pem$''']
+
+# Exact synthetic credential-shaped Code Assessment corpus samples; the
+# source analyzer tests these values at runtime. This does not exclude the
+# fixture paths, and any other credential value remains subject to Gitleaks.
+[[allowlists]]
+description = "Exact synthetic credential-shaped corpus samples"
+condition = "AND"
+paths = ['''(^|/)(\.gitleaks\.toml|tests/fixtures/code_assessment_corpus/(samples\.json|rules-heldout-batch3\.json))$''']
+regexTarget = "secret"
+regexes = [
+  '''^PASSWORD\ =\ 'Synthetic\-Only\-Password\-82!';$''',
+  '''^PASSWORD\ =\ 'Synthetic\-Random\-Canary\-1\-Z7';$''',
+  '''^PASSWORD\ =\ 'Synthetic\-Random\-Canary\-2\-Z7';$''',
+  '''^PASSWORD\ =\ 'Synthetic\-Random\-Canary\-3\-Z7';$''',
+  '''^PASSWORD\ =\ 'Synthetic\-Random\-Canary\-4\-Z7';$''',
+  '''^PASSWORD\ =\ 'Synthetic\-Random\-Canary\-5\-Z7';$''',
+  '''^const\ API_KEY\ =\ 'synthetic_live_key_74Kp2Q';$''',
+  '''^private_key\ =\ 'SYNTHETIC_PRIVATE_KEY_6da90';$''',
+]
