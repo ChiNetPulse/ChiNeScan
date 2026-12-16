@@ -2621,6 +2621,8 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 "sample",
                 "dummy",
                 "fake",
+                "placeholder",
+                "test",
             }
             for match in rule.pattern.finditer(analysis_text):
                 value = match.group(0).split("=", 1)[-1].strip().strip("'\" ")
@@ -2628,6 +2630,7 @@ def analyze_source(root: Path, path: Path, text: str, *, is_test: bool) -> list[
                 if (
                     normalized_value in placeholder_values
                     or re.fullmatch(r"x{4,}", value, re.I)
+                    or re.fullmatch(r"0{8,}", value)
                     or re.fullmatch(r"<[^>]+>", value)
                 ):
                     continue

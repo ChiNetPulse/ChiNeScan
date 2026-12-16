@@ -170,6 +170,7 @@ def test_critical_concrete_finding_remains_actionable_with_visible_confidence() 
             }
         )
         assert placeholder["bucket"] == "probably_low_risk", excerpt
+        assert "SECRET_PLACEHOLDER" in placeholder["reason_codes"]
 
 
 def test_triage_verify_before_changing_and_patch_safety() -> None:
@@ -249,6 +250,7 @@ def test_triage_verify_before_changing_and_patch_safety() -> None:
         }
     )
     assert anon_key["bucket"] == "verify_before_changing"
+    assert "PUBLIC_CLIENT_KEY_VERIFY_SCOPE" in anon_key["reason_codes"]
 
     cors = triage_finding(
         {

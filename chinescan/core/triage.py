@@ -68,6 +68,12 @@ _PLACEHOLDER_PATTERNS = (
     re.compile(r"\byour[-_][a-z0-9_-]*[-_]here\b", re.IGNORECASE),
     re.compile(r"\b(?:sk|pk)_test_[0-9a-zA-Z]{8,}\b"),
 )
+_SECRET_PLACEHOLDER_ASSIGNMENT_RE = re.compile(
+    r"\b(?:api[_-]?key|password|passwd|secret|token|credential|private[_-]?key)\b"
+    r"\s*[:=]\s*['\"]?(?:placeholder|sample|example|dummy|fake|test|x{4,}|0{8,})"
+    r"(?:[_-](?:here|value|key|token|secret))?\b",
+    re.IGNORECASE,
+)
 
 _REMEDIATION_PLACEHOLDER_RE = re.compile(
     r"(example\.(?:com|org|net|test|invalid)|\.invalid\b|your\.[a-z0-9_.-]+|"
@@ -325,6 +331,10 @@ def _has_placeholder_evidence(*texts: str) -> bool:
     return any(pattern.search(combined) for pattern in _PLACEHOLDER_PATTERNS)
 
 
+def _has_secret_placeholder_evidence(*texts: str) -> bool:
+    return any(_SECRET_PLACEHOLDER_ASSIGNMENT_RE.search(text) for text in texts if text)
+
+
 def _assessment_text(value: str, fallback: str) -> str:
     cleaned = re.sub(r"\s+", " ", _ASSESSMENT_FILLER_RE.sub(" ", value)).strip()
     cleaned = re.sub(r"\bconfidence\b", "support", cleaned, flags=re.I)
@@ -556,7 +566,10 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
         ),
         None,
     )
-    is_placeholder = _has_placeholder_evidence(code_excerpt, title, description)
+    is_placeholder = _has_placeholder_evidence(code_excerpt, title, description) or (
+        rule_id in _SECRET_RULES
+        and _has_secret_placeholder_evidence(code_excerpt, title, description)
+    )
     is_public_key = _is_public_client_key(rule_id, title, description, code_excerpt)
     is_real_secret = rule_id in _SECRET_RULES and not is_placeholder and not is_public_key
     unresolved_notes = _unresolved_explanation_notes(finding)
@@ -589,6 +602,17 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
     if is_real_secret:
         reasons.append("A non-placeholder secret match remains actionable regardless of its path.")
         reason_codes.append("SECRET_PATH_OVERRIDE")
+        reason_codes.append(
+            "PROVIDER_CREDENTIAL_FORMAT"
+            if rule_id == "HARDCODED-SECRET-SHAPE"
+            else "NONPUBLIC_SECRET_CANDIDATE"
+        )
+    elif is_placeholder:
+        reason_codes.append(
+            "SECRET_PLACEHOLDER" if rule_id in _SECRET_RULES else "PLACEHOLDER_CONTEXT"
+        )
+    elif is_public_key:
+        reason_codes.append("PUBLIC_CLIENT_KEY_VERIFY_SCOPE")
     elif non_prod_segment:
         reason_codes.append(f"NON_PRODUCTION_PATH_{non_prod_segment.upper().replace('-', '_')}")
     if source_path_class:

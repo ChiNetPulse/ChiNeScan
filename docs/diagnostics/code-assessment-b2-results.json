@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "lever": "B2 secret classification reason codes",
+  "repo_scans": [
+    {
+      "end_utc": "2026-12-15T23:59:14.848Z",
+      "metrics_file": "code-assessment-b2-before.json",
+      "wall_seconds": 30.613,
+      "start_utc": "2026-12-15T23:58:44.220Z",
+      "variant": "before",
+      "exit_code": 0
+    },
+    {
+      "end_utc": "2026-12-15T23:59:41.030Z",
+      "metrics_file": "code-assessment-b2-after.json",
+      "wall_seconds": 26.158,
+      "start_utc": "2026-12-15T23:59:14.872Z",
+      "variant": "after",
+      "exit_code": 0
+    }
+  ],
+  "corpus": {
+    "samples_per_rule": 13,
+    "rules": 30,
+    "command": "py -3.12 -m scripts.assess_noise --corpus tests/fixtures/code_assessment_corpus/samples.json --json b2-corpus-metrics.json --by-rule",
+    "synthetic_only": true,
+    "macro_precision": 1.0,
+    "macro_recall": 1.0
+  },
+  "discarded_attempt": {
+    "result": "Assessment metrics unavailable (PermissionError).",
+    "reason": "The --corpus argument must name samples.json, not its containing directory; rerun with the manifest path completed successfully.",
+    "command": "py -3.12 -m scripts.assess_noise --corpus tests/fixtures/code_assessment_corpus --json b2-corpus-metrics.json --by-rule"
+  },
+  "behavior": {
+    "findings_after": 177,
+    "low_risk_before": 103,
+    "verify_before": 41,
+    "worth_fixing_before": 33,
+    "worth_fixing_after": 33,
+    "triage_bucket_delta": 0,
+    "verify_after": 41,
+    "low_risk_after": 103,
+    "findings_before": 177,
+    "finding_delta": 0
+  },
+  "runtime_file": "code-assessment-b2-runtime.json",
+  "in_process_timing_file": "code-assessment-b2-analysis-timing.json",
+  "precision_recall_corpus_file": "code-assessment-b2-corpus.json"
+}

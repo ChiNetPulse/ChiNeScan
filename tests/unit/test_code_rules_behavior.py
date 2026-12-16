@@ -253,6 +253,17 @@ def test_real_credential_in_generated_source_stays_actionable(tmp_path: Path) ->
     triage = triage_finding(credential.model_dump(mode="json"))
     assert triage["bucket"] == "worth_fixing"
     assert "SECRET_PATH_OVERRIDE" in triage["reason_codes"]
+    assert "NONPUBLIC_SECRET_CANDIDATE" in triage["reason_codes"]
+
+
+def test_common_secret_placeholders_are_not_reported_as_credentials(tmp_path: Path) -> None:
+    path = tmp_path / "src" / "settings.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "PASSWORD = 'placeholder'\nTOKEN = 'xxxxxxxx'\nAPI_KEY = '00000000'\n"
+
+    findings = analyze_source(tmp_path, path, text, is_test=False)
+
+    assert "HARDCODED-CREDENTIAL" not in {item.rule_id for item in findings}
 
 
 def test_csrf_disabled_global_setting_is_still_reported(tmp_path: Path) -> None:
