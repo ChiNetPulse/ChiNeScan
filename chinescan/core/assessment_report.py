@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -107,13 +107,16 @@ def build_assessment_report(
             "headline": assessment["headline"],
             "severity": assessment["severity"],
             "confidence": assessment["confidence"],
+            "confidence_explanation": assessment["confidence_explanation"],
             "bucket": assessment["bucket"],
+            "reason_codes": assessment["reason_codes"],
             "priority_rank": assessment["priority_rank"],
             "why_it_matters": assessment["why_it_matters"],
             "fix_steps": assessment["fix_steps"],
             "verify_steps": assessment["verify_steps"],
             "effort": assessment["effort"],
             "patch_safety": assessment["patch_safety"],
+            "count": 1,
             "locations": [loc],
         }
         logical_file = group["edge_function"] or group["file"]
@@ -125,6 +128,7 @@ def build_assessment_report(
                 "headline": assessment["headline"],
                 "severity": assessment["severity"],
                 "confidence": assessment["confidence"],
+                "confidence_explanation": assessment["confidence_explanation"],
                 "bucket": assessment["bucket"],
                 "priority_rank": assessment["priority_rank"],
                 "why_it_matters": assessment["why_it_matters"],
@@ -160,7 +164,10 @@ def build_assessment_report(
         if duplicate_problem is None:
             item["problems"].append(problem)
         elif loc not in duplicate_problem["locations"]:
+            duplicate_problem["count"] += 1
             duplicate_problem["locations"].append(loc)
+        else:
+            duplicate_problem["count"] += 1
         if item["rule_id"] != rule:
             item["also_matched"].add(rule)
         if item["rule_id"] != rule and assessment["priority_rank"] < item["priority_rank"]:
@@ -170,6 +177,7 @@ def build_assessment_report(
                     "headline": assessment["headline"],
                     "severity": assessment["severity"],
                     "confidence": assessment["confidence"],
+                    "confidence_explanation": assessment["confidence_explanation"],
                     "bucket": assessment["bucket"],
                     "priority_rank": assessment["priority_rank"],
                     "why_it_matters": assessment["why_it_matters"],
@@ -253,17 +261,35 @@ def build_assessment_report(
     items.sort(
         key=lambda item: (item["priority_rank"], item["headline"].casefold(), item["rule_id"])
     )
+    partition_counts: Counter[str] = Counter()
+    suppression_audit: Counter[tuple[str, str, str]] = Counter()
+    for finding in findings:
+        assessment = triage_finding(finding)
+        bucket = str(assessment["bucket"])
+        partition_counts[bucket] += 1
+        if bucket == "worth_fixing":
+            continue
+        rule_id = str(finding.get("rule_id") or "UNKNOWN")
+        reason_codes = assessment.get("reason_codes") or ["TRIAGE_REVIEW"]
+        path_pattern = _audit_path_pattern(finding, reason_codes)
+        for reason_code in reason_codes:
+            suppression_audit[(str(reason_code), rule_id, path_pattern)] += 1
     low_risk: list[dict[str, Any]] = []
+    low_risk_reasons: Counter[str] = Counter()
     for item in items:
         for problem in item["problems"]:
             if problem["bucket"] == "probably_low_risk":
+                reason_codes = problem.get("reason_codes") or ["LOW_RISK_CONTEXT"]
+                count = int(problem.get("count", 1) or 1)
+                low_risk_reasons.update({str(code): count for code in reason_codes})
                 low_risk.append(
                     {
                         "reason": problem["why_it_matters"],
+                        "reason_codes": reason_codes,
                         "rule_id": problem["rule_id"],
                         "headline": problem["headline"],
                         "locations": problem["locations"],
-                        "count": 1,
+                        "count": count,
                     }
                 )
     actionable = [
@@ -282,9 +308,67 @@ def build_assessment_report(
         "fix_list": actionable,
         "check_before_changing": checks,
         "no_action_needed": low_risk,
+        "low_risk_summary": {
+            "items": sum(int(item.get("count", 1) or 1) for item in low_risk),
+            "by_reason": dict(sorted(low_risk_reasons.items())),
+        },
+        "triage_partition": {
+            "unfiltered_findings": len(findings),
+            "by_bucket": dict(sorted(partition_counts.items())),
+            "partition_total": sum(partition_counts.values()),
+        },
+        "suppression_audit": {
+            "demoted_findings": partition_counts["verify_before_changing"]
+            + partition_counts["probably_low_risk"],
+            "by_reason_rule_path": [
+                {
+                    "reason_code": reason,
+                    "rule_id": rule,
+                    "path_pattern": path_pattern,
+                    "count": count,
+                }
+                for (reason, rule, path_pattern), count in sorted(suppression_audit.items())
+            ],
+        },
         "not_covered": list(not_covered),
         "controls_inventory": list(controls_inventory),
     }
+
+
+def _audit_path_pattern(finding: Mapping[str, Any], reason_codes: Sequence[str]) -> str:
+    for tag in finding.get("tags") or []:
+        if isinstance(tag, str) and tag.startswith("path-class:"):
+            return tag.partition(":")[2].casefold() or "other"
+    for reason in reason_codes:
+        if reason.startswith("NON_PRODUCTION_PATH_"):
+            return reason.removeprefix("NON_PRODUCTION_PATH_").casefold()
+        if reason.startswith("NON_PRODUCTION_SOURCE_"):
+            return reason.removeprefix("NON_PRODUCTION_SOURCE_").casefold()
+    path = str(finding.get("location") or "").replace("\\", "/").casefold()
+    parts = path.split("/")
+    known = {
+        "test",
+        "tests",
+        "fixture",
+        "fixtures",
+        "example",
+        "examples",
+        "docs",
+        "doc",
+        "vendor",
+        "third_party",
+        "node_modules",
+        "dist",
+        "build",
+        "coverage",
+        "generated",
+        "snapshot",
+        "snapshots",
+        "i18n",
+        "locale",
+        "locales",
+    }
+    return next((part for part in parts if part in known), "other")
 
 
 def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
@@ -294,25 +378,61 @@ def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
         "",
         str(report.get("scope_statement") or HONEST_SCOPE_STATEMENT),
         "",
-        "## FIX LIST",
+        "## Fix these first",
         "",
     ]
     fixes = report.get("fix_list") or []
-    for index, item in enumerate(fixes, 1):
+    for index, item in enumerate(fixes[:10], 1):
         lines.extend(_render_item(index, item))
+    if len(fixes) > 10:
+        lines.append(f"{len(fixes) - 10} additional fix items are available in the full report.")
     if not fixes:
         lines.append("No items are currently ranked for fixing.")
-    lines.extend(["", "## CHECK BEFORE CHANGING", ""])
+    lines.extend(["", "## Verify before changing", ""])
     checks = report.get("check_before_changing") or []
     for index, item in enumerate(checks, 1):
         lines.extend(_render_item(index, item))
     if not checks:
         lines.append("No items need an intent check before changing.")
-    lines.extend(["", "## NO ACTION NEEDED", "", "<details><summary>Low-risk items</summary>", ""])
+    low_count = int((report.get("low_risk_summary") or {}).get("items", 0))
+    lines.extend(
+        [
+            "",
+            f"## Low risk and suppressed ({low_count} items, by reason)",
+            "",
+            "<details><summary>Expand low-risk and suppressed items</summary>",
+            "",
+        ]
+    )
+    for reason_code, count in (report.get("low_risk_summary") or {}).get("by_reason", {}).items():
+        lines.append(f"- {reason_code}: {count}")
+    if (report.get("low_risk_summary") or {}).get("by_reason"):
+        lines.append("")
     for item in report.get("no_action_needed") or []:
         where = _render_locations(item.get("locations") or [])
-        lines.append(f"- **{item['headline']}** ({item['rule_id']}) — {where}: {item['reason']}")
-    lines.extend(["", "</details>", "", "## NOT COVERED", ""])
+        count = int(item.get("count", 1) or 1)
+        lines.append(f"- **{item['headline']}** — {count} finding(s) at {where}: {item['reason']}")
+    lines.extend(["", "</details>", ""])
+    partition = report.get("triage_partition") or {}
+    audit = report.get("suppression_audit") or {}
+    lines.extend(
+        [
+            "## Triage audit",
+            "",
+            f"Original findings: {partition.get('unfiltered_findings', 'unknown')}; "
+            f"partitioned findings: {partition.get('partition_total', 'unknown')}; "
+            f"demoted findings: {audit.get('demoted_findings', 'unknown')}.",
+            "",
+        ]
+    )
+    for item in audit.get("by_reason_rule_path") or []:
+        lines.append(
+            f"- {item.get('reason_code')} · {item.get('rule_id')} · "
+            f"{item.get('path_pattern')}: {item.get('count')} finding(s)"
+        )
+    if not audit.get("by_reason_rule_path"):
+        lines.append("No findings were demoted from the fix-first bucket.")
+    lines.extend(["", "## NOT COVERED", ""])
     for item in report.get("not_covered") or []:
         lines.append(
             f"- {item.get('title', 'Check')}: {item.get('note', 'Not assessed by this scan.')}"
@@ -338,9 +458,11 @@ def _render_item(index: int, item: Mapping[str, Any]) -> list[str]:
         verify = "; ".join(str(step) for step in problem.get("verify_steps") or [])
         lines.extend(
             [
-                f"   - Problem ({problem.get('bucket')}): {problem.get('headline')}",
+                f"   - Finding: {problem.get('headline')}",
                 f"     - Where: {where}",
                 f"     - Why it matters: {problem.get('why_it_matters')}",
+                "     - Confidence: "
+                f"{problem.get('confidence')} — {problem.get('confidence_explanation')}",
                 f"     - Fix: {fix}",
                 f"     - Verify: {verify}",
                 f"     - Effort: {problem.get('effort')}",

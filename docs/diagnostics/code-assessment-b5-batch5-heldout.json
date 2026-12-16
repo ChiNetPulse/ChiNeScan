@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "split": "held_out_written_after_tuning",
+  "per_rule": [
+    {
+      "rule_id": "MISSING-SECURITY-HEADERS",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "rule_id": "LOGIN-NO-RATE-LIMIT",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "rule_id": "UPLOAD-NO-CHECKS",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "rule_id": "EMPTY-CATCH",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  ]
+}

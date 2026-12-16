@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from chinescan.core.dashboard_alerts import AlertStateError, DashboardAlerts
-from chinescan.core.dashboard_intelligence import DashboardIntelligence
+from chinescan.core.dashboard_intelligence import SCORE_FORMULA, DashboardIntelligence
 from chinescan.core.errors import StorageError
 from chinescan.core.storage.sqlite import SQLiteRepository
 
@@ -180,6 +181,17 @@ def test_scoring_fallback_uses_persisted_inputs_and_keeps_empty_state_honest():
     )
     assert empty["score"] is None
     assert "no checks have completed" in empty["why_this_score"]
+
+
+def test_python_and_rust_score_formula_documents_identical_triage_factors() -> None:
+    rust_source = (
+        Path(__file__).parents[2] / "engine" / "crates" / "scoring" / "src" / "lib.rs"
+    ).read_text(encoding="utf-8")
+
+    assert SCORE_FORMULA in rust_source
+    assert "worth-fixing=1.0" in SCORE_FORMULA
+    assert "verify-before-changing=0.5" in SCORE_FORMULA
+    assert "low-risk/suppressed=0.0" in SCORE_FORMULA
 
 
 def test_security_signal_persists_without_tenant_repository_access(tmp_path):

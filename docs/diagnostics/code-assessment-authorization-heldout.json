@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "split": "written_after_tuning",
+  "samples_per_rule": {"true_positive": 3, "false_positive_candidate": 4},
+  "results": [
+    {"rule_id":"API-AUTH-MISSING","true_positive":3,"false_positive":0,"false_negative":0,"precision":1.0,"recall":1.0},
+    {"rule_id":"IDOR-RESOURCE-ID","true_positive":3,"false_positive":0,"false_negative":0,"precision":1.0,"recall":1.0},
+    {"rule_id":"REQUEST-NO-SCHEMA","true_positive":3,"false_positive":0,"false_negative":0,"precision":1.0,"recall":1.0},
+    {"rule_id":"VERBOSE-ERROR-EXPOSURE","true_positive":3,"false_positive":0,"false_negative":0,"precision":1.0,"recall":1.0}
+  ]
+}

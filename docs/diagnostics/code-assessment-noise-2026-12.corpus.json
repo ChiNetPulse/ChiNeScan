@@ -1,0 +1,281 @@
+{
+  "macro_precision": 0.6167,
+  "macro_recall": 1.0,
+  "per_rule": [
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "DYNAMIC-EVAL",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "NODE-EXEC-INTERPOLATION",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "PY-SHELL",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "SQL-INJECTION",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "NOSQL-OPERATOR-INJECTION",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "PATH-TRAVERSAL",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "XSS-DANGEROUS-HTML",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "API-AUTH-MISSING",
+      "true_negative": 3,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "IDOR-RESOURCE-ID",
+      "true_negative": 3,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "JWT-ALG-NONE",
+      "true_negative": 3,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "JWT-NO-EXPIRY",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "COOKIE-FLAGS",
+      "true_negative": 3,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "CSRF-DISABLED",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "HARDCODED-CREDENTIAL",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "NEXT-PUBLIC-SECRET",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "CORS-WILDCARD-CREDENTIALS",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "MISSING-SECURITY-HEADERS",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "TLS-VERIFY-DISABLED",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "VERBOSE-ERROR-EXPOSURE",
+      "true_negative": 3,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "OPEN-REDIRECT",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "SSRF-USER-URL",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "REQUEST-NO-SCHEMA",
+      "true_negative": 3,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "LOGIN-NO-RATE-LIMIT",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "UPLOAD-NO-CHECKS",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "EMPTY-CATCH",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "SWALLOWED-PROMISE",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "ASYNC-ROUTE-ERROR",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "SENSITIVE-CONSOLE-LOG",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 3,
+      "precision": 0.5,
+      "recall": 1.0,
+      "rule_id": "SECURITY-TODO",
+      "true_negative": 0,
+      "true_positive": 3
+    },
+    {
+      "false_negative": 0,
+      "false_positive": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "rule_id": "CLIENT-COMPONENT-SECRET",
+      "true_negative": 3,
+      "true_positive": 3
+    }
+  ],
+  "pipeline": "BuiltinRuleScanner labelled corpus",
+  "rule_count": 30,
+  "sample_count_per_rule": 6,
+  "schema_version": 1,
+  "synthetic_only": true
+}

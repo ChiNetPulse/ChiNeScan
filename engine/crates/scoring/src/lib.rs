@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub const SCORE_FORMULA: &str = "weights: critical=40, high=25, medium=14, low=6, info=2; clamp(round(100 - sum(severity_weight × confidence × 2^(-age_days/60)) - 50 × (1 - checks_completed/checks_total)), 0, 100); not scored until at least one check completes; Code Assessment factors: worth-fixing=1.0, verify-before-changing=0.5, low-risk/suppressed=0.0";
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct FindingInput {
     pub severity: String,
@@ -101,7 +103,20 @@ pub fn score(input: ModuleInput) -> ScoreResult {
             total
         )
     };
-    ScoreResult { module: input.module, inputs: explicit_inputs, score, checks_completed: input.checks_completed, checks_total: total, checks_not_assessed: not_assessed, coverage_fraction: coverage, coverage_penalty, finding_penalty, findings: breakdown, formula: "weights: critical=40, high=25, medium=14, low=6, info=2; clamp(round(100 - sum(severity_weight × confidence × 2^(-age_days/60)) - 50 × (1 - checks_completed/checks_total)), 0, 100); not scored until at least one check completes".into(), why_this_score: why }
+    ScoreResult {
+        module: input.module,
+        inputs: explicit_inputs,
+        score,
+        checks_completed: input.checks_completed,
+        checks_total: total,
+        checks_not_assessed: not_assessed,
+        coverage_fraction: coverage,
+        coverage_penalty,
+        finding_penalty,
+        findings: breakdown,
+        formula: SCORE_FORMULA.into(),
+        why_this_score: why,
+    }
 }
 
 pub fn score_json(request: &str) -> Result<String, serde_json::Error> {
@@ -138,6 +153,30 @@ mod tests {
             .score,
             None
         );
+    }
+
+    #[test]
+    fn zero_and_half_assessment_factors_are_applied_before_shared_scoring() {
+        let input = |confidence| ModuleInput {
+            module: "Code Assessment".into(),
+            checks_completed: 1,
+            checks_total: 1,
+            findings: vec![FindingInput {
+                severity: "high".into(),
+                confidence,
+                age_days: 0.0,
+            }],
+        };
+        let suppressed = score(input(0.0));
+        let verify_before_changing = score(input(0.4));
+
+        assert_eq!(suppressed.finding_penalty, 0.0);
+        assert_eq!(suppressed.score, Some(100));
+        assert_eq!(verify_before_changing.finding_penalty, 10.0);
+        assert_eq!(verify_before_changing.score, Some(90));
+        assert!(SCORE_FORMULA.contains("worth-fixing=1.0"));
+        assert!(SCORE_FORMULA.contains("verify-before-changing=0.5"));
+        assert!(SCORE_FORMULA.contains("low-risk/suppressed=0.0"));
     }
 
     proptest! {

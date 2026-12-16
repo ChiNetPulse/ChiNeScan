@@ -52,6 +52,7 @@ SOURCE_SUFFIXES = {
     ".yaml",
     ".yml",
     ".xml",
+    ".md",
 }
 _COVERAGE_LANGUAGE = {
     ".js": "JavaScript",
@@ -115,7 +116,7 @@ LOCKFILES = {
     "composer.lock",
     "go.sum",
 }
-DEFAULT_EXCLUDED_FILES = {"*.min.js", "*.map"}
+DEFAULT_EXCLUDED_FILES = {"*.map"}
 
 
 @dataclass(frozen=True)
@@ -277,9 +278,13 @@ def detect_project(
             if configured_exclusions and configured_exclusions.match_file(relative):
                 _record_exclusion(excluded, excluded_paths, "configured", relative, 1)
                 continue
-            if name.casefold() == ".env" or (
-                name.casefold().startswith(".env.")
-                and name.casefold() not in {".env.example", ".env.sample", ".env.template"}
+            if (
+                name.casefold() == ".env"
+                or (
+                    name.casefold().startswith(".env.")
+                    and name.casefold() not in {".env.example", ".env.sample", ".env.template"}
+                )
+                or name.casefold() in {".env.example", ".env.sample", ".env.template"}
             ):
                 env_file_paths.append(path)
             files_seen += 1
@@ -289,7 +294,12 @@ def detect_project(
             if bounds and files_seen > bounds.max_files:
                 skipped["max_files"] = skipped.get("max_files", 0) + 1
                 continue
-            if path.suffix.lower() not in SOURCE_SUFFIXES:
+            is_environment_example = name.casefold() in {
+                ".env.example",
+                ".env.sample",
+                ".env.template",
+            }
+            if path.suffix.lower() not in SOURCE_SUFFIXES and not is_environment_example:
                 continue
             if _is_reparse_entry(path):
                 if bounds:
@@ -595,7 +605,8 @@ class BuiltinRuleScanner:
             is_test = any(
                 part.casefold() in {"test", "tests", "fixture", "fixtures", "__tests__"}
                 for part in Path(relative).parts
-            ) or Path(relative).name.casefold().startswith(("test_", "test."))
+                if part != Path(relative).name
+            )
             findings.extend(analyze_source(profile.root, source, text, is_test=is_test))
             if control is not None:
                 try:
@@ -684,7 +695,7 @@ class CodeScanResult:
 
 
 def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
-    """Merge duplicate locations deterministically, retaining the strongest signal."""
+    """Merge duplicate locations and known cross-scanner root causes deterministically."""
     severity_rank = {
         Severity.INFO: 0,
         Severity.LOW: 1,
@@ -693,9 +704,19 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
         Severity.CRITICAL: 4,
     }
     confidence_rank = {"INFORMATIONAL": 0, "POSSIBLE": 1, "LIKELY": 2, "CONFIRMED": 3}
-    grouped: dict[str, list[Finding]] = {}
+    grouped: dict[tuple[str, str], list[Finding]] = {}
     for finding in findings:
-        grouped.setdefault(finding.fingerprint, []).append(finding)
+        root_cause = _known_root_cause(finding)
+        location = (finding.location or "").replace("\\", "/").casefold()
+        key = (
+            ("root-cause:" + root_cause, location)
+            if root_cause and location
+            else (
+                "fingerprint",
+                finding.fingerprint,
+            )
+        )
+        grouped.setdefault(key, []).append(finding)
 
     merged: list[Finding] = []
     for duplicates in grouped.values():
@@ -710,6 +731,20 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
         ).confidence
         scanners = ",".join(sorted({item.scanner for item in duplicates}))
         tags = sorted({tag for item in duplicates for tag in item.tags})
+        contributing_rules = sorted(
+            {rule for item in duplicates for rule in [item.rule_id, *item.contributing_rule_ids]}
+        )
+        affected_locations = sorted(
+            {
+                location
+                for item in duplicates
+                for location in [item.location, *item.affected_locations]
+                if location
+            }
+        )
+        fingerprint = canonical.fingerprint
+        if len(duplicates) > 1 and key[0].startswith("root-cause:"):
+            fingerprint = hashlib.sha256(f"{key[0]}|{key[1]}".encode()).hexdigest()
         merged.append(
             canonical.model_copy(
                 update={
@@ -717,10 +752,29 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
                     "confidence": confidence,
                     "scanner": scanners,
                     "tags": tags,
+                    "contributing_rule_ids": contributing_rules,
+                    "affected_locations": affected_locations,
+                    "fingerprint": fingerprint,
+                    "finding_id": str(uuid.uuid5(uuid.NAMESPACE_URL, fingerprint)),
                 }
             )
         )
     return sorted(merged, key=lambda item: (item.location or "", item.rule_id, item.scanner))
+
+
+def _known_root_cause(finding: Finding) -> str | None:
+    """Map scanner-specific rule names to narrowly defined shared causes."""
+    rule = finding.rule_id.casefold().replace("_", "-")
+    evidence_text = " ".join((finding.title, finding.description, *finding.tags)).casefold()
+    if finding.category.value == "SECRETS" or any(
+        marker in rule for marker in ("secret", "credential", "generic-api-key", "gitleaks")
+    ):
+        return "secret-exposure"
+    if "sql-injection" in rule or "sqli" in rule or "sql injection" in evidence_text:
+        return "sql-injection"
+    if "xss" in rule or "cross-site scripting" in evidence_text or "dangerous-html" in rule:
+        return "cross-site-scripting"
+    return None
 
 
 def _coverage_for_project(

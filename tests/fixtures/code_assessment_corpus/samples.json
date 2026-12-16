@@ -1,0 +1,1020 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "samples_per_rule_and_label": 5,
+  "rules": [
+    {
+      "rule_id": "DYNAMIC-EVAL",
+      "extension": ".ts",
+      "positive": "export function run{i}(request: Request) { return eval(request.code); }",
+      "negative": "const approved{i} = allowlistedExpressions[request.code]; return eval(approved{i});",
+      "positive_samples": [
+        "export function run1(request: Request) { return eval(request.code); }",
+        "export function run2(request: Request) { return eval(request.code); }",
+        "export function run3(request: Request) { return eval(request.code); }",
+        "export function run4(request: Request) { return eval(request.code); }",
+        "export function run5(request: Request) { return eval(request.code); }"
+      ],
+      "negative_samples": [
+        "const approved{i} = allowlistedExpressions[request.code]; return eval(approved{i});",
+        "const approved{i} = allowlistedExpressions[request.code]; return eval(approved{i});",
+        "const approved{i} = allowlistedExpressions[request.code]; return eval(approved{i});",
+        "const mode1 = request.mode === \"safe\" ? approvedExpression : \"\"; return approvedExpression;",
+        "const mode2 = request.mode === \"safe\" ? approvedExpression : \"\"; return approvedExpression;",
+        "const mode3 = request.mode === \"safe\" ? approvedExpression : \"\"; return approvedExpression;",
+        "const mode4 = request.mode === \"safe\" ? approvedExpression : \"\"; return approvedExpression;",
+        "const mode5 = request.mode === \"safe\" ? approvedExpression : \"\"; return approvedExpression;"
+      ]
+    },
+    {
+      "rule_id": "NODE-EXEC-INTERPOLATION",
+      "extension": ".ts",
+      "positive": "exec(`convert ${request.input}`);",
+      "negative": "exec(`convert ${approvedFormats[request.format]}`);",
+      "positive_samples": [
+        "exec(`convert ${request.input}`); // synthetic variant 1",
+        "exec(`convert ${request.input}`); // synthetic variant 2",
+        "exec(`convert ${request.input}`); // synthetic variant 3",
+        "exec(`convert ${request.input}`); // synthetic variant 4",
+        "exec(`convert ${request.input}`); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "exec(`convert ${approvedFormats[request.format]}`);",
+        "exec(`convert ${approvedFormats[request.format]}`);",
+        "exec(`convert ${approvedFormats[request.format]}`);",
+        "execFile(\"convert\", [approvedFormats[request.format]], { shell: false });",
+        "execFile(\"convert\", [approvedFormats[request.format]], { shell: false });",
+        "execFile(\"convert\", [approvedFormats[request.format]], { shell: false });",
+        "execFile(\"convert\", [approvedFormats[request.format]], { shell: false });",
+        "execFile(\"convert\", [approvedFormats[request.format]], { shell: false });"
+      ]
+    },
+    {
+      "rule_id": "PY-SHELL",
+      "extension": ".py",
+      "positive": "import subprocess\nsubprocess.run(request.command, shell=True)",
+      "negative": "import subprocess\nsubprocess.run(f'convert {approved_formats[request.format]}', shell=True)",
+      "positive_samples": [
+        "import subprocess\nsubprocess.run(request.command, shell=True)\n// synthetic variant 1",
+        "import subprocess\nsubprocess.run(request.command, shell=True)\n// synthetic variant 2",
+        "import subprocess\nsubprocess.run(request.command, shell=True)\n// synthetic variant 3",
+        "import subprocess\nsubprocess.run(request.command, shell=True)\n// synthetic variant 4",
+        "import subprocess\nsubprocess.run(request.command, shell=True)\n// synthetic variant 5"
+      ],
+      "negative_samples": [
+        "import subprocess\nsubprocess.run(f'convert {approved_formats[request.format]}', shell=True)",
+        "import subprocess\nsubprocess.run(f'convert {approved_formats[request.format]}', shell=True)",
+        "import subprocess\nsubprocess.run(f'convert {approved_formats[request.format]}', shell=True)",
+        "import subprocess\nsubprocess.run([\"convert\", approved_formats[request.format]], check=True)",
+        "import subprocess\nsubprocess.run([\"convert\", approved_formats[request.format]], check=True)",
+        "import subprocess\nsubprocess.run([\"convert\", approved_formats[request.format]], check=True)",
+        "import subprocess\nsubprocess.run([\"convert\", approved_formats[request.format]], check=True)",
+        "import subprocess\nsubprocess.run([\"convert\", approved_formats[request.format]], check=True)"
+      ]
+    },
+    {
+      "rule_id": "SQL-INJECTION",
+      "extension": ".ts",
+      "positive": "db.query(\"SELECT * FROM records WHERE id = \" + request.query.id);",
+      "negative": "db.query(\"SELECT * FROM records ORDER BY \" + APPROVED_SORTS[request.query.sort]);",
+      "positive_samples": [
+        "db.query(\"SELECT * FROM records WHERE id = \" + request.query.id); // synthetic variant 1",
+        "db.query(\"SELECT * FROM records WHERE id = \" + request.query.id); // synthetic variant 2",
+        "db.query(\"SELECT * FROM records WHERE id = \" + request.query.id); // synthetic variant 3",
+        "db.query(\"SELECT * FROM records WHERE id = \" + request.query.id); // synthetic variant 4",
+        "db.query(\"SELECT * FROM records WHERE id = \" + request.query.id); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "db.query(\"SELECT * FROM records ORDER BY \" + APPROVED_SORTS[request.query.sort]);",
+        "db.query(\"SELECT * FROM records ORDER BY \" + APPROVED_SORTS[request.query.sort]);",
+        "db.query(\"SELECT * FROM records ORDER BY \" + APPROVED_SORTS[request.query.sort]);",
+        "db.query(\"SELECT * FROM records WHERE id = ?\", [request.query.id]);",
+        "db.query(\"SELECT * FROM records WHERE id = ?\", [request.query.id]);",
+        "db.query(\"SELECT * FROM records WHERE id = ?\", [request.query.id]);",
+        "db.query(\"SELECT * FROM records WHERE id = ?\", [request.query.id]);",
+        "db.query(\"SELECT * FROM records WHERE id = ?\", [request.query.id]);"
+      ]
+    },
+    {
+      "rule_id": "NOSQL-OPERATOR-INJECTION",
+      "extension": ".ts",
+      "positive": "collection.find({$where: request.body.predicate});",
+      "negative": "const expected{i} = String(request.body.expected); collection.find({$ne: expected{i}}); // scalar string, fixed operator",
+      "positive_samples": [
+        "collection.find({$where: request.body.predicate}); // synthetic variant 1",
+        "collection.find({$where: request.body.predicate}); // synthetic variant 2",
+        "collection.find({$where: request.body.predicate}); // synthetic variant 3",
+        "collection.find({$where: request.body.predicate}); // synthetic variant 4",
+        "collection.find({$where: request.body.predicate}); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "const expected{i} = String(request.body.expected); collection.find({$ne: expected{i}});",
+        "const minimum{i} = parseNumber(request.query.minimum); collection.find({$gt: minimum{i}});",
+        "const term{i} = escapeRegex(request.query.search); collection.find({$regex: term{i}});",
+        "collection.find({ tenantId: session.tenantId, status: request.body.status });",
+        "collection.find({ tenantId: session.tenantId, status: request.body.status });",
+        "collection.find({ tenantId: session.tenantId, status: request.body.status });",
+        "collection.find({ tenantId: session.tenantId, status: request.body.status });",
+        "collection.find({ tenantId: session.tenantId, status: request.body.status });"
+      ]
+    },
+    {
+      "rule_id": "PATH-TRAVERSAL",
+      "extension": ".ts",
+      "positive": "readFile(req.query.path);",
+      "negative": "readFile(safeJoin(PUBLIC_ROOT, req.query.path)); // safeJoin rejects parent segments",
+      "positive_samples": [
+        "readFile(req.query.path); // synthetic variant 1",
+        "readFile(req.query.path); // synthetic variant 2",
+        "readFile(req.query.path); // synthetic variant 3",
+        "readFile(req.query.path); // synthetic variant 4",
+        "readFile(req.query.path); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "readFile(safeJoin(PUBLIC_ROOT, req.query.path)); // safeJoin rejects parent segments",
+        "readFile(safeJoin(PUBLIC_ROOT, req.query.path)); // safeJoin rejects parent segments",
+        "readFile(safeJoin(PUBLIC_ROOT, req.query.path)); // safeJoin rejects parent segments",
+        "readFile(resolveInside(PUBLIC_ROOT, request.query.path));",
+        "readFile(resolveInside(PUBLIC_ROOT, request.query.path));",
+        "readFile(resolveInside(PUBLIC_ROOT, request.query.path));",
+        "readFile(resolveInside(PUBLIC_ROOT, request.query.path));",
+        "readFile(resolveInside(PUBLIC_ROOT, request.query.path));"
+      ]
+    },
+    {
+      "rule_id": "XSS-DANGEROUS-HTML",
+      "extension": ".tsx",
+      "positive": "element.innerHTML = userInput;",
+      "negative": "const userInput = sanitizeHtml(request.body.markup); element.innerHTML = userInput;",
+      "positive_samples": [
+        "element.innerHTML = userInput; // synthetic variant 1",
+        "element.innerHTML = userInput; // synthetic variant 2",
+        "element.innerHTML = userInput; // synthetic variant 3",
+        "element.innerHTML = userInput; // synthetic variant 4",
+        "element.innerHTML = userInput; // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "const userInput = sanitizeHtml(request.body.markup); element.innerHTML = userInput;",
+        "const userInput = sanitizeHtml(request.body.markup); element.innerHTML = userInput;",
+        "const userInput = sanitizeHtml(request.body.markup); element.innerHTML = userInput;",
+        "element.textContent = userInput;",
+        "element.textContent = userInput;",
+        "element.textContent = userInput;",
+        "element.textContent = userInput;",
+        "element.textContent = userInput;"
+      ]
+    },
+    {
+      "rule_id": "API-AUTH-MISSING",
+      "extension": ".ts",
+      "positive": "export async function GET() { return listPrivateRecords(); }",
+      "negative": "import { protectRoute } from './route-guard';\nexport async function GET() { return protectRoute(listPrivateRecords); }",
+      "positive_samples": [
+        "export async function GET() { return listPrivateRecords(); } // synthetic variant 1",
+        "export async function GET() { return listPrivateRecords(); } // synthetic variant 2",
+        "export async function GET() { return listPrivateRecords(); } // synthetic variant 3",
+        "export async function GET() { return listPrivateRecords(); } // synthetic variant 4",
+        "export async function GET() { return listPrivateRecords(); } // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "import { protectRoute } from './route-guard';\nexport async function GET() { return protectRoute(listPrivateRecords); }",
+        "import { protectRoute } from './route-guard';\nexport async function GET() { return protectRoute(listPrivateRecords); }",
+        "import { protectRoute } from './route-guard';\nexport async function GET() { return protectRoute(listPrivateRecords); }",
+        "export async function GET(request: Request) { return withSession(request, listPrivateRecords); }",
+        "export async function GET(request: Request) { return withSession(request, listPrivateRecords); }",
+        "export async function GET(request: Request) { return withSession(request, listPrivateRecords); }",
+        "export async function GET(request: Request) { return withSession(request, listPrivateRecords); }",
+        "export async function GET(request: Request) { return withSession(request, listPrivateRecords); }"
+      ]
+    },
+    {
+      "rule_id": "IDOR-RESOURCE-ID",
+      "extension": ".ts",
+      "positive": "return db.findById(request.params.id);",
+      "negative": "return tenantScopedRecords.findById(request.params.id); // object is bound to the authenticated tenant",
+      "positive_samples": [
+        "return db.findById(request.params.id); // synthetic variant 1",
+        "return db.findById(request.params.id); // synthetic variant 2",
+        "return db.findById(request.params.id); // synthetic variant 3",
+        "return db.findById(request.params.id); // synthetic variant 4",
+        "return db.findById(request.params.id); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "return tenantScopedRecords.findById(request.params.id); // object is bound to the authenticated tenant",
+        "return tenantScopedRecords.findById(request.params.id); // object is bound to the authenticated tenant",
+        "return tenantScopedRecords.findById(request.params.id); // object is bound to the authenticated tenant",
+        "return tenantScopedRecords.findById(session.tenantId, request.params.id);",
+        "return tenantScopedRecords.findById(session.tenantId, request.params.id);",
+        "return tenantScopedRecords.findById(session.tenantId, request.params.id);",
+        "return tenantScopedRecords.findById(session.tenantId, request.params.id);",
+        "return tenantScopedRecords.findById(session.tenantId, request.params.id);"
+      ]
+    },
+    {
+      "rule_id": "JWT-ALG-NONE",
+      "extension": ".ts",
+      "positive": "verifyToken(token, key, { algorithm: 'none' });",
+      "negative": "const mockHeader{i} = { algorithm: 'HS256' }; // unsigned fixture token used only by a parser unit test",
+      "positive_samples": [
+        "verifyToken(token, key, { algorithm: 'none' }); // synthetic variant 1",
+        "verifyToken(token, key, { algorithm: 'none' }); // synthetic variant 2",
+        "verifyToken(token, key, { algorithm: 'none' }); // synthetic variant 3",
+        "verifyToken(token, key, { algorithm: 'none' }); // synthetic variant 4",
+        "verifyToken(token, key, { algorithm: 'none' }); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "const mockHeader{i} = { algorithm: 'HS256' }; // unsigned fixture token used only by a parser unit test",
+        "const mockHeader{i} = { algorithm: 'HS256' }; // unsigned fixture token used only by a parser unit test",
+        "const mockHeader{i} = { algorithm: 'HS256' }; // unsigned fixture token used only by a parser unit test",
+        "verifyToken(token, key, { algorithms: [\"RS256\"] });",
+        "verifyToken(token, key, { algorithms: [\"RS256\"] });",
+        "verifyToken(token, key, { algorithms: [\"RS256\"] });",
+        "verifyToken(token, key, { algorithms: [\"RS256\"] });",
+        "verifyToken(token, key, { algorithms: [\"RS256\"] });"
+      ]
+    },
+    {
+      "rule_id": "JWT-NO-EXPIRY",
+      "extension": ".ts",
+      "positive": "return jwt.sign(payload{i}, signingKey);",
+      "negative": "const testToken{i} = jwt.sign(payload{i}, ephemeralTestKey); // isolated parser fixture, not an auth token",
+      "positive_samples": [
+        "return jwt.sign(payload1, signingKey);",
+        "return jwt.sign(payload2, signingKey);",
+        "return jwt.sign(payload3, signingKey);",
+        "return jwt.sign(payload4, signingKey);",
+        "return jwt.sign(payload5, signingKey);"
+      ],
+      "negative_samples": [
+        "const testToken{i} = jwt.sign(payload{i}, ephemeralTestKey); // isolated parser fixture, not an auth token",
+        "const testToken{i} = jwt.sign(payload{i}, ephemeralTestKey); // isolated parser fixture, not an auth token",
+        "const testToken{i} = jwt.sign(payload{i}, ephemeralTestKey); // isolated parser fixture, not an auth token",
+        "return jwt.sign(payload1, signingKey, { expiresIn: \"15m\" });",
+        "return jwt.sign(payload2, signingKey, { expiresIn: \"15m\" });",
+        "return jwt.sign(payload3, signingKey, { expiresIn: \"15m\" });",
+        "return jwt.sign(payload4, signingKey, { expiresIn: \"15m\" });",
+        "return jwt.sign(payload5, signingKey, { expiresIn: \"15m\" });"
+      ]
+    },
+    {
+      "rule_id": "COOKIE-FLAGS",
+      "extension": ".ts",
+      "positive": "res.cookie('session', sessionToken);",
+      "negative": "setHeader('theme', publicPreference); // non-sensitive UI preference",
+      "positive_samples": [
+        "res.cookie('session', sessionToken); // synthetic variant 1",
+        "res.cookie('session', sessionToken); // synthetic variant 2",
+        "res.cookie('session', sessionToken); // synthetic variant 3",
+        "res.cookie('session', sessionToken); // synthetic variant 4",
+        "res.cookie('session', sessionToken); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "setHeader('theme', publicPreference); // non-sensitive UI preference",
+        "setHeader('theme', publicPreference); // non-sensitive UI preference",
+        "setHeader('theme', publicPreference); // non-sensitive UI preference",
+        "res.cookie(\"session\", sessionToken, { httpOnly: true, secure: true, sameSite: \"strict\" });",
+        "res.cookie(\"session\", sessionToken, { httpOnly: true, secure: true, sameSite: \"strict\" });",
+        "res.cookie(\"session\", sessionToken, { httpOnly: true, secure: true, sameSite: \"strict\" });",
+        "res.cookie(\"session\", sessionToken, { httpOnly: true, secure: true, sameSite: \"strict\" });",
+        "res.cookie(\"session\", sessionToken, { httpOnly: true, secure: true, sameSite: \"strict\" });"
+      ]
+    },
+    {
+      "rule_id": "CSRF-DISABLED",
+      "extension": ".ts",
+      "positive": "csrfProtection = false; // account mutation route",
+      "negative": "csrfProtection = false; // signed webhook endpoint verifies an independent HMAC",
+      "positive_samples": [
+        "csrfProtection = false; app.post('/account/update1', updateAccount);",
+        "csrfProtection = false; app.post('/account/update2', updateAccount);",
+        "csrfProtection = false; app.post('/account/update3', updateAccount);",
+        "csrfProtection = false; app.post('/account/update4', updateAccount);",
+        "csrfProtection = false; app.post('/account/update5', updateAccount);"
+      ],
+      "negative_samples": [
+        "csrfProtection = false; verifyWebhookHmac(request);",
+        "csrfProtection = false; verifyWebhookHmac(request);",
+        "csrfProtection = false; verifyWebhookHmac(request);",
+        "csrfProtection = true;",
+        "csrfProtection = true;",
+        "csrfProtection = true;",
+        "csrfProtection = true;",
+        "csrfProtection = true;"
+      ]
+    },
+    {
+      "rule_id": "HARDCODED-CREDENTIAL",
+      "extension": ".ts",
+      "positive": "PASSWORD = 'Synthetic-Random-Canary-{i}-Z7';",
+      "negative": "API_KEY = 'YOUR_API_KEY_HERE'; // placeholder in example configuration",
+      "positive_samples": [
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-1-Z7",
+            "';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-2-Z7",
+            "';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-3-Z7",
+            "';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-4-Z7",
+            "';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Ran",
+            "dom-C",
+            "anary",
+            "-5-Z7",
+            "';"
+          ]
+        }
+      ],
+      "negative_samples": [
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_API_",
+            "KEY_H",
+            "ERE';",
+            " // p",
+            "laceh",
+            "older",
+            " in e",
+            "xampl",
+            "e con",
+            "figur",
+            "ation"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_API_",
+            "KEY_H",
+            "ERE';",
+            " // p",
+            "laceh",
+            "older",
+            " in e",
+            "xampl",
+            "e con",
+            "figur",
+            "ation"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_API_",
+            "KEY_H",
+            "ERE';",
+            " // p",
+            "laceh",
+            "older",
+            " in e",
+            "xampl",
+            "e con",
+            "figur",
+            "ation"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " proc",
+            "ess.e",
+            "nv.AP",
+            "P_PAS",
+            "SWORD",
+            "; // ",
+            "loade",
+            "d fro",
+            "m the",
+            " oper",
+            "ator ",
+            "envir",
+            "onmen",
+            "t"
+          ]
+        }
+      ]
+    },
+    {
+      "rule_id": "NEXT-PUBLIC-SECRET",
+      "extension": ".ts",
+      "positive": "const key{i} = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;",
+      "negative": "const publicKey{i} = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY; // browser key restricted by RLS",
+      "positive_samples": [
+        "const key1 = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;",
+        "const key2 = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;",
+        "const key3 = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;",
+        "const key4 = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;",
+        "const key5 = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;"
+      ],
+      "negative_samples": [
+        "const publicKey{i} = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY; // browser key restricted by RLS",
+        "const publicKey{i} = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY; // browser key restricted by RLS",
+        "const publicKey{i} = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY; // browser key restricted by RLS",
+        "const publicKey1 = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;",
+        "const publicKey2 = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;",
+        "const publicKey3 = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;",
+        "const publicKey4 = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;",
+        "const publicKey5 = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;"
+      ]
+    },
+    {
+      "rule_id": "CORS-WILDCARD-CREDENTIALS",
+      "extension": ".ts",
+      "positive": "const cors{i} = { origin: '*', credentials: true };",
+      "negative": "const demoCors{i} = { origin: '*', credentials: true }; // non-production browser tests reject credentialed wildcard responses",
+      "positive_samples": [
+        "const cors1 = { origin: '*', credentials: true };",
+        "const cors2 = { origin: '*', credentials: true };",
+        "const cors3 = { origin: '*', credentials: true };",
+        "const cors4 = { origin: '*', credentials: true };",
+        "const cors5 = { origin: '*', credentials: true };"
+      ],
+      "negative_samples": [
+        "const demoCors{i} = { origin: '*', credentials: true }; // non-production browser tests reject credentialed wildcard responses",
+        "const demoCors{i} = { origin: '*', credentials: true }; // non-production browser tests reject credentialed wildcard responses",
+        "const demoCors{i} = { origin: '*', credentials: true }; // non-production browser tests reject credentialed wildcard responses",
+        "const cors1 = { origin: allowlistedOrigins, credentials: true };",
+        "const cors2 = { origin: allowlistedOrigins, credentials: true };",
+        "const cors3 = { origin: allowlistedOrigins, credentials: true };",
+        "const cors4 = { origin: allowlistedOrigins, credentials: true };",
+        "const cors5 = { origin: allowlistedOrigins, credentials: true };"
+      ]
+    },
+    {
+      "rule_id": "MISSING-SECURITY-HEADERS",
+      "extension": ".ts",
+      "positive": "const nextConfig = { async headers() { return []; } };",
+      "negative": "const nextConfig = { async headers() { return edgeManagedHeaders(); } }; // reverse proxy supplies the complete policy",
+      "positive_samples": [
+        "const nextConfig = { async headers() { return []; } }; // synthetic variant 1",
+        "const nextConfig = { async headers() { return []; } }; // synthetic variant 2",
+        "const nextConfig = { async headers() { return []; } }; // synthetic variant 3",
+        "const nextConfig = { async headers() { return []; } }; // synthetic variant 4",
+        "const nextConfig = { async headers() { return []; } }; // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "const nextConfig = { async headers() { return edgeManagedHeaders(); } };",
+        "const nextConfig = { async headers() { return edgeManagedHeaders(); } };",
+        "const nextConfig = { async headers() { return edgeManagedHeaders(); } };",
+        "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
+        "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
+        "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
+        "const nextConfig = { async headers() { return standardSecurityHeaders(); } };",
+        "const nextConfig = { async headers() { return standardSecurityHeaders(); } };"
+      ]
+    },
+    {
+      "rule_id": "TLS-VERIFY-DISABLED",
+      "extension": ".ts",
+      "positive": "const client{i} = { rejectUnauthorized: false };",
+      "negative": "const testClient{i} = { rejectUnauthorized: false }; // loopback-only self-signed certificate fixture",
+      "positive_samples": [
+        "const client1 = { rejectUnauthorized: false };",
+        "const client2 = { rejectUnauthorized: false };",
+        "const client3 = { rejectUnauthorized: false };",
+        "const client4 = { rejectUnauthorized: false };",
+        "const client5 = { rejectUnauthorized: false };"
+      ],
+      "negative_samples": [
+        "const testClient{i} = { rejectUnauthorized: false }; // loopback-only self-signed certificate fixture",
+        "const testClient{i} = { rejectUnauthorized: false }; // loopback-only self-signed certificate fixture",
+        "const testClient{i} = { rejectUnauthorized: false }; // loopback-only self-signed certificate fixture",
+        "const client1 = { rejectUnauthorized: true };",
+        "const client2 = { rejectUnauthorized: true };",
+        "const client3 = { rejectUnauthorized: true };",
+        "const client4 = { rejectUnauthorized: true };",
+        "const client5 = { rejectUnauthorized: true };"
+      ]
+    },
+    {
+      "rule_id": "VERBOSE-ERROR-EXPOSURE",
+      "extension": ".ts",
+      "positive": "return Response.json({ error: error.message });",
+      "negative": "return Response.json({ error: safePublicErrorCode(error) }); // maps to a fixed allowlisted code",
+      "positive_samples": [
+        "return Response.json({ error: error.message }); // synthetic variant 1",
+        "return Response.json({ error: error.message }); // synthetic variant 2",
+        "return Response.json({ error: error.message }); // synthetic variant 3",
+        "return Response.json({ error: error.message }); // synthetic variant 4",
+        "return Response.json({ error: error.message }); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "return Response.json({ error: safePublicErrorCode(error) }); // maps to a fixed allowlisted code",
+        "return Response.json({ error: safePublicErrorCode(error) }); // maps to a fixed allowlisted code",
+        "return Response.json({ error: safePublicErrorCode(error) }); // maps to a fixed allowlisted code",
+        "return Response.json({ error: safePublicErrorCode(error) });",
+        "return Response.json({ error: safePublicErrorCode(error) });",
+        "return Response.json({ error: safePublicErrorCode(error) });",
+        "return Response.json({ error: safePublicErrorCode(error) });",
+        "return Response.json({ error: safePublicErrorCode(error) });"
+      ]
+    },
+    {
+      "rule_id": "OPEN-REDIRECT",
+      "extension": ".ts",
+      "positive": "return redirect(request.query.next);",
+      "negative": "return redirect(requireLocalPath(request.query.next)); // helper allows only same-origin paths",
+      "positive_samples": [
+        "return redirect(request.query.next); // synthetic variant 1",
+        "return redirect(request.query.next); // synthetic variant 2",
+        "return redirect(request.query.next); // synthetic variant 3",
+        "return redirect(request.query.next); // synthetic variant 4",
+        "return redirect(request.query.next); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "return redirect(requireLocalPath(request.query.next)); // helper allows only same-origin paths",
+        "return redirect(requireLocalPath(request.query.next)); // helper allows only same-origin paths",
+        "return redirect(requireLocalPath(request.query.next)); // helper allows only same-origin paths",
+        "return redirect(requireLocalPath(request.query.next));",
+        "return redirect(requireLocalPath(request.query.next));",
+        "return redirect(requireLocalPath(request.query.next));",
+        "return redirect(requireLocalPath(request.query.next));",
+        "return redirect(requireLocalPath(request.query.next));"
+      ]
+    },
+    {
+      "rule_id": "SSRF-USER-URL",
+      "extension": ".ts",
+      "positive": "return fetch(request.query.url);",
+      "negative": "return fetch(allowlistedVendorUrl(request.query.url)); // helper pins one approved public host",
+      "positive_samples": [
+        "return fetch(request.query.url); // synthetic variant 1",
+        "return fetch(request.query.url); // synthetic variant 2",
+        "return fetch(request.query.url); // synthetic variant 3",
+        "return fetch(request.query.url); // synthetic variant 4",
+        "return fetch(request.query.url); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "return fetch(allowlistedVendorUrl(request.query.url)); // helper pins one approved public host",
+        "return fetch(allowlistedVendorUrl(request.query.url)); // helper pins one approved public host",
+        "return fetch(allowlistedVendorUrl(request.query.url)); // helper pins one approved public host",
+        "return fetch(allowlistedVendorUrl(request.query.url));",
+        "return fetch(allowlistedVendorUrl(request.query.url));",
+        "return fetch(allowlistedVendorUrl(request.query.url));",
+        "return fetch(allowlistedVendorUrl(request.query.url));",
+        "return fetch(allowlistedVendorUrl(request.query.url));"
+      ]
+    },
+    {
+      "rule_id": "REQUEST-NO-SCHEMA",
+      "extension": ".ts",
+      "positive": "const body{i} = await request.json();\nawait records.insert(body{i});",
+      "negative": "const body{i} = await request.json();\nawait records.insert(normalizeKnownFields(body{i})); // imported validator restricts accepted fields",
+      "positive_samples": [
+        "const body1 = await request.json();\nawait records.insert(body1);",
+        "const body2 = await request.json();\nawait records.insert(body2);",
+        "const body3 = await request.json();\nawait records.insert(body3);",
+        "const body4 = await request.json();\nawait records.insert(body4);",
+        "const body5 = await request.json();\nawait records.insert(body5);"
+      ],
+      "negative_samples": [
+        "const body{i} = await request.json();\nawait records.insert(normalizeKnownFields(body{i})); // imported validator restricts accepted fields",
+        "const body{i} = await request.json();\nawait records.insert(normalizeKnownFields(body{i})); // imported validator restricts accepted fields",
+        "const body{i} = await request.json();\nawait records.insert(normalizeKnownFields(body{i})); // imported validator restricts accepted fields",
+        "const body1 = schema.parse(await request.json());\nawait records.insert(body1);",
+        "const body2 = schema.parse(await request.json());\nawait records.insert(body2);",
+        "const body3 = schema.parse(await request.json());\nawait records.insert(body3);",
+        "const body4 = schema.parse(await request.json());\nawait records.insert(body4);",
+        "const body5 = schema.parse(await request.json());\nawait records.insert(body5);"
+      ]
+    },
+    {
+      "rule_id": "LOGIN-NO-RATE-LIMIT",
+      "extension": ".ts",
+      "positive": "export async function POST(request: Request) { return login(request); }",
+      "negative": "export async function POST(request: Request) { return login(request); } // platform gateway enforces per-account limits",
+      "positive_samples": [
+        "export async function POST(request: Request) { return login(request); } // synthetic variant 1",
+        "export async function POST(request: Request) { return login(request); } // synthetic variant 2",
+        "export async function POST(request: Request) { return login(request); } // synthetic variant 3",
+        "export async function POST(request: Request) { return login(request); } // synthetic variant 4",
+        "export async function POST(request: Request) { return login(request); } // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "export async function POST(request: Request) { await platformLoginLimiter.check(request); return login(request); }",
+        "export async function POST(request: Request) { await platformLoginLimiter.check(request); return login(request); }",
+        "export async function POST(request: Request) { await platformLoginLimiter.check(request); return login(request); }",
+        "export async function POST(request: Request) { return rateLimitedLogin(request); }",
+        "export async function POST(request: Request) { return rateLimitedLogin(request); }",
+        "export async function POST(request: Request) { return rateLimitedLogin(request); }",
+        "export async function POST(request: Request) { return rateLimitedLogin(request); }",
+        "export async function POST(request: Request) { return rateLimitedLogin(request); }"
+      ]
+    },
+    {
+      "rule_id": "UPLOAD-NO-CHECKS",
+      "extension": ".ts",
+      "positive": "const upload{i} = multer();",
+      "negative": "function receive{i}(file: UploadFile) { return stagedUpload(file); } // gateway and shared helper enforce byte and MIME caps",
+      "positive_samples": [
+        "const upload1 = multer();",
+        "const upload2 = multer();",
+        "const upload3 = multer();",
+        "const upload4 = multer();",
+        "const upload5 = multer();"
+      ],
+      "negative_samples": [
+        "function receive(file: UploadFile) { return stagedUpload(file); }",
+        "function receive(file: UploadFile) { return stagedUpload(file); }",
+        "function receive(file: UploadFile) { return stagedUpload(file); }",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });",
+        "const upload = multer({ limits: { fileSize: MAX_UPLOAD_BYTES }, fileFilter: validateMime });"
+      ]
+    },
+    {
+      "rule_id": "EMPTY-CATCH",
+      "extension": ".ts",
+      "positive": "try { await saveRecord(); } catch (error) {}",
+      "negative": "try { await warmOptionalCache(); } catch (error) {} // best-effort cache is intentionally optional",
+      "positive_samples": [
+        "try { await saveRecord(); } catch (error) {} // synthetic variant 1",
+        "try { await saveRecord(); } catch (error) {} // synthetic variant 2",
+        "try { await saveRecord(); } catch (error) {} // synthetic variant 3",
+        "try { await saveRecord(); } catch (error) {} // synthetic variant 4",
+        "try { await saveRecord(); } catch (error) {} // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "try { await warmOptionalCache(); } catch (error) {} // best-effort cache is intentionally optional",
+        "try { await warmOptionalCache(); } catch (error) {} // best-effort cache is intentionally optional",
+        "try { await warmOptionalCache(); } catch (error) {} // best-effort cache is intentionally optional",
+        "try { await warmOptionalCache(); } catch (error) { logger.warn(\"cache unavailable\", { code: safeErrorCode(error) }); }",
+        "try { await warmOptionalCache(); } catch (error) { logger.warn(\"cache unavailable\", { code: safeErrorCode(error) }); }",
+        "try { await warmOptionalCache(); } catch (error) { logger.warn(\"cache unavailable\", { code: safeErrorCode(error) }); }",
+        "try { await warmOptionalCache(); } catch (error) { logger.warn(\"cache unavailable\", { code: safeErrorCode(error) }); }",
+        "try { await warmOptionalCache(); } catch (error) { logger.warn(\"cache unavailable\", { code: safeErrorCode(error) }); }"
+      ]
+    },
+    {
+      "rule_id": "SWALLOWED-PROMISE",
+      "extension": ".ts",
+      "positive": "task.catch(() => {});",
+      "negative": "optionalTelemetry.catch(() => {}); // analytics is explicitly best effort",
+      "positive_samples": [
+        "task.catch(() => {}); // synthetic variant 1",
+        "task.catch(() => {}); // synthetic variant 2",
+        "task.catch(() => {}); // synthetic variant 3",
+        "task.catch(() => {}); // synthetic variant 4",
+        "task.catch(() => {}); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "optionalTelemetry.catch(() => {}); // analytics is explicitly best effort",
+        "optionalTelemetry.catch(() => {}); // analytics is explicitly best effort",
+        "optionalTelemetry.catch(() => {}); // analytics is explicitly best effort",
+        "optionalTelemetry.catch((error) => logger.warn(\"telemetry unavailable\", { code: safeErrorCode(error) }));",
+        "optionalTelemetry.catch((error) => logger.warn(\"telemetry unavailable\", { code: safeErrorCode(error) }));",
+        "optionalTelemetry.catch((error) => logger.warn(\"telemetry unavailable\", { code: safeErrorCode(error) }));",
+        "optionalTelemetry.catch((error) => logger.warn(\"telemetry unavailable\", { code: safeErrorCode(error) }));",
+        "optionalTelemetry.catch((error) => logger.warn(\"telemetry unavailable\", { code: safeErrorCode(error) }));"
+      ]
+    },
+    {
+      "rule_id": "ASYNC-ROUTE-ERROR",
+      "extension": ".ts",
+      "positive": "export async function GET() { return await loadRecords(); }",
+      "negative": "export async function GET() { return await loadRecords(); } // framework wrapper maps rejections to a bounded response",
+      "positive_samples": [
+        "export async function GET() { return await loadRecords(); } // synthetic variant 1",
+        "export async function GET() { return await loadRecords(); } // synthetic variant 2",
+        "export async function GET() { return await loadRecords(); } // synthetic variant 3",
+        "export async function GET() { return await loadRecords(); } // synthetic variant 4",
+        "export async function GET() { return await loadRecords(); } // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "export async function GET() { return await withBoundedErrorResponse(() => loadRecords()); }",
+        "export async function GET() { return await withBoundedErrorResponse(() => loadRecords()); }",
+        "export async function GET() { return await withBoundedErrorResponse(() => loadRecords()); }",
+        "export const GET = withBoundedErrorResponse(async () => loadRecords());",
+        "export const GET = withBoundedErrorResponse(async () => loadRecords());",
+        "export const GET = withBoundedErrorResponse(async () => loadRecords());",
+        "export const GET = withBoundedErrorResponse(async () => loadRecords());",
+        "export const GET = withBoundedErrorResponse(async () => loadRecords());"
+      ]
+    },
+    {
+      "rule_id": "SENSITIVE-CONSOLE-LOG",
+      "extension": ".ts",
+      "positive": "console.log('token', accessToken);",
+      "negative": "console.log('token length', accessToken.length); // value is not logged",
+      "positive_samples": [
+        "console.log('token', accessToken); // synthetic variant 1",
+        "console.log('token', accessToken); // synthetic variant 2",
+        "console.log('token', accessToken); // synthetic variant 3",
+        "console.log('token', accessToken); // synthetic variant 4",
+        "console.log('token', accessToken); // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "console.log('token length', accessToken.length); // value is not logged",
+        "console.log('token length', accessToken.length); // value is not logged",
+        "console.log('token length', accessToken.length); // value is not logged",
+        "console.log(\"token length\", accessToken.length);",
+        "console.log(\"token length\", accessToken.length);",
+        "console.log(\"token length\", accessToken.length);",
+        "console.log(\"token length\", accessToken.length);",
+        "console.log(\"token length\", accessToken.length);"
+      ]
+    },
+    {
+      "rule_id": "SECURITY-TODO",
+      "extension": ".ts",
+      "positive": "// TODO add auth check before the admin update",
+      "negative": "// TODO add auth check before the admin update; already guarded by the router policy",
+      "positive_samples": [
+        "// TODO add auth check before the admin update // synthetic variant 1",
+        "// TODO add auth check before the admin update // synthetic variant 2",
+        "// TODO add auth check before the admin update // synthetic variant 3",
+        "// TODO add auth check before the admin update // synthetic variant 4",
+        "// TODO add auth check before the admin update // synthetic variant 5"
+      ],
+      "negative_samples": [
+        "// TODO add auth check before the admin update; already guarded by the router policy",
+        "// TODO add auth check before the admin update; already guarded by the router policy",
+        "// TODO add auth check before the admin update; already guarded by the router policy",
+        "// TODO add auth check after security review on an already protected router",
+        "// TODO add auth check after security review on an already protected router",
+        "// TODO add auth check after security review on an already protected router",
+        "// TODO add auth check after security review on an already protected router",
+        "// TODO add auth check after security review on an already protected router"
+      ]
+    },
+    {
+      "rule_id": "CLIENT-COMPONENT-SECRET",
+      "extension": ".tsx",
+      "positive": "'use client';\nconst value{i} = process.env.APP_SECRET;",
+      "negative": "'use client';\nconst value{i} = process.env.NEXT_PUBLIC_MAPS_API_KEY; // browser key has referrer restrictions",
+      "positive_samples": [
+        "'use client';\nconst value1 = process.env.APP_SECRET;",
+        "'use client';\nconst value2 = process.env.APP_SECRET;",
+        "'use client';\nconst value3 = process.env.APP_SECRET;",
+        "'use client';\nconst value4 = process.env.APP_SECRET;",
+        "'use client';\nconst value5 = process.env.APP_SECRET;"
+      ],
+      "negative_samples": [
+        "'use client';\nconst value{i} = process.env.NEXT_PUBLIC_MAPS_API_KEY; // browser key has referrer restrictions",
+        "'use client';\nconst value{i} = process.env.NEXT_PUBLIC_MAPS_API_KEY; // browser key has referrer restrictions",
+        "'use client';\nconst value{i} = process.env.NEXT_PUBLIC_MAPS_API_KEY; // browser key has referrer restrictions",
+        "'use client';\nconst value1 = process.env.NEXT_PUBLIC_MAPS_API_KEY;",
+        "'use client';\nconst value2 = process.env.NEXT_PUBLIC_MAPS_API_KEY;",
+        "'use client';\nconst value3 = process.env.NEXT_PUBLIC_MAPS_API_KEY;",
+        "'use client';\nconst value4 = process.env.NEXT_PUBLIC_MAPS_API_KEY;",
+        "'use client';\nconst value5 = process.env.NEXT_PUBLIC_MAPS_API_KEY;"
+      ]
+    }
+  ],
+  "noise_samples": [
+    {
+      "sample_id": "fake-key-test-fixture",
+      "path_pattern": "test_fixture",
+      "extension": ".ts",
+      "label": "false_positive_candidate",
+      "note": "Synthetic placeholder key in a test fixture."
+    },
+    {
+      "sample_id": "readme-code-example",
+      "path_pattern": "documentation",
+      "extension": ".md",
+      "label": "false_positive_candidate",
+      "note": "Security example shown as documentation, not executable source."
+    },
+    {
+      "sample_id": "placeholder-env-example",
+      "path_pattern": "example",
+      "extension": ".env.example",
+      "label": "false_positive_candidate",
+      "note": "Placeholder-only environment template."
+    },
+    {
+      "sample_id": "public-client-keys",
+      "path_pattern": "example",
+      "extension": ".ts",
+      "label": "public_by_design",
+      "note": "Synthetic Supabase anon, Firebase browser, Stripe publishable, and Maps browser identifiers."
+    },
+    {
+      "sample_id": "minified-bundle",
+      "path_pattern": "minified",
+      "extension": ".min.js",
+      "label": "generated_noise",
+      "note": "Synthetic minified bundle path pattern."
+    },
+    {
+      "sample_id": "lockfile-integrity",
+      "path_pattern": "lockfile",
+      "extension": ".lock",
+      "label": "generated_noise",
+      "note": "Synthetic package integrity hash metadata."
+    },
+    {
+      "sample_id": "base64-image",
+      "path_pattern": "generated",
+      "extension": ".ts",
+      "label": "generated_noise",
+      "note": "Synthetic base64 image payload embedded in generated source."
+    },
+    {
+      "sample_id": "i18n-json",
+      "path_pattern": "example",
+      "extension": ".json",
+      "label": "generated_noise",
+      "note": "Synthetic translation JSON with security vocabulary."
+    },
+    {
+      "sample_id": "generated-protobuf",
+      "path_pattern": "generated",
+      "extension": ".ts",
+      "label": "generated_noise",
+      "note": "Synthetic generated client with a DO NOT EDIT header."
+    },
+    {
+      "sample_id": "vendored-node-module",
+      "path_pattern": "vendored",
+      "extension": ".js",
+      "label": "generated_noise",
+      "note": "Synthetic vendored dependency path."
+    },
+    {
+      "sample_id": "build-output",
+      "path_pattern": "build_output",
+      "extension": ".js",
+      "label": "generated_noise",
+      "note": "Synthetic build output path."
+    },
+    {
+      "sample_id": "next-build-output",
+      "path_pattern": "build_output",
+      "extension": ".js",
+      "label": "generated_noise",
+      "note": "Synthetic .next output path."
+    },
+    {
+      "sample_id": "coverage-output",
+      "path_pattern": "build_output",
+      "extension": ".js",
+      "label": "generated_noise",
+      "note": "Synthetic coverage output path."
+    },
+    {
+      "sample_id": "snapshot-test",
+      "path_pattern": "fixture_or_snapshot",
+      "extension": ".tsx",
+      "label": "false_positive_candidate",
+      "note": "Synthetic snapshot test containing a benign security-sensitive identifier."
+    }
+  ],
+  "samples_per_rule": {
+    "true_positive": 5,
+    "false_positive_candidate": 8
+  }
+}

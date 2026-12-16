@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "rules": [
+    {
+      "rule_id": "API-AUTH-MISSING",
+      "extension": ".ts",
+      "positive": "export async function GET() { return listPrivateRecords(); }",
+      "negative": [
+        "export async function GET() { return protectRoute(listPrivateRecords); }",
+        "export async function GET() { return withAuth(listPrivateRecords); }",
+        "export async function GET() { requireAuth(); return listPrivateRecords(); }",
+        "export async function GET() { return authMiddleware(listPrivateRecords); }"
+      ]
+    },
+    {
+      "rule_id": "IDOR-RESOURCE-ID",
+      "extension": ".ts",
+      "positive": "return db.findById(request.params.id);",
+      "negative": [
+        "return tenantScopedRecords.findById(request.params.id);",
+        "return findOwnedById(user.id, request.params.id);",
+        "const record = records.findById(request.params.id); if (record.ownerId !== user.id) throw new Error();",
+        "authorizeRecord(user.id, request.params.id); return records.findById(request.params.id);"
+      ]
+    },
+    {
+      "rule_id": "REQUEST-NO-SCHEMA",
+      "extension": ".ts",
+      "positive": "const body = await request.json();\nawait records.insert(body);",
+      "negative": [
+        "const body = await request.json();\nawait records.insert(schema.parse(body));",
+        "const body = await request.json();\nawait records.insert(normalizeKnownFields(body));",
+        "const body = await request.json();\nvalidateBody(body);\nawait records.insert(body);",
+        "const body = await request.json();\nif (typeof body.name !== 'string') throw new Error();\nawait records.insert(body);"
+      ]
+    },
+    {
+      "rule_id": "VERBOSE-ERROR-EXPOSURE",
+      "extension": ".ts",
+      "positive": "return Response.json({ error: error.message });",
+      "negative": [
+        "return Response.json({ error: safePublicErrorCode(error) });",
+        "return Response.json({ error: mapPublicError(error) });",
+        "return Response.json({ error: toPublicErrorCode(error) });",
+        "return Response.json({ error: publicErrorCodeFor(error) });"
+      ]
+    }
+  ]
+}

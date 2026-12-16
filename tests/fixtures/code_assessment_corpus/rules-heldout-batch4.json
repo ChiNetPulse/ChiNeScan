@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "rules": [
+    {
+      "rule_id": "CORS-WILDCARD-CREDENTIALS",
+      "extension": ".ts",
+      "positive_samples": [
+        "const apiCors1 = { origin: '*', credentials: true };",
+        "const apiCors2 = { origin: '*', credentials: true };",
+        "const apiCors3 = { origin: '*', credentials: true };"
+      ],
+      "negative_samples": [
+        "const demoCors = { origin: '*', credentials: true };",
+        "const demoCors = { origin: '*', credentials: true };",
+        "const demoCors = { origin: '*', credentials: true };",
+        "const apiCors = { origin: approvedOrigins, credentials: true };"
+      ]
+    },
+    {
+      "rule_id": "TLS-VERIFY-DISABLED",
+      "extension": ".ts",
+      "positive_samples": [
+        "const outboundClient = { rejectUnauthorized: false };",
+        "const tlsAgent = { rejectUnauthorized: false };",
+        "const requestOptions = { rejectUnauthorized: false };"
+      ],
+      "negative_samples": [
+        "const fixtureClient = { rejectUnauthorized: false }; // loopback self-signed fixture",
+        "const fixtureClient = { rejectUnauthorized: false }; // loopback self-signed fixture",
+        "const fixtureClient = { rejectUnauthorized: false }; // loopback self-signed fixture",
+        "const outboundClient = { rejectUnauthorized: true };"
+      ]
+    },
+    {
+      "rule_id": "OPEN-REDIRECT",
+      "extension": ".ts",
+      "positive_samples": [
+        "return redirect(request.query.next);",
+        "return redirect(request.query.returnTo);",
+        "response.redirect(req.query.destination);"
+      ],
+      "negative_samples": [
+        "return redirect(requireLocalPath(request.query.next));",
+        "return redirect(safeRedirectPath(request.query.returnTo));",
+        "return redirect(sameOriginPath(request.query.destination));",
+        "return redirect('/account');"
+      ]
+    },
+    {
+      "rule_id": "SSRF-USER-URL",
+      "extension": ".ts",
+      "positive_samples": [
+        "return fetch(request.query.url);",
+        "return fetch(req.body.target);",
+        "return fetch(request.params.endpoint);"
+      ],
+      "negative_samples": [
+        "return fetch(allowlistedVendorUrl(request.query.url));",
+        "return fetch(validateExternalUrl(req.body.target));",
+        "return fetch(resolveAuthorizedPublicUrl(request.params.endpoint));",
+        "return fetch('https://service.invalid/health');"
+      ]
+    }
+  ]
+}

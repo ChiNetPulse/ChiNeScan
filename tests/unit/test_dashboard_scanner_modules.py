@@ -130,6 +130,8 @@ def test_low_risk_code_assessment_findings_do_not_reduce_score(
     assert score["score"] == 100
     assert score["findings"][0]["penalty"] == 0
     assert score["findings"][0]["assessment_bucket"] == "probably_low_risk"
+    assert score["findings"][0]["score_factor"] == 0.0
+    assert "factor 0.0 and do not reduce the score" in score["findings"][0]["excluded_reason"]
     assert score["score_ledger_total"] == score["score"]
     assert repository.get("finding", "code-test-finding")["severity"] == "high"
     repository.close()

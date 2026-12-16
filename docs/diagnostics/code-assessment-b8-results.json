@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "lever": "B8 triage audit and show-everything switch",
+  "fixed_runtime_baseline_commit": "e8534656a09285432a0c89423fdf2de4e538b77b",
+  "repository_metrics": {
+    "files_scanned": 506,
+    "source_lines": 137606,
+    "findings_before": 177,
+    "findings_after": 177,
+    "triage_before": {
+      "worth_fixing": 33,
+      "verify_before_changing": 41,
+      "probably_low_risk": 103
+    },
+    "triage_after": {
+      "worth_fixing": 33,
+      "verify_before_changing": 41,
+      "probably_low_risk": 103
+    }
+  },
+  "corpus": {
+    "rules": 30,
+    "true_positives_per_rule": 5,
+    "false_positives_per_rule": 8,
+    "precision": 1.0,
+    "recall": 1.0
+  },
+  "runtime_file": "code-assessment-b8-runtime.json",
+  "in_process_timing_file": "b8-analysis-timing.json",
+  "repository_metrics_file": "b8-overlay-metrics.json",
+  "corpus_metrics_file": "b8-corpus-metrics.json",
+  "behavior": {
+    "partition_total_equals_unfiltered": true,
+    "demoted_findings_audited_by_reason_rule_and_path_pattern": true,
+    "show_everything_uses_authenticated_redacted_findings_jsonl": true,
+    "stored_scans_rewritten": false
+  }
+}

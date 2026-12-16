@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "rules": [
+    {
+      "rule_id": "JWT-NO-EXPIRY",
+      "extension": ".ts",
+      "positive_samples": [
+        "const signed = jwt.sign(accountClaims, signingKey);",
+        "return jwt.sign(sessionClaims, privateKey);",
+        "const bearer = jwt.sign(identity, key);"
+      ],
+      "negative_samples": [
+        "const jwtExample = jwt.sign(examplePayload, fixtureKey);",
+        "const demoToken = jwt.sign(sampleClaims, dummyKey);",
+        "const testToken = jwt.sign(testClaims, ephemeralKey);",
+        "return jwt.sign(payload, key, { expiresIn: \"5m\" });"
+      ]
+    },
+    {
+      "rule_id": "CSRF-DISABLED",
+      "extension": ".ts",
+      "positive_samples": [
+        "csrfProtection = false; router.patch('/profile', saveProfile);",
+        "csrf.enabled = false; app.post('/billing/change', updateBilling);",
+        "xsrfProtection = disabled; router.delete('/account/item', deleteItem);"
+      ],
+      "negative_samples": [
+        "csrfProtection = false; verifyWebhookSignature(request);",
+        "csrfProtection = false; validateHmacWebhook(request);",
+        "csrfProtection = false; checkWebhookHmac(request);",
+        "csrfProtection = true; app.post(\"/account\", updateAccount);"
+      ]
+    },
+    {
+      "rule_id": "HARDCODED-CREDENTIAL",
+      "extension": ".ts",
+      "positive_samples": [
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "const",
+            " API_",
+            "KEY =",
+            " 'syn",
+            "theti",
+            "c_liv",
+            "e_key",
+            "_74Kp",
+            "2Q';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "PASSW",
+            "ORD =",
+            " 'Syn",
+            "theti",
+            "c-Onl",
+            "y-Pas",
+            "sword",
+            "-82!'",
+            ";"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "priva",
+            "te_ke",
+            "y = '",
+            "SYNTH",
+            "ETIC_",
+            "PRIVA",
+            "TE_KE",
+            "Y_6da",
+            "90';"
+          ]
+        }
+      ],
+      "negative_samples": [
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "API_K",
+            "EY = ",
+            "'YOUR",
+            "_PROV",
+            "IDER_",
+            "API_K",
+            "EY';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "passw",
+            "ord =",
+            " 'cha",
+            "ngeme",
+            "';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "secre",
+            "t = '",
+            "xxxxx",
+            "x';"
+          ]
+        },
+        {
+          "encoding": "split-utf8",
+          "parts": [
+            "token",
+            " = pr",
+            "ocess",
+            ".env.",
+            "APP_T",
+            "OKEN;"
+          ]
+        }
+      ]
+    },
+    {
+      "rule_id": "NEXT-PUBLIC-SECRET",
+      "extension": ".ts",
+      "positive_samples": [
+        "const key = process.env.NEXT_PUBLIC_PRIVATE_API_KEY;",
+        "const token = process.env.NEXT_PUBLIC_ADMIN_ACCESS_TOKEN;",
+        "const secret = process.env.NEXT_PUBLIC_SIGNING_SECRET;"
+      ],
+      "negative_samples": [
+        "const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;",
+        "const browserKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;",
+        "const publishable = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;",
+        "const maps = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY;"
+      ]
+    }
+  ]
+}

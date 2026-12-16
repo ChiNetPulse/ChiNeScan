@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "split": "held_out_written_after_tuning",
+  "per_rule": [
+    {
+      "rule_id": "SWALLOWED-PROMISE",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "rule_id": "ASYNC-ROUTE-ERROR",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "rule_id": "SENSITIVE-CONSOLE-LOG",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    {
+      "rule_id": "SECURITY-TODO",
+      "true_positive": 3,
+      "false_positive": 0,
+      "false_negative": 0,
+      "true_positive_samples": 3,
+      "false_positive_candidates": 4,
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  ]
+}

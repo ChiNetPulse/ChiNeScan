@@ -271,9 +271,14 @@ describe('workspace graph shell and module workspaces', () => {
       }],
       check_before_changing: [],
       no_action_needed: [{
-        reason: 'Informational signal only.', count: 1, rule_id: 'FIREBASE-API-KEY-INFO',
-        headline: 'Firebase client key', locations: [{ file: 'src/config.ts', line_numbers: [12] }],
+        reason: 'Informational signal only.', count: 2, rule_id: 'FIREBASE-API-KEY-INFO',
+        headline: 'Firebase client key', locations: [
+          { file: 'src/config.ts', line_numbers: [12] },
+          { file: 'src/config.ts', line_numbers: [18] },
+        ],
       }],
+      triage_partition: { unfiltered_findings: findings.length, partition_total: findings.length, by_bucket: { worth_fixing: findings.length } },
+      suppression_audit: { demoted_findings: 0, by_reason_rule_path: [] },
       not_covered: [], controls_inventory: [],
     } as const;
     const summary = {
@@ -294,6 +299,11 @@ describe('workspace graph shell and module workspaces', () => {
       if (path.startsWith('/api/scans?')) return json({ items: [summary], total: 1, limit: 20, offset: 0 });
       if (path.startsWith('/api/findings?')) return json({ items: findings.map(({ finding_id, title, severity, category, confidence, scanner, rule_id }) => ({ finding_id, title, severity, category, confidence, scanner, rule_id })), total: findings.length, limit: 20, offset: 0 });
       if (path === `/api/scans/${scan.scan_id}`) return json({ ...scan, assessment_report: assessmentReport, finding_count: findings.length, coverage_gap_count: scan.coverage?.gaps.length ?? 0, failures: {} });
+      if (path === `/api/scans/${scan.scan_id}/findings.jsonl`) return new Response([
+        JSON.stringify({ type: 'manifest', total_findings: findings.length }),
+        JSON.stringify({ type: 'finding', finding: { ...findings[0], title: 'Original finding retained before triage' }, assessment: { bucket: 'verify_before_changing' } }),
+        JSON.stringify({ type: 'complete', returned_findings: 1 }),
+      ].join('\n'));
       const finding = findings.find((item) => path === `/api/findings/${item.finding_id}`);
       if (finding) return json(JSON.parse(JSON.stringify(finding).replaceAll('redaction-canary', '[REDACTED]')));
       throw new Error(`Unexpected API call: ${path}`);
@@ -310,8 +320,15 @@ describe('workspace graph shell and module workspaces', () => {
     expect(screen.getByText(/generated: 3 excluded/)).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Assessment report' })).toBeInTheDocument();
     expect(screen.getByText('Use a parameterized query.')).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/No action needed \(1\)/));
-    expect(screen.getByText(/src\/config.ts:12: Informational signal only\./)).toBeInTheDocument();
+    expect(screen.getByText(`${findings.length} findings before grouping and triage.`)).toBeInTheDocument();
+    expect(screen.getByText('0 findings moved out of “Fix these first”. Audit counts are grouped by reason, rule, and path class.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show everything' }));
+    expect(await screen.findByText('Original finding retained before triage')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Original findings' })).getByText('Verify before changing', { exact: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide everything' }));
+    fireEvent.click(screen.getByText(/Low risk and suppressed \(2 items, by reason\)/));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all reasons' }));
+    expect(screen.getByText((_, node) => node?.tagName === 'LI' && node.textContent?.includes('2 finding(s) at src/config.ts:12; src/config.ts:18: Informational signal only.') === true)).toBeInTheDocument();
     expect(screen.getAllByText('Untrusted query reaches SQL')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Show raw findings' }));
     fireEvent.click(screen.getByRole('button', { name: findings[0].finding_id.slice(0, 12) + ' →' }));

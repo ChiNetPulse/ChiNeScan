@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "written_after_tuning": true,
+  "rules": [
+    {
+      "rule_id": "SWALLOWED-PROMISE",
+      "extension": ".ts",
+      "positive_samples": [
+        "task.catch(() => {});",
+        "saveRecord().catch(() => {});",
+        "sendNotice().catch(() => {});"
+      ],
+      "negative_samples": [
+        "optionalTelemetry.catch(() => {});",
+        "optionalTelemetry.catch(() => {});",
+        "optionalTelemetry.catch(() => {});",
+        "task.catch((error) => logger.warn(\"failed\", { code: safeErrorCode(error) }));"
+      ]
+    },
+    {
+      "rule_id": "ASYNC-ROUTE-ERROR",
+      "extension": ".ts",
+      "positive_samples": [
+        "export async function GET() { return await loadRecords(); }",
+        "export async function POST() { return await createRecord(); }",
+        "export async function DELETE() { return await removeRecord(); }"
+      ],
+      "negative_samples": [
+        "export async function GET() { return await withBoundedErrorResponse(() => loadRecords()); }",
+        "export async function POST() { return await withBoundedErrorResponse(() => createRecord()); }",
+        "export async function DELETE() { try { return await removeRecord(); } catch (error) { return safeErrorResponse(error); } }",
+        "export const GET = withBoundedErrorResponse(async () => loadRecords());"
+      ]
+    },
+    {
+      "rule_id": "SENSITIVE-CONSOLE-LOG",
+      "extension": ".ts",
+      "positive_samples": [
+        "console.log(\"token\", accessToken);",
+        "console.log(\"password\", accountPassword);",
+        "console.log(\"authorization\", authorizationHeader);"
+      ],
+      "negative_samples": [
+        "console.log(\"token length\", accessToken.length);",
+        "console.log(\"password length\", accountPassword.length);",
+        "console.log(\"authorization length\", authorizationHeader.length);",
+        "console.log(\"request completed\");"
+      ]
+    },
+    {
+      "rule_id": "SECURITY-TODO",
+      "extension": ".ts",
+      "positive_samples": [
+        "// TODO add auth check before admin update",
+        "// FIXME validate webhook signature",
+        "// HACK sanitize this HTML input"
+      ],
+      "negative_samples": [
+        "// TODO add auth check before admin update; already guarded by router policy",
+        "// TODO add auth check after security review complete",
+        "// FIXME validate webhook signature; already protected by verified event middleware",
+        "// TODO update the display label"
+      ]
+    }
+  ]
+}

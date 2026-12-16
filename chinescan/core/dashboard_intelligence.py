@@ -22,7 +22,8 @@ SCORE_FORMULA = (
     "weights: critical=40, high=25, medium=14, low=6, info=2; "
     "clamp(round(100 - sum(severity_weight × confidence × 2^(-age_days/60)) "
     "- 50 × (1 - checks_completed/checks_total)), 0, 100); "
-    "not scored until at least one check completes"
+    "not scored until at least one check completes; Code Assessment factors: "
+    "worth-fixing=1.0, verify-before-changing=0.5, low-risk/suppressed=0.0"
 )
 
 
@@ -173,12 +174,13 @@ class DashboardIntelligence:
                 else 0.0
             )
             excluded_reason = (
-                "Informational findings are excluded from scoring."
-                if assessment_severity == "info"
-                else (
-                    "Low-risk or non-production Code Assessment findings are excluded from scoring."
+                (
+                    "Low-risk and suppressed Code Assessment findings use factor 0.0 and do not "
+                    "reduce the score."
                 )
                 if is_code_assessment and score_factor == 0.0
+                else "Informational findings are excluded from scoring."
+                if assessment_severity == "info"
                 else ""
             )
             metadata = {

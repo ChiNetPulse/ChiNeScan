@@ -77,6 +77,7 @@ class Finding(SchemaRecord):
     references: list[Reference] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     contributing_rule_ids: list[str] = Field(default_factory=list)
+    affected_locations: list[str] = Field(default_factory=list)
     explanation: FindingExplanation | None = None
     verdict: FindingVerdict = FindingVerdict.LEAD
     entry_point: EvidenceLocation | None = None

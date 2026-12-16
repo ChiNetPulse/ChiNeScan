@@ -77,6 +77,120 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
     assert real_secret["bucket"] == "worth_fixing"
     assert real_secret["severity"] == "high"
 
+
+def test_missing_evidence_and_unreachable_paths_are_auditable_and_not_actionable() -> None:
+    no_line = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/app.ts",
+            "line_numbers": [],
+            "evidence": "pattern_match",
+        }
+    )
+    assert no_line["bucket"] == "verify_before_changing"
+    assert "EVIDENCE_LINE_MISSING" in no_line["reason_codes"]
+    assert no_line["confidence_explanation"]
+
+    no_evidence = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/app.ts:12",
+            "line_numbers": [12],
+            "evidence": None,
+        }
+    )
+    assert no_evidence["bucket"] == "verify_before_changing"
+    assert "EVIDENCE_KIND_UNAVAILABLE" in no_evidence["reason_codes"]
+
+    unreachable = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "medium",
+            "confidence": "confirmed",
+            "verdict": "confirmed",
+            "location": "src/app.ts:13",
+            "line_numbers": [13],
+            "evidence": "pattern_match",
+            "tags": ["dead-code"],
+        }
+    )
+    assert unreachable["bucket"] == "verify_before_changing"
+    assert "UNREACHABLE_CODE_PATH" in unreachable["reason_codes"]
+
+
+def test_assessment_partition_and_audit_preserve_every_original_finding() -> None:
+    findings = [
+        {
+            "rule_id": "SQL-INJECTION",
+            "title": "Query uses untrusted input",
+            "description": "Synthetic query reaches an SQL execution call.",
+            "severity": "high",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "src/query.py:12",
+            "line_numbers": [12],
+            "evidence": "pattern_match",
+        },
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "title": "Missing line evidence",
+            "severity": "high",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/legacy.ts",
+            "line_numbers": [],
+            "evidence": "pattern_match",
+        },
+        {
+            "rule_id": "EMPTY-CATCH",
+            "title": "Non-production example",
+            "severity": "high",
+            "confidence": "high",
+            "verdict": "confirmed",
+            "location": "tests/examples/test_demo.py:8",
+            "line_numbers": [8],
+            "evidence": "pattern_match",
+        },
+    ]
+    report = build_assessment_report(findings)
+    partition = report["triage_partition"]
+    assert partition["unfiltered_findings"] == 3
+    assert partition["partition_total"] == 3
+    assert partition["by_bucket"] == {
+        "probably_low_risk": 1,
+        "verify_before_changing": 1,
+        "worth_fixing": 1,
+    }
+    audit = report["suppression_audit"]
+    assert audit["demoted_findings"] == 2
+    assert sum(partition["by_bucket"].values()) == partition["unfiltered_findings"]
+    assert {item["reason_code"] for item in audit["by_reason_rule_path"]} >= {
+        "EVIDENCE_LINE_MISSING",
+    }
+
+
+def test_critical_concrete_finding_remains_actionable_with_visible_confidence() -> None:
+    result = triage_finding(
+        {
+            "rule_id": "DYNAMIC-EVAL",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "verdict": "confirmed",
+            "location": "src/app.ts:14",
+            "line_numbers": [14],
+            "evidence": "pattern_match",
+        }
+    )
+    assert result["bucket"] == "worth_fixing"
+    assert result["severity"] == "critical"
+    assert "Confidence is confirmed" in result["confidence_explanation"]
+
     low_conf = triage_finding(
         {
             "rule_id": "EMPTY-CATCH",
@@ -107,6 +221,7 @@ def test_triage_probably_low_risk_for_non_prod_paths_low_confidence_and_placehol
             }
         )
         assert placeholder["bucket"] == "probably_low_risk", excerpt
+        assert "SECRET_PLACEHOLDER" in placeholder["reason_codes"]
 
 
 def test_triage_verify_before_changing_and_patch_safety() -> None:
@@ -186,6 +301,7 @@ def test_triage_verify_before_changing_and_patch_safety() -> None:
         }
     )
     assert anon_key["bucket"] == "verify_before_changing"
+    assert "PUBLIC_CLIENT_KEY_VERIFY_SCOPE" in anon_key["reason_codes"]
 
     cors = triage_finding(
         {
@@ -220,7 +336,9 @@ def test_triage_worth_fixing_rules_and_error_leakage() -> None:
             "severity": "high",
             "confidence": "possible",
             "verdict": "needs_manual_review",
-            "location": "supabase/functions/get-invoice/index.ts",
+            "location": "supabase/functions/get-invoice/index.ts:42",
+            "line_numbers": [42],
+            "evidence": "pattern_match",
         }
     )
     assert idor["bucket"] == "worth_fixing"
@@ -375,6 +493,19 @@ def test_assessment_report_groups_locations_and_renders_concise_sections() -> No
         },
     ]
     report = build_assessment_report(findings)
+    partition = report["triage_partition"]
+    assert partition["unfiltered_findings"] == len(findings)
+    assert partition["partition_total"] == len(findings)
+    assert sum(partition["by_bucket"].values()) == len(findings)
+    audit = report["suppression_audit"]
+    assert audit["demoted_findings"] == (
+        partition["by_bucket"].get("verify_before_changing", 0)
+        + partition["by_bucket"].get("probably_low_risk", 0)
+    )
+    assert all(
+        row["reason_code"] and row["rule_id"] and row["path_pattern"] and row["count"] > 0
+        for row in audit["by_reason_rule_path"]
+    )
     assert len(report["fix_list"]) == 2
     function_group = next(item for item in report["fix_list"] if item["edge_function"])
     overlap_group = next(item for item in report["fix_list"] if not item["edge_function"])
@@ -389,6 +520,8 @@ def test_assessment_report_groups_locations_and_renders_concise_sections() -> No
     assert markdown.count(HONEST_SCOPE_STATEMENT) == 1
     assert "sos-monitor returns internal error text to clients" in markdown
     assert "Where: supabase/functions/sos-monitor/index.ts:20" in markdown
+    assert "## Triage audit" in markdown
+    assert "Original findings: 4; partitioned findings: 4;" in markdown
 
 
 def test_assessment_report_deduplicates_same_rule_across_files_and_lints_prose() -> None:
@@ -427,7 +560,9 @@ def test_assessment_report_deduplicates_same_rule_across_files_and_lints_prose()
     assert len(normalized_sentences) == len(set(normalized_sentences))
     assert "requires review" not in markdown.casefold()
     assert "static first-pass evidence only" not in markdown.casefold()
-    assert "confidence" not in markdown.casefold()
+    assert "Confidence is possible" in markdown
+    assert "Problem (worth_fixing)" not in markdown
+    assert "Problem (verify_before_changing)" not in markdown
     assert "verdict" not in markdown.casefold()
 
 
@@ -522,7 +657,11 @@ def test_report_keeps_each_grouped_problem_and_renders_low_risk_locations() -> N
     assert "Submit handler returns internal error details" in markdown
     assert "Return a generic client error and log redacted diagnostics server-side." in markdown
     assert "Assert the response hides error details and logs remain redacted." in markdown
-    assert "probably_low_risk" in markdown
+    assert "Low risk and suppressed (1 items, by reason)" in markdown
+    assert "Problem (probably_low_risk)" not in markdown
+    assert "Fix these first" in markdown
+    assert "Verify before changing" in markdown
+    assert "Confidence is" in markdown
     assert "supabase/functions/submit/index.ts:40" in markdown
     assert "src/route.ts:20:20" not in markdown
     assert "(also matched: REQUEST-NO-SCHEMA)" in markdown
@@ -530,6 +669,29 @@ def test_report_keeps_each_grouped_problem_and_renders_low_risk_locations() -> N
     assert "Apply the smallest change that addresses the observed behavior" not in markdown
     assert "Use a verified application-specific value" not in markdown
     assert "Apply a context-appropriate change" not in markdown
+
+
+def test_low_risk_report_count_includes_findings_grouped_across_files() -> None:
+    findings = [
+        {
+            "rule_id": "SUPABASE-POLICY-SERVICE-ROLE-INFO",
+            "title": "Informational service role policy note",
+            "description": "Policy metadata is present.",
+            "severity": "info",
+            "confidence": "informational",
+            "verdict": "lead",
+            "location": f"supabase/migrations/policy-{index}.sql:{index}",
+            "line_numbers": [index],
+        }
+        for index in range(1, 4)
+    ]
+
+    report = build_assessment_report(findings)
+
+    assert len(report["no_action_needed"]) == 1
+    item = report["no_action_needed"][0]
+    assert item["count"] == 3
+    assert len(item["locations"]) == 3
 
 
 def test_every_builtin_rule_has_rule_specific_fix_and_verification_text() -> None:
@@ -665,15 +827,15 @@ def test_api_finding_summary_and_detail_include_non_persisted_triage(tmp_path) -
     listing = client.get("/api/findings", headers=headers)
     assert listing.status_code == 200
     item = listing.json()["items"][0]
-    assert item["triage"]["bucket"] == "worth_fixing"
+    assert item["triage"]["bucket"] == "verify_before_changing"
     assert item["assessment"]["headline"] == "Internal error details exposed"
-    assert item["assessment"]["bucket"] == "worth_fixing"
+    assert item["assessment"]["bucket"] == "verify_before_changing"
     assert item["triage"]["edge_function"] == "create-order"
     assert item["triage"]["patch_safety"]["safe_to_apply_blindly"] is False
 
     detail = client.get(f"/api/findings/{finding.finding_id}", headers=headers)
     assert detail.status_code == 200
-    assert detail.json()["triage"]["bucket"] == "worth_fixing"
+    assert detail.json()["triage"]["bucket"] == "verify_before_changing"
     assert detail.json()["assessment"]["verify_steps"]
     assert "status code" in detail.json()["triage"]["verify_first"].casefold()
 
@@ -804,12 +966,14 @@ def test_scan_detail_includes_scope_statement_hints_and_not_covered(tmp_path) ->
     assert body["scope_statement"] == HONEST_SCOPE_STATEMENT
     assert body["framework_hints"] == ["nextjs", "supabase"]
     assert body["framework_hints_inferred"] is False
-    assert body["triage_summary"]["worth_fixing"] == 1
+    assert body["triage_summary"]["verify_before_changing"] == 1
     assert body["triage_summary"]["not_covered"] == len(body["not_covered"])
     assert any("gitleaks git ." in item["commands"] for item in body["not_covered"])
-    assert body["assessment_report"]["fix_list"]
+    assert body["assessment_report"]["fix_list"] == []
+    assert body["assessment_report"]["check_before_changing"]
     markdown = client.get(f"/api/scans/{scan.scan_id}/assessment-report.md", headers=headers)
     assert markdown.status_code == 200
-    assert "## FIX LIST" in markdown.text
+    assert "## Fix these first" in markdown.text
+    assert "## Verify before changing" in markdown.text
     assert markdown.text.count(HONEST_SCOPE_STATEMENT) == 1
     app.state.repository.close()

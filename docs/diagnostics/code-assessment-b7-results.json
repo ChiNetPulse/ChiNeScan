@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "lever": "B7 score weighting and formula parity",
+  "repo_scans": [
+    {
+      "exit_code": 0,
+      "variant": "before",
+      "start_utc": "2026-12-16T01:00:06.774Z",
+      "end_utc": "2026-12-16T01:00:46.926Z",
+      "metrics_file": "code-assessment-b7-before.json",
+      "wall_seconds": 40.152
+    },
+    {
+      "exit_code": 0,
+      "variant": "after",
+      "start_utc": "2026-12-16T01:00:46.951Z",
+      "end_utc": "2026-12-16T01:01:27.191Z",
+      "metrics_file": "code-assessment-b7-after.json",
+      "wall_seconds": 40.24
+    }
+  ],
+  "repository_counts": {
+    "worth_fixing_before": 33,
+    "verify_after": 41,
+    "verify_before": 41,
+    "findings_before": 177,
+    "worth_fixing_after": 33,
+    "findings_after": 177,
+    "low_risk_after": 103,
+    "low_risk_before": 103
+  },
+  "score_policy_file": "code-assessment-b7-score-policy.md",
+  "runtime_file": "code-assessment-b7-runtime.json",
+  "in_process_timing_file": "code-assessment-b7-analysis-timing.json",
+  "tests": {
+    "rust": "3 crate tests passed",
+    "score_factor_python": "13 focused tests passed",
+    "formula_parity": "Python SCORE_FORMULA matches Rust SCORE_FORMULA exactly"
+  },
+  "historical_scans_rewritten": false
+}

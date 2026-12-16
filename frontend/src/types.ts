@@ -63,6 +63,7 @@ export type AssessmentItem = {
   headline: string;
   severity: Severity;
   confidence: string;
+  confidence_explanation?: string;
   bucket: TriageBucket;
   priority_rank: number;
   why_it_matters: string;
@@ -77,6 +78,9 @@ export type AssessmentItem = {
     rule_id: string;
     headline: string;
     bucket: TriageBucket;
+    confidence: string;
+    confidence_explanation?: string;
+    reason_codes?: string[];
     why_it_matters: string;
     fix_steps: string[];
     verify_steps: string[];
@@ -94,8 +98,24 @@ export type AssessmentReport = {
     count: number;
     rule_id?: string;
     headline?: string;
+    reason_codes?: string[];
     locations?: Array<{ file: string; line_numbers: number[] }>;
   }>;
+  low_risk_summary?: { items: number; by_reason: Record<string, number> };
+  triage_partition?: {
+    unfiltered_findings: number;
+    partition_total: number;
+    by_bucket: Partial<Record<TriageBucket, number>>;
+  };
+  suppression_audit?: {
+    demoted_findings: number;
+    by_reason_rule_path: Array<{
+      reason_code: string;
+      rule_id: string;
+      path_pattern: string;
+      count: number;
+    }>;
+  };
   not_covered: NotCoveredItem[];
   controls_inventory: Array<{ function: string; controls: Record<string, string> }>;
 };
