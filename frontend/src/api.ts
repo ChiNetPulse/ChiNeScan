@@ -1,4 +1,4 @@
-import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, TotpStatus, WebsiteAuditResult, SSLAnalysisResult, NmapScanResult } from './types';
+import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, TotpStatus, WebsiteAuditResult, SSLAnalysisResult, NmapScanResult, WalletLookupResult } from './types';
 
 export function safeLocalUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.trim() !== value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
@@ -80,6 +80,13 @@ export type PlatformInvitationDelivery = {
 export const api = {
   websiteAudit: (body: { target: string; operator: string; assert_ownership: true }) => request<WebsiteAuditResult>('/api/website-auditor/scans', { method: 'POST', body: JSON.stringify(body) }),
   sslAnalysis: (body: { hostname: string; port: number; operator: string; assert_ownership: true }) => request<SSLAnalysisResult>('/api/ssl-analyzer/scans', { method: 'POST', body: JSON.stringify(body) }),
+  walletLookup: (params: { address: string; chain?: string; page?: number; page_size?: number }) => {
+    const query = new URLSearchParams({ address: params.address });
+    if (params.chain) query.set('chain', params.chain);
+    if (params.page) query.set('page', String(params.page));
+    if (params.page_size) query.set('page_size', String(params.page_size));
+    return request<WalletLookupResult>(`/api/wallet/lookup?${query.toString()}`);
+  },
   nmapStatus: () => request<{ integration: string; enabled: boolean; configuration_ready: boolean; readiness_code: string | null; readiness_reasons: string[]; profiles: string[]; target_types: string[]; hostname_targets_supported: boolean }>('/api/integrations/nmap/status'),
   nmapProfiles: () => request<{ profiles: Array<{ name: string; description: string; max_ports: number; external_operations: boolean }> }>('/api/nmap/profiles'),
   nmapScan: (body: { target: string; profile: string; ports: number[]; authorization_confirmed: boolean }) => request<{ id: string; result: NmapScanResult }>('/api/nmap/scans', { method: 'POST', body: JSON.stringify(body) }),

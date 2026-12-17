@@ -1,0 +1,136 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WalletTracerWorkspace } from './WalletTracerWorkspace';
+
+describe('WalletTracerWorkspace', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('looks up an address, renders balance cards, switches chains, and handles empty/error states', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+          family: 'evm',
+          queried_chain: null,
+          warnings: [],
+          cached: false,
+          chains: [
+            {
+              balance: {
+                chain: 'ethereum',
+                chain_label: 'Ethereum',
+                chain_id: 1,
+                symbol: 'ETH',
+                balance: '1.25',
+                balance_wei: '1250000000000000000',
+                explorer_url: 'https://etherscan.io/address/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+              },
+              transactions: {
+                chain: 'ethereum',
+                address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+                page: 1,
+                page_size: 25,
+                has_more: false,
+                items: [
+                  {
+                    hash: '0xabc1234567890abcdef',
+                    timestamp: '2026-12-17T10:00:00Z',
+                    from: '0x1111111111111111111111111111111111111111',
+                    to: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+                    value: '0.5',
+                    symbol: 'ETH',
+                    fee: '0.00021',
+                    status: 'success',
+                    direction: 'in',
+                    block: 100,
+                    explorer_url: 'https://etherscan.io/tx/0xabc1234567890abcdef',
+                    tx_type: 'native',
+                  },
+                ],
+              },
+            },
+            {
+              balance: {
+                chain: 'base',
+                chain_label: 'Base',
+                chain_id: 8453,
+                symbol: 'ETH',
+                balance: '0.1',
+                balance_wei: '100000000000000000',
+                explorer_url: 'https://basescan.org/address/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+              },
+              transactions: {
+                chain: 'base',
+                address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+                page: 1,
+                page_size: 25,
+                has_more: false,
+                items: [],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
+    fireEvent.change(screen.getByLabelText('EVM wallet address'), {
+      target: { value: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
+
+    expect(await screen.findByText('1.25 ETH')).toBeTruthy();
+    expect(screen.getByText('0.1 ETH')).toBeTruthy();
+    expect(screen.getByText('IN')).toBeTruthy();
+    expect(screen.getByText('0.5 ETH')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/wallet/lookup?address=0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+      expect.objectContaining({ credentials: 'same-origin' }),
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Base' }));
+    await waitFor(() => {
+      expect(screen.getByText('No transactions found on Base for this page.')).toBeTruthy();
+    });
+  });
+
+  it('shows empty and error states cleanly', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            address: '0x0000000000000000000000000000000000000001',
+            family: 'evm',
+            queried_chain: null,
+            warnings: [],
+            cached: false,
+            chains: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ detail: 'Invalid EVM address.' }),
+          { status: 422, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
+    fireEvent.change(screen.getByLabelText('EVM wallet address'), {
+      target: { value: '0x0000000000000000000000000000000000000001' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
+    expect(await screen.findByText('No EVM activity found')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('EVM wallet address'), {
+      target: { value: 'bad' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
+    expect(await screen.findByText('Invalid EVM address.')).toBeTruthy();
+  });
+});

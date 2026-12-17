@@ -28,6 +28,7 @@ const SystemStatus = lazy(() => import('./SystemStatus').then((m) => ({ default:
 const ScannerWorkspace = lazy(() => import('./ScannerWorkspace').then((m) => ({ default: m.ScannerWorkspace })));
 const WebsiteAuditorWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.WebsiteAuditorWorkspace })));
 const SSLAnalyzerWorkspace = lazy(() => import('./WebAssessmentWorkspaces').then((m) => ({ default: m.SSLAnalyzerWorkspace })));
+const WalletTracerWorkspace = lazy(() => import('./WalletTracerWorkspace').then((m) => ({ default: m.WalletTracerWorkspace })));
 const WorkspaceGraphPanel = lazy(() => import('./WorkspaceGraphPanel').then((m) => ({ default: m.WorkspaceGraphPanel })));
 
 type Section =
@@ -45,6 +46,7 @@ type Section =
   | 'modules'
   | 'website-auditor'
   | 'ssl-analyzer'
+  | 'wallet-tracer'
   | 'reports'
   | 'nmap'
   | 'users'
@@ -68,6 +70,7 @@ const SECTION_PATHS: Record<Section, string> = {
   reports: '/reports',
   'website-auditor': '/website-auditor',
   'ssl-analyzer': '/ssl-analyzer',
+  'wallet-tracer': '/wallet-tracer',
   nmap: '/nmap',
   users: '/users',
   invite: '/invite',
@@ -83,6 +86,7 @@ const NAV_GROUPS: Array<{ label: string; items: Array<{ section: Section; glyph:
     { section: 'nmap', glyph: '⌖', label: 'Network Scanner' },
     { section: 'website-auditor', glyph: '⌁', label: 'Website Auditor' },
     { section: 'ssl-analyzer', glyph: '◍', label: 'SSL Analyzer' },
+    { section: 'wallet-tracer', glyph: '◈', label: 'Wallet Tracer' },
     { section: 'chain', glyph: '◎', label: 'On-chain Tracing' },
   ] },
   { label: 'RECORDS', items: [
@@ -413,7 +417,7 @@ export function App() {
     />;
 
   const isGraphExperience = section === 'overview' || section === 'reports';
-  const title = section === 'users' ? 'Users' : section === 'invite' ? 'Invite a user' : section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : 'Log analysis';
+  const title = section === 'users' ? 'Users' : section === 'invite' ? 'Invite a user' : section === 'nmap' ? 'Network Scanner' : section === 'chain' ? 'On-chain tracing' : section === 'reports' ? 'Vulnerability Reporter' : section === 'overview' ? 'Overview' : section === 'scans' ? 'Scan history' : section === 'findings' ? 'Findings' : section === 'cases' ? 'Cases' : section === 'jobs' ? 'Code assessments' : section === 'projects' ? 'Projects' : section === 'malware' ? 'Malware triage' : section === 'status' ? 'System status' : section === 'modules' ? 'Modules' : section === 'account' ? 'Account security' : section === 'website-auditor' ? 'Website Auditor' : section === 'ssl-analyzer' ? 'SSL Analyzer' : section === 'wallet-tracer' ? 'Wallet Tracer' : 'Log analysis';
   const visibleNavGroups = NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => ((item.section !== 'status' && item.section !== 'users') || platformRole === 'superuser') && (item.section !== 'invite' || platformRole === 'partner') && item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase())),
@@ -478,7 +482,7 @@ export function App() {
     <main className="video-main">
       {isGraphExperience && <h1 className="scene-sr-heading">{title}</h1>}
       <section className={`page-content video-workspace-content ${isGraphExperience ? 'is-home' : ''}`}>
-        <div className={`page-heading ${isGraphExperience ? 'home-page-heading' : ''}`} aria-hidden={isGraphExperience}><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'reports' ? 'Reports from stored Code Assessment scans and findings, with coverage limits shown explicitly.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'reports', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
+        <div className={`page-heading ${isGraphExperience ? 'home-page-heading' : ''}`} aria-hidden={isGraphExperience}><div><div className="eyebrow">LOCAL ANALYST WORKSPACE</div><h1>{title}</h1><p>{section === 'nmap' ? 'Scan an explicitly authorized IP or CIDR after confirming authorization for this scan.' : section === 'reports' ? 'Reports from stored Code Assessment scans and findings, with coverage limits shown explicitly.' : section === 'overview' ? 'A clear view of your locally stored assessment activity.' : section === 'scans' ? 'Review completed and partial local assessments.' : section === 'findings' ? 'Triage heuristic findings with evidence and uncertainty in view.' : section === 'cases' ? 'Investigate persisted scans with notes, links, timelines, and reports.' : section === 'jobs' ? 'Start and review bounded assessments of operator-approved local projects.' : section === 'projects' ? 'Organize approved code folders and review their assessment history.' : section === 'malware' ? 'Static triage of operator-registered samples. No execution.' : section === 'status' ? 'Check local service connectivity, readiness, and recent errors.' : section === 'modules' ? 'Review what each module can assess today and where its coverage stops.' : section === 'account' ? 'Manage your password, TOTP two-factor authentication, and recovery codes.' : section === 'website-auditor' ? 'Review authorized redirects, cookie flags, robots.txt, security.txt, and security headers.' : section === 'ssl-analyzer' ? 'Inspect certificate and TLS posture with one explicitly authorized handshake.' : section === 'wallet-tracer' ? 'Look up live EVM balances and transaction history across supported chains.' : 'Analyze operator-approved local exports with bounded parsing and local detections.'}</p></div>{!['overview', 'reports', 'cases', 'jobs', 'logs', 'projects', 'status', 'modules', 'nmap', 'account', 'website-auditor', 'ssl-analyzer', 'wallet-tracer'].includes(section) && <div className="list-controls"><label className="filter-control"><span aria-hidden="true">⌕</span><select aria-label={section === 'scans' ? 'Filter scan status' : 'Filter finding severity'} value={filter} onChange={(event) => { setPage(0); setFilter(event.target.value); }}><option value="">All {section === 'scans' ? 'statuses' : 'severities'}</option>{section === 'scans' ? <><option value="complete">Complete</option><option value="partial">Partial</option></> : <>{['critical','high','medium','low','info'].map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</>}</select></label></div>}</div>
         {error && <div className="alert-error" role="alert"><span>!</span><div><strong>We couldn’t load this view</strong><p>{error}</p></div><button onClick={() => void loadSection(section, page * 20, filter)}>Retry</button></div>}
         {busy && <div className="loading-line" aria-label="Loading"><span /></div>}
         <Suspense fallback={<div className="skeleton-card"/>}>
@@ -521,6 +525,7 @@ export function App() {
           {section === 'invite' && platformRole === 'partner' && <UsersWorkspace role="partner" />}
           {section === 'website-auditor' && (platformRole === 'user' && platformPlan === 'free' ? <PlanLocked module="Website Auditor" /> : <WebsiteAuditorWorkspace onUnauthorized={signOut} />)}
           {section === 'ssl-analyzer' && (platformRole === 'user' && platformPlan === 'free' ? <PlanLocked module="SSL Analyzer" /> : <SSLAnalyzerWorkspace onUnauthorized={signOut} />)}
+          {section === 'wallet-tracer' && <WalletTracerWorkspace onUnauthorized={signOut} />}
           {platformRole === 'user' && <UsagePanel />}
         </Suspense>
       </section>

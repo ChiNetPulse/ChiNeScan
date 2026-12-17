@@ -194,6 +194,7 @@ from chinescan.web.repository_execution_api import create_repository_router
 from chinescan.web.request_auth import RequestAuthorizationCache
 from chinescan.web.route_policy import route_policy
 from chinescan.web.ssl_analyzer_api import create_ssl_analyzer_router
+from chinescan.web.wallet_api import create_wallet_router
 from chinescan.web.website_auditor_api import create_website_auditor_router
 
 COOKIE_NAME = "chinescan_session"
@@ -968,6 +969,7 @@ def create_app(
                 active_settings.rate_limit_window_seconds,
             ),
             "artex": (active_settings.integrations.artex.requests_per_minute, 60),
+            "wallet_lookup": (30, 60),
         }
     )
     hard_denied, soft_denied = policy_paths(active_settings)
@@ -2181,6 +2183,13 @@ def create_app(
         repository, organization_service, current_session, require_csrf
     )
     application.router.routes.extend(ssl_analyzer_router.routes)
+
+    wallet_router = create_wallet_router(
+        current_session,
+        rate_limiter,
+        trusted_proxy=active_settings.trusted_proxy,
+    )
+    application.router.routes.extend(wallet_router.routes)
 
     chain_execution_router = create_chain_execution_router(
         execution_governance, governed_domain_worker, current_session, require_csrf
@@ -4924,6 +4933,7 @@ def create_app(
             "/modules",
             "/website-auditor",
             "/ssl-analyzer",
+            "/wallet-tracer",
             "/nmap",
         ):
 
