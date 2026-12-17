@@ -109,16 +109,16 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
       <section className="panel-card" aria-label="Wallet Tracer">
         <div>
           <h2>Wallet Tracer</h2>
-          <p>Inspect live balances and transaction history for EVM (Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche), Tron (TRX + TRC-20), and Bitcoin (BTC) addresses. Results are fetched live and not stored.</p>
+          <p>Inspect live balances and transaction history for EVM (Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche), Tron (TRX + TRC-20), Bitcoin (BTC), and Solana (SOL + SPL) addresses. Results are fetched live and not stored.</p>
         </div>
         <form className="security-assessment-form" onSubmit={submit}>
           <label>
-            Wallet address (EVM 0x…, Tron T…, or Bitcoin 1/3/bc1…)
+            Wallet address (EVM, Tron, Bitcoin, or Solana)
             <input
               aria-label="Wallet address"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
-              placeholder="0x..., T..., or bc1..."
+              placeholder="0x..., T..., bc1..., or Solana base58"
               maxLength={128}
               required
             />

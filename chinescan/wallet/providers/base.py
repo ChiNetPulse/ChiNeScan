@@ -78,7 +78,7 @@ class NormalizedTx(BaseModel):
     direction: Literal["in", "out", "self"]
     block: int
     explorer_url: str
-    tx_type: Literal["native", "erc20", "trc20"] = "native"
+    tx_type: Literal["native", "erc20", "trc20", "spl"] = "native"
 
 
 class NormalizedTxPage(BaseModel):
@@ -92,6 +92,7 @@ class NormalizedTxPage(BaseModel):
     page_size: int
     has_more: bool
     items: list[NormalizedTx]
+    warnings: list[str] = Field(default_factory=list)
 
 
 class WalletProvider(ABC):

@@ -269,4 +269,74 @@ describe('WalletTracerWorkspace', () => {
     const explorerLink = screen.getByRole('link', { name: 'Explorer ↗' });
     expect(explorerLink.getAttribute('href')).toBe('https://mempool.space/address/bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4');
   });
+
+  it('renders a Solana balance card with SPL tokens and Solscan links', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          address: 'vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg',
+          family: 'solana',
+          queried_chain: null,
+          warnings: [],
+          cached: false,
+          chains: [
+            {
+              balance: {
+                chain: 'solana',
+                chain_label: 'Solana',
+                chain_id: 0,
+                symbol: 'SOL',
+                balance: '4.2',
+                balance_wei: '4200000000',
+                explorer_url: 'https://solscan.io/account/vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg',
+                token_balances: [
+                  {
+                    symbol: 'USDC',
+                    balance: '99.5',
+                    contract_address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+                  },
+                ],
+              },
+              transactions: {
+                chain: 'solana',
+                address: 'vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg',
+                page: 1,
+                page_size: 10,
+                has_more: false,
+                items: [
+                  {
+                    hash: 'sol_sig_1',
+                    timestamp: '2026-12-17T14:00:00Z',
+                    from: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
+                    to: 'vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg',
+                    value: '99.5',
+                    symbol: 'USDC',
+                    fee: '0.000005',
+                    status: 'success',
+                    direction: 'in',
+                    block: 300,
+                    explorer_url: 'https://solscan.io/tx/sol_sig_1',
+                    tx_type: 'spl',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Wallet address'), {
+      target: { value: 'vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
+
+    expect(await screen.findByText('4.2 SOL')).toBeTruthy();
+    expect(screen.getByText('USDC: 99.5')).toBeTruthy();
+    expect(screen.getByText('99.5 USDC')).toBeTruthy();
+    const explorerLink = screen.getByRole('link', { name: 'Explorer ↗' });
+    expect(explorerLink.getAttribute('href')).toBe('https://solscan.io/account/vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg');
+  });
 });

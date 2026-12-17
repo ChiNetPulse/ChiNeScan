@@ -383,7 +383,7 @@ export type WalletTransaction = {
   direction: 'in' | 'out' | 'self';
   block: number;
   explorer_url: string;
-  tx_type?: 'native' | 'erc20' | 'trc20';
+  tx_type?: 'native' | 'erc20' | 'trc20' | 'spl';
 };
 
 export type WalletTxPage = {
