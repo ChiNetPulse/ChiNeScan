@@ -1,0 +1,345 @@
+import { useState } from 'react';
+import { api, ApiError, UnauthorizedError } from '../api';
+import type { ChainWalletResult, WalletLookupResult } from '../types';
+
+function shortHex(value: string): string {
+  if (!value) return '—';
+  if (value.length <= 14) return value;
+  return `${value.slice(0, 8)}…${value.slice(-6)}`;
+}
+
+function formatAge(isoTimestamp: string): string {
+  if (!isoTimestamp) return '—';
+  const ts = Date.parse(isoTimestamp);
+  if (Number.isNaN(ts)) return isoTimestamp;
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSeconds < 60) return `${diffSeconds}s ago`;
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(ts));
+}
+
+function safeExternalHref(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
+  const [address, setAddress] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [pageBusy, setPageBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<WalletLookupResult | null>(null);
+  const [activeChain, setActiveChain] = useState<string>('');
+  const [copiedKey, setCopiedKey] = useState<string>('');
+
+  async function copyValue(key: string, value: string) {
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((current) => (current === key ? '' : current));
+      }, 1500);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts.
+    }
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = address.trim();
+    if (!trimmed) return;
+    setError('');
+    setResult(null);
+    setActiveChain('');
+    setBusy(true);
+    try {
+      const data = await api.walletLookup({ address: trimmed });
+      setResult(data);
+      setActiveChain(data.chains[0]?.balance.chain ?? '');
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else setError(reason instanceof ApiError || reason instanceof Error ? reason.message : 'Wallet lookup failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadPage(chainKey: string, nextPage: number) {
+    if (!result || nextPage < 1) return;
+    setPageBusy(true);
+    setError('');
+    try {
+      const paged = await api.walletLookup({
+        address: result.address,
+        chain: chainKey,
+        page: nextPage,
+      });
+      const updatedChain = paged.chains[0];
+      if (!updatedChain) return;
+      setResult((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          chains: prev.chains.map((item) => (item.balance.chain === chainKey ? updatedChain : item)),
+        };
+      });
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else setError(reason instanceof ApiError || reason instanceof Error ? reason.message : 'Failed to load page.');
+    } finally {
+      setPageBusy(false);
+    }
+  }
+
+  const selectedChain: ChainWalletResult | undefined = result?.chains.find(
+    (entry) => entry.balance.chain === activeChain,
+  ) ?? result?.chains[0];
+
+  return (
+    <div className="workspace-stack">
+      <section className="panel-card" aria-label="Wallet Tracer">
+        <div>
+          <h2>Wallet Tracer</h2>
+          <p>Inspect EVM balances and transaction history across Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, and Avalanche. Results are fetched live and not stored.</p>
+        </div>
+        <form className="security-assessment-form" onSubmit={submit}>
+          <label>
+            EVM wallet address
+            <input
+              aria-label="EVM wallet address"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              placeholder="0x..."
+              maxLength={128}
+              required
+            />
+          </label>
+          {error && (
+            <div className="alert-error" role="alert">
+              <strong>Wallet lookup failed</strong>
+              <p>{error}</p>
+            </div>
+          )}
+          <button className="primary-button" type="submit" disabled={busy || !address.trim()}>
+            {busy ? 'Looking up wallet…' : 'Lookup'}
+          </button>
+          {busy && <p role="status">Querying EVM chains in parallel…</p>}
+        </form>
+      </section>
+
+      {result && result.warnings.length > 0 && (
+        <section className="panel-card" aria-label="Chain warnings">
+          <strong>Partial chain warnings</strong>
+          <ul>
+            {result.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {result && result.chains.length === 0 && (
+        <section className="panel-card" aria-label="No wallet activity">
+          <h3>No EVM activity found</h3>
+          <p>No native balance or recent transactions were found for <code>{result.address}</code> on the supported EVM chains.</p>
+        </section>
+      )}
+
+      {result && result.chains.length > 0 && (
+        <>
+          <section className="panel-card" aria-label="Chain balances">
+            <div className="section-header-row">
+              <h3>Active chains ({result.chains.length})</h3>
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => void copyValue('address', result.address)}
+              >
+                {copiedKey === 'address' ? 'Copied address' : 'Copy address'}
+              </button>
+            </div>
+            <div className="kpi-grid">
+              {result.chains.map((entry) => {
+                const isSelected = entry.balance.chain === selectedChain?.balance.chain;
+                const explorerHref = safeExternalHref(entry.balance.explorer_url);
+                return (
+                  <div
+                    key={entry.balance.chain}
+                    className={`panel-card ${isSelected ? 'is-selected' : ''}`}
+                    style={{
+                      cursor: 'pointer',
+                      borderColor: isSelected ? 'var(--accent, #5eead4)' : undefined,
+                    }}
+                    onClick={() => setActiveChain(entry.balance.chain)}
+                  >
+                    <div className="eyebrow">{entry.balance.chain_label}</div>
+                    <strong style={{ fontSize: '1.2rem' }}>
+                      {entry.balance.balance} {entry.balance.symbol}
+                    </strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', gap: '0.5rem' }}>
+                      <small>{entry.transactions.items.length} tx{entry.transactions.items.length === 1 ? '' : 's'} shown</small>
+                      {explorerHref && (
+                        <a
+                          href={explorerHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          Explorer ↗
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {selectedChain && (
+            <section className="panel-card" aria-label="Transaction history">
+              <div role="tablist" aria-label="Active EVM chains" style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+                {result.chains.map((entry) => {
+                  const selected = entry.balance.chain === selectedChain.balance.chain;
+                  return (
+                    <button
+                      key={entry.balance.chain}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      className={selected ? 'primary-button' : 'ghost-button'}
+                      onClick={() => setActiveChain(entry.balance.chain)}
+                    >
+                      {entry.balance.chain_label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedChain.transactions.items.length === 0 ? (
+                <p>No transactions found on {selectedChain.balance.chain_label} for this page.</p>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Hash</th>
+                        <th>Age</th>
+                        <th>Direction</th>
+                        <th>From</th>
+                        <th>To</th>
+                        <th>Value</th>
+                        <th>Fee</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedChain.transactions.items.map((tx, idx) => {
+                        const txHref = safeExternalHref(tx.explorer_url);
+                        const rowKey = `${tx.hash}-${tx.tx_type ?? 'native'}-${idx}`;
+                        return (
+                          <tr key={rowKey}>
+                            <td>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                {txHref ? (
+                                  <a href={txHref} target="_blank" rel="noopener noreferrer" title={tx.hash}>
+                                    <code>{shortHex(tx.hash)}</code>
+                                  </a>
+                                ) : (
+                                  <code title={tx.hash}>{shortHex(tx.hash)}</code>
+                                )}
+                                <button
+                                  type="button"
+                                  className="ghost-button"
+                                  aria-label={`Copy hash ${tx.hash}`}
+                                  onClick={() => void copyValue(`hash-${rowKey}`, tx.hash)}
+                                >
+                                  {copiedKey === `hash-${rowKey}` ? 'Copied' : 'Copy'}
+                                </button>
+                              </span>
+                            </td>
+                            <td title={tx.timestamp}>{formatAge(tx.timestamp)}</td>
+                            <td>
+                              <span className={`badge badge-${tx.direction}`}>{tx.direction.toUpperCase()}</span>
+                            </td>
+                            <td>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                <code title={tx.from}>{shortHex(tx.from)}</code>
+                                {tx.from && (
+                                  <button
+                                    type="button"
+                                    className="ghost-button"
+                                    aria-label={`Copy from ${tx.from}`}
+                                    onClick={() => void copyValue(`from-${rowKey}`, tx.from)}
+                                  >
+                                    {copiedKey === `from-${rowKey}` ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
+                              </span>
+                            </td>
+                            <td>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                <code title={tx.to}>{shortHex(tx.to)}</code>
+                                {tx.to && (
+                                  <button
+                                    type="button"
+                                    className="ghost-button"
+                                    aria-label={`Copy to ${tx.to}`}
+                                    onClick={() => void copyValue(`to-${rowKey}`, tx.to)}
+                                  >
+                                    {copiedKey === `to-${rowKey}` ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
+                              </span>
+                            </td>
+                            <td>
+                              {tx.value} {tx.symbol}
+                            </td>
+                            <td>{tx.fee}</td>
+                            <td>
+                              <span className={`badge badge-${tx.status}`}>{tx.status}</span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem' }}>
+                <span>Page {selectedChain.transactions.page}</span>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={pageBusy || selectedChain.transactions.page <= 1}
+                    onClick={() => void loadPage(selectedChain.balance.chain, selectedChain.transactions.page - 1)}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={pageBusy || !selectedChain.transactions.has_more}
+                    onClick={() => void loadPage(selectedChain.balance.chain, selectedChain.transactions.page + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

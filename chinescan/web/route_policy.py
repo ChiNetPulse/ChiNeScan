@@ -74,6 +74,7 @@ ROUTE_POLICY: tuple[RoutePolicy, ...] = (
     _policy("GET POST PATCH DELETE", "/api/malware/*", "user-allowed", USER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/log/*", "user-allowed", USER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/chain/*", "user-allowed", USER_ROLES),
+    _policy("GET", "/api/wallet/*", "user-allowed", USER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/github/*", "partner-allowed", PARTNER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/alerts/*", "partner-allowed", PARTNER_ROLES),
     _policy("GET POST PATCH DELETE", "/api/dashboard/*", "partner-allowed", PARTNER_ROLES),

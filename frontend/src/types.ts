@@ -351,6 +351,54 @@ export type Phase6Status = {
   enforced_controls: string[];
   unavailable_controls: string[];
 };
+
+export type WalletBalance = {
+  chain: string;
+  chain_label: string;
+  chain_id: number;
+  symbol: string;
+  balance: string;
+  balance_wei: string;
+  explorer_url: string;
+};
+
+export type WalletTransaction = {
+  hash: string;
+  timestamp: string;
+  from: string;
+  to: string;
+  value: string;
+  symbol: string;
+  fee: string;
+  status: 'success' | 'failed';
+  direction: 'in' | 'out' | 'self';
+  block: number;
+  explorer_url: string;
+  tx_type?: 'native' | 'erc20';
+};
+
+export type WalletTxPage = {
+  chain: string;
+  address: string;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+  items: WalletTransaction[];
+};
+
+export type ChainWalletResult = {
+  balance: WalletBalance;
+  transactions: WalletTxPage;
+};
+
+export type WalletLookupResult = {
+  address: string;
+  family: string;
+  queried_chain: string | null;
+  chains: ChainWalletResult[];
+  warnings: string[];
+  cached: boolean;
+};
 export type Phase6Policy = { id: string; retention_days: number; status: string; effective_at: string; evidence_category: string | null; engagement_id: string | null };
 export type Phase6Hold = { id: string; reason: string; status: 'active' | 'released'; created_at: string; released_at: string | null; record_count: number };
 export type Phase6AuditEvent = { id: string; action: string; resource_type: string; resource_id: string | null; details: Record<string, unknown>; occurred_at: string };
