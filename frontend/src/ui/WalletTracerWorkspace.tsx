@@ -1,6 +1,11 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, UnauthorizedError } from '../api';
-import type { ChainWalletResult, WalletLookupResult } from '../types';
+import type {
+  ChainWalletResult,
+  WalletLookupResult,
+  WalletWatchCheckResult,
+  WalletWatchEntry,
+} from '../types';
 
 function shortHex(value: string): string {
   if (!value) return '—';
@@ -40,6 +45,79 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
   const [result, setResult] = useState<WalletLookupResult | null>(null);
   const [activeChain, setActiveChain] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string>('');
+  const [watchlist, setWatchlist] = useState<WalletWatchEntry[]>([]);
+  const [watchChecks, setWatchChecks] = useState<Record<string, WalletWatchCheckResult>>({});
+  const [watchBusyId, setWatchBusyId] = useState<string>('');
+  const [watchError, setWatchError] = useState('');
+  const [watchLabel, setWatchLabel] = useState('');
+
+  const checkWatchEntry = useCallback(async (id: string) => {
+    setWatchBusyId(id);
+    try {
+      const checked = await api.walletWatchCheck(id);
+      setWatchChecks((prev) => ({ ...prev, [id]: checked }));
+      setWatchlist((prev) => prev.map((item) => (item.id === id ? checked.entry : item)));
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    } finally {
+      setWatchBusyId((current) => (current === id ? '' : current));
+    }
+  }, [onUnauthorized]);
+
+  useEffect(() => {
+    let active = true;
+    api.walletWatchlist().then((res) => {
+      if (!active) return;
+      setWatchlist(res.items);
+      for (const entry of res.items) {
+        void checkWatchEntry(entry.id);
+      }
+    }).catch((reason: unknown) => {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    });
+    return () => { active = false; };
+  }, [checkWatchEntry, onUnauthorized]);
+
+  async function watchCurrentResult() {
+    if (!result) return;
+    setWatchError('');
+    const allTxs = result.chains.flatMap((c) => c.transactions.items);
+    allTxs.sort((a, b) => b.timestamp.localeCompare(a.timestamp) || b.block - a.block);
+    const newest = allTxs[0];
+    try {
+      const created = await api.walletWatchAdd({
+        address: result.address,
+        label: watchLabel.trim() || `${result.family.toUpperCase()} wallet`,
+        last_seen_tx_hash: newest?.hash ?? null,
+        last_seen_timestamp: newest?.timestamp || null,
+      });
+      setWatchLabel('');
+      setWatchlist((prev) => [created, ...prev]);
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else setWatchError(reason instanceof ApiError || reason instanceof Error ? reason.message : 'Failed to watch wallet.');
+    }
+  }
+
+  async function removeWatch(id: string) {
+    try {
+      await api.walletWatchDelete(id);
+      setWatchlist((prev) => prev.filter((item) => item.id !== id));
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    }
+  }
+
+  async function renameWatch(id: string, currentLabel: string) {
+    const next = window.prompt('Watchlist label', currentLabel);
+    if (next === null) return;
+    try {
+      const updated = await api.walletWatchRename(id, next.trim());
+      setWatchlist((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    }
+  }
 
   async function copyValue(key: string, value: string) {
     try {
@@ -159,14 +237,32 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
           <section className="panel-card" aria-label="Chain balances">
             <div className="section-header-row">
               <h3>Active chains ({result.chains.length})</h3>
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={() => void copyValue('address', result.address)}
-              >
-                {copiedKey === 'address' ? 'Copied address' : 'Copy address'}
-              </button>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  aria-label="Watchlist label"
+                  value={watchLabel}
+                  onChange={(event) => setWatchLabel(event.target.value)}
+                  placeholder="Optional label"
+                  maxLength={80}
+                />
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => void watchCurrentResult()}
+                  disabled={watchlist.some((w) => w.address.toLowerCase() === result.address.toLowerCase())}
+                >
+                  {watchlist.some((w) => w.address.toLowerCase() === result.address.toLowerCase()) ? 'Watching' : 'Watch'}
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => void copyValue('address', result.address)}
+                >
+                  {copiedKey === 'address' ? 'Copied address' : 'Copy address'}
+                </button>
+              </div>
             </div>
+            {watchError && <p className="alert-error" role="alert">{watchError}</p>}
             <div className="kpi-grid">
               {result.chains.map((entry) => {
                 const isSelected = entry.balance.chain === selectedChain?.balance.chain;
@@ -358,6 +454,68 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
           )}
         </>
       )}
+
+      <section className="panel-card" aria-label="Watchlist">
+        <div className="section-header-row">
+          <h3>Watchlist ({watchlist.length}/25)</h3>
+        </div>
+        {watchlist.length === 0 ? (
+          <p>No watched wallets yet. Look up an address and click Watch to track new activity.</p>
+        ) : (
+          <div className="workspace-stack">
+            {watchlist.map((entry) => {
+              const check = watchChecks[entry.id];
+              return (
+                <div key={entry.id} className="panel-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong>{entry.label || shortHex(entry.address)}</strong>
+                      <span className="badge">{entry.family.toUpperCase()}</span>
+                      {check?.has_new_activity && (
+                        <span className="badge badge-in">
+                          New activity ({check.new_transactions.length})
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <code>{entry.address}</code>
+                    </div>
+                    {check && check.balances.length > 0 && (
+                      <small>
+                        {check.balances.map((b) => `${b.chain_label}: ${b.balance} ${b.symbol}`).join(' · ')}
+                      </small>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      disabled={watchBusyId === entry.id}
+                      onClick={() => void checkWatchEntry(entry.id)}
+                    >
+                      {watchBusyId === entry.id ? 'Checking…' : 'Check now'}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => void renameWatch(entry.id, entry.label)}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => void removeWatch(entry.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -2,6 +2,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletTracerWorkspace } from './WalletTracerWorkspace';
 
+function mockEmptyWatchlist() {
+  return new Response(JSON.stringify({ items: [] }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 describe('WalletTracerWorkspace', () => {
   afterEach(() => {
     cleanup();
@@ -9,7 +16,9 @@ describe('WalletTracerWorkspace', () => {
   });
 
   it('looks up an address, renders balance cards, switches chains, and handles empty/error states', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockEmptyWatchlist())
+      .mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
@@ -100,6 +109,7 @@ describe('WalletTracerWorkspace', () => {
 
   it('shows empty and error states cleanly', async () => {
     vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockEmptyWatchlist())
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -135,7 +145,9 @@ describe('WalletTracerWorkspace', () => {
   });
 
   it('renders a Tron balance card with TRX + USDT and Tronscan links', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockEmptyWatchlist())
+      .mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
@@ -205,7 +217,9 @@ describe('WalletTracerWorkspace', () => {
   });
 
   it('renders a Bitcoin balance card with confirmed/unconfirmed BTC, unconfirmed badge, and mempool.space links', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockEmptyWatchlist())
+      .mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
@@ -271,7 +285,9 @@ describe('WalletTracerWorkspace', () => {
   });
 
   it('renders a Solana balance card with SPL tokens and Solscan links', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockEmptyWatchlist())
+      .mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           address: 'vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg',
@@ -338,5 +354,78 @@ describe('WalletTracerWorkspace', () => {
     expect(screen.getByText('99.5 USDC')).toBeTruthy();
     const explorerLink = screen.getByRole('link', { name: 'Explorer ↗' });
     expect(explorerLink.getAttribute('href')).toBe('https://solscan.io/account/vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg');
+  });
+
+  it('loads watchlist on mount, checks for new activity, and supports Watch button', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'watch-1',
+                address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+                family: 'tron',
+                label: 'Treasury',
+                last_seen_tx_hash: 'tx_0',
+                last_seen_timestamp: '2026-12-17T10:00:00Z',
+                last_checked_at: '2026-12-17T10:00:00Z',
+                created_at: '2026-12-17T10:00:00Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            entry: {
+              id: 'watch-1',
+              address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+              family: 'tron',
+              label: 'Treasury',
+              last_seen_tx_hash: 'tx_1',
+              last_seen_timestamp: '2026-12-17T12:00:00Z',
+              last_checked_at: '2026-12-17T12:01:00Z',
+              created_at: '2026-12-17T10:00:00Z',
+            },
+            balances: [
+              {
+                chain: 'tron',
+                chain_label: 'Tron',
+                chain_id: 0,
+                symbol: 'TRX',
+                balance: '42',
+                balance_wei: '42000000',
+                explorer_url: 'https://tronscan.org/#/address/TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+              },
+            ],
+            new_transactions: [
+              {
+                hash: 'tx_1',
+                timestamp: '2026-12-17T12:00:00Z',
+                from: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',
+                to: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+                value: '10',
+                symbol: 'TRX',
+                fee: '0',
+                status: 'success',
+                direction: 'in',
+                block: 100,
+                explorer_url: 'https://tronscan.org/#/transaction/tx_1',
+              },
+            ],
+            has_new_activity: true,
+            warnings: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
+    expect(await screen.findByText('Treasury')).toBeTruthy();
+    expect(await screen.findByText('New activity (1)')).toBeTruthy();
+    expect(screen.getByText('Tron: 42 TRX')).toBeTruthy();
   });
 });

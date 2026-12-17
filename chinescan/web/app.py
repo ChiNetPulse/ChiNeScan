@@ -2187,6 +2187,8 @@ def create_app(
     wallet_router = create_wallet_router(
         current_session,
         rate_limiter,
+        require_csrf=require_csrf,
+        repository=repository,
         trusted_proxy=active_settings.trusted_proxy,
     )
     application.router.routes.extend(wallet_router.routes)

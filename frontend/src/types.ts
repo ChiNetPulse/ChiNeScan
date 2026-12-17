@@ -408,6 +408,25 @@ export type WalletLookupResult = {
   warnings: string[];
   cached: boolean;
 };
+
+export type WalletWatchEntry = {
+  id: string;
+  address: string;
+  family: string;
+  label: string;
+  last_seen_tx_hash: string | null;
+  last_seen_timestamp: string | null;
+  last_checked_at: string | null;
+  created_at: string;
+};
+
+export type WalletWatchCheckResult = {
+  entry: WalletWatchEntry;
+  balances: WalletBalance[];
+  new_transactions: WalletTransaction[];
+  has_new_activity: boolean;
+  warnings: string[];
+};
 export type Phase6Policy = { id: string; retention_days: number; status: string; effective_at: string; evidence_category: string | null; engagement_id: string | null };
 export type Phase6Hold = { id: string; reason: string; status: 'active' | 'released'; created_at: string; released_at: string | null; record_count: number };
 export type Phase6AuditEvent = { id: string; action: string; resource_type: string; resource_id: string | null; details: Record<string, unknown>; occurred_at: string };

@@ -1,4 +1,4 @@
-import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, TotpStatus, WebsiteAuditResult, SSLAnalysisResult, NmapScanResult, WalletLookupResult } from './types';
+import type { ApprovedFolder, CaseData, CaseSummary, CodeJob, CodeProject, Finding, FolderPreview, ModuleCapability, Overview, Page, Scan, LogSource, LogSourceRegistryStatus, LogJob, LogAlert, LogEvent, LogTimeline, MalwareAnalysis, MalwareCapability, MalwareJob, MalwareSample, ProjectDetail, ProjectSummary, ProjectLogLocation, ProjectLogSuggestion, ProjectLogJob, ProjectMalwareJob, MalwareHostHint, FsDirectory, FsPage, GitHubImportCapabilities, GitHubImportPreview, GitHubImportJob, ChainInfo, ChainJob, ChainGraph, DashboardAlert, ModuleScore, TotpStatus, WebsiteAuditResult, SSLAnalysisResult, NmapScanResult, WalletLookupResult, WalletWatchEntry, WalletWatchCheckResult } from './types';
 
 export function safeLocalUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.trim() !== value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
@@ -87,6 +87,15 @@ export const api = {
     if (params.page_size) query.set('page_size', String(params.page_size));
     return request<WalletLookupResult>(`/api/wallet/lookup?${query.toString()}`);
   },
+  walletWatchlist: () => request<{ items: WalletWatchEntry[] }>('/api/wallet/watchlist'),
+  walletWatchAdd: (body: { address: string; label?: string; last_seen_tx_hash?: string | null; last_seen_timestamp?: string | null }) =>
+    request<WalletWatchEntry>('/api/wallet/watchlist', { method: 'POST', body: JSON.stringify(body) }),
+  walletWatchRename: (id: string, label: string) =>
+    request<WalletWatchEntry>(`/api/wallet/watchlist/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ label }) }),
+  walletWatchDelete: (id: string) =>
+    request<void>(`/api/wallet/watchlist/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  walletWatchCheck: (id: string) =>
+    request<WalletWatchCheckResult>(`/api/wallet/watchlist/${encodeURIComponent(id)}/check`, { method: 'POST', body: '{}' }),
   nmapStatus: () => request<{ integration: string; enabled: boolean; configuration_ready: boolean; readiness_code: string | null; readiness_reasons: string[]; profiles: string[]; target_types: string[]; hostname_targets_supported: boolean }>('/api/integrations/nmap/status'),
   nmapProfiles: () => request<{ profiles: Array<{ name: string; description: string; max_ports: number; external_operations: boolean }> }>('/api/nmap/profiles'),
   nmapScan: (body: { target: string; profile: string; ports: number[]; authorization_confirmed: boolean }) => request<{ id: string; result: NmapScanResult }>('/api/nmap/scans', { method: 'POST', body: JSON.stringify(body) }),
