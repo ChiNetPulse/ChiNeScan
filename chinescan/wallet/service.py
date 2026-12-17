@@ -24,6 +24,10 @@ from chinescan.wallet.providers.evm import (
     EtherscanV2Provider,
     validate_evm_address,
 )
+from chinescan.wallet.providers.tron import (
+    TronGridProvider,
+    validate_tron_address,
+)
 
 
 class ChainWalletResult(BaseModel):
@@ -64,12 +68,14 @@ class WalletLookupService:
         self,
         provider: WalletProvider | None = None,
         *,
+        tron_provider: WalletProvider | None = None,
         cache_ttl_seconds: float = 60.0,
         max_cache_entries: int = 512,
         per_chain_timeout_seconds: float = 8.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._provider = provider or EtherscanV2Provider()
+        self._tron_provider = tron_provider or TronGridProvider()
         self._cache_ttl = cache_ttl_seconds
         self._max_cache_entries = max_cache_entries
         self._per_chain_timeout = per_chain_timeout_seconds
@@ -98,13 +104,48 @@ class WalletLookupService:
             self._cache[key] = (now + self._cache_ttl, result)
 
     def _fetch_single_chain(
-        self, address: str, chain_key: str, page: int, page_size: int
+        self,
+        provider: WalletProvider,
+        address: str,
+        chain_key: str,
+        page: int,
+        page_size: int,
     ) -> ChainWalletResult:
-        balance = self._provider.get_balance(address, chain_key)
-        transactions = self._provider.get_transactions(
-            address, chain_key, page=page, page_size=page_size
-        )
+        balance = provider.get_balance(address, chain_key)
+        transactions = provider.get_transactions(address, chain_key, page=page, page_size=page_size)
         return ChainWalletResult(balance=balance, transactions=transactions)
+
+    def _lookup_tron(
+        self,
+        address: str,
+        *,
+        chain: str | None,
+        page: int,
+        page_size: int,
+    ) -> WalletLookupResult:
+        clean_addr = validate_tron_address(address)
+        chain_key = chain.strip().lower() if chain and chain.strip() else None
+        if chain_key is not None and chain_key != "tron":
+            raise ValueError(f"Unsupported Tron chain '{chain}'. Expected 'tron'.")
+
+        bounded_page = max(1, page)
+        bounded_size = max(1, min(page_size, 100))
+        cache_key = (clean_addr, "tron", bounded_page, bounded_size)
+        cached = self._get_cached(cache_key)
+        if cached is not None:
+            return cached
+
+        single = self._fetch_single_chain(
+            self._tron_provider, clean_addr, "tron", bounded_page, bounded_size
+        )
+        result = WalletLookupResult(
+            address=clean_addr,
+            family="tron",
+            queried_chain=chain_key,
+            chains=[single],
+        )
+        self._put_cached(cache_key, result)
+        return result
 
     def lookup(
         self,
@@ -114,7 +155,15 @@ class WalletLookupService:
         page: int = 1,
         page_size: int = 25,
     ) -> WalletLookupResult:
-        clean_addr = validate_evm_address(address)
+        trimmed = address.strip()
+        if trimmed.startswith("T"):
+            return self._lookup_tron(trimmed, chain=chain, page=page, page_size=page_size)
+        if not trimmed.startswith(("0x", "0X")):
+            raise ValueError(
+                "Invalid wallet address. Expected an EVM (0x...) or Tron (T...) address."
+            )
+
+        clean_addr = validate_evm_address(trimmed)
         chain_key = chain.strip().lower() if chain and chain.strip() else None
         if chain_key is not None and chain_key not in EVM_CHAINS:
             supported = ", ".join(EVM_CHAINS.keys())
@@ -128,7 +177,9 @@ class WalletLookupService:
             return cached
 
         if chain_key is not None:
-            single = self._fetch_single_chain(clean_addr, chain_key, bounded_page, bounded_size)
+            single = self._fetch_single_chain(
+                self._provider, clean_addr, chain_key, bounded_page, bounded_size
+            )
             result = WalletLookupResult(
                 address=clean_addr,
                 queried_chain=chain_key,
@@ -145,7 +196,12 @@ class WalletLookupService:
         with ThreadPoolExecutor(max_workers=len(chain_keys)) as pool:
             futures = {
                 key: pool.submit(
-                    self._fetch_single_chain, clean_addr, key, bounded_page, bounded_size
+                    self._fetch_single_chain,
+                    self._provider,
+                    clean_addr,
+                    key,
+                    bounded_page,
+                    bounded_size,
                 )
                 for key in chain_keys
             }

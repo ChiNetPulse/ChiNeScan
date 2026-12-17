@@ -109,16 +109,16 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
       <section className="panel-card" aria-label="Wallet Tracer">
         <div>
           <h2>Wallet Tracer</h2>
-          <p>Inspect EVM balances and transaction history across Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, and Avalanche. Results are fetched live and not stored.</p>
+          <p>Inspect live balances and transaction history for EVM (Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche) and Tron (TRX + TRC-20) addresses. Results are fetched live and not stored.</p>
         </div>
         <form className="security-assessment-form" onSubmit={submit}>
           <label>
-            EVM wallet address
+            Wallet address (EVM 0x… or Tron T…)
             <input
-              aria-label="EVM wallet address"
+              aria-label="Wallet address"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
-              placeholder="0x..."
+              placeholder="0x... or T..."
               maxLength={128}
               required
             />
@@ -132,7 +132,7 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
           <button className="primary-button" type="submit" disabled={busy || !address.trim()}>
             {busy ? 'Looking up wallet…' : 'Lookup'}
           </button>
-          {busy && <p role="status">Querying EVM chains in parallel…</p>}
+          {busy && <p role="status">Querying blockchain explorer…</p>}
         </form>
       </section>
 
@@ -149,8 +149,8 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
 
       {result && result.chains.length === 0 && (
         <section className="panel-card" aria-label="No wallet activity">
-          <h3>No EVM activity found</h3>
-          <p>No native balance or recent transactions were found for <code>{result.address}</code> on the supported EVM chains.</p>
+          <h3>No wallet activity found</h3>
+          <p>No native balance or recent transactions were found for <code>{result.address}</code> on the supported chains.</p>
         </section>
       )}
 
@@ -185,6 +185,15 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
                     <strong style={{ fontSize: '1.2rem' }}>
                       {entry.balance.balance} {entry.balance.symbol}
                     </strong>
+                    {entry.balance.token_balances && entry.balance.token_balances.length > 0 && (
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
+                        {entry.balance.token_balances.map((tok) => (
+                          <small key={`${entry.balance.chain}-${tok.symbol}-${tok.contract_address ?? ''}`}>
+                            {tok.symbol}: {tok.balance}
+                          </small>
+                        ))}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', gap: '0.5rem' }}>
                       <small>{entry.transactions.items.length} tx{entry.transactions.items.length === 1 ? '' : 's'} shown</small>
                       {explorerHref && (

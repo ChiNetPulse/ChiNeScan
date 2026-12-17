@@ -35,6 +35,16 @@ class ProviderUnavailableError(ProviderError):
         super().__init__(message, code="provider_unavailable", status_code=502)
 
 
+class TokenBalance(BaseModel):
+    """Normalized fungible token balance attached to a chain balance card."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    balance: str
+    contract_address: str = ""
+
+
 class NormalizedBalance(BaseModel):
     """Normalized native balance for a single chain."""
 
@@ -47,6 +57,7 @@ class NormalizedBalance(BaseModel):
     balance: str
     balance_wei: str
     explorer_url: str
+    token_balances: list[TokenBalance] = Field(default_factory=list)
 
 
 class NormalizedTx(BaseModel):
@@ -65,7 +76,7 @@ class NormalizedTx(BaseModel):
     direction: Literal["in", "out", "self"]
     block: int
     explorer_url: str
-    tx_type: Literal["native", "erc20"] = "native"
+    tx_type: Literal["native", "erc20", "trc20"] = "native"
 
 
 class NormalizedTxPage(BaseModel):

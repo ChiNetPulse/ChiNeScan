@@ -7,6 +7,7 @@ from chinescan.wallet.providers.base import (
     ProviderError,
     ProviderRateLimitError,
     ProviderUnavailableError,
+    TokenBalance,
     WalletProvider,
 )
 from chinescan.wallet.providers.evm import (
@@ -14,6 +15,10 @@ from chinescan.wallet.providers.evm import (
     EtherscanV2Provider,
     EvmChainConfig,
     validate_evm_address,
+)
+from chinescan.wallet.providers.tron import (
+    TronGridProvider,
+    validate_tron_address,
 )
 
 __all__ = [
@@ -26,6 +31,9 @@ __all__ = [
     "ProviderError",
     "ProviderRateLimitError",
     "ProviderUnavailableError",
+    "TokenBalance",
+    "TronGridProvider",
     "WalletProvider",
     "validate_evm_address",
+    "validate_tron_address",
 ]

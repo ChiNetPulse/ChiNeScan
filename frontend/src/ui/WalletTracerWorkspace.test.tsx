@@ -78,7 +78,7 @@ describe('WalletTracerWorkspace', () => {
     );
 
     render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
-    fireEvent.change(screen.getByLabelText('EVM wallet address'), {
+    fireEvent.change(screen.getByLabelText('Wallet address'), {
       target: { value: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
@@ -121,16 +121,86 @@ describe('WalletTracerWorkspace', () => {
       );
 
     render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
-    fireEvent.change(screen.getByLabelText('EVM wallet address'), {
+    fireEvent.change(screen.getByLabelText('Wallet address'), {
       target: { value: '0x0000000000000000000000000000000000000001' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
-    expect(await screen.findByText('No EVM activity found')).toBeTruthy();
+    expect(await screen.findByText('No wallet activity found')).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('EVM wallet address'), {
+    fireEvent.change(screen.getByLabelText('Wallet address'), {
       target: { value: 'bad' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
     expect(await screen.findByText('Invalid EVM address.')).toBeTruthy();
+  });
+
+  it('renders a Tron balance card with TRX + USDT and Tronscan links', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+          family: 'tron',
+          queried_chain: null,
+          warnings: [],
+          cached: false,
+          chains: [
+            {
+              balance: {
+                chain: 'tron',
+                chain_label: 'Tron',
+                chain_id: 0,
+                symbol: 'TRX',
+                balance: '12.5',
+                balance_wei: '12500000',
+                explorer_url: 'https://tronscan.org/#/address/TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+                token_balances: [
+                  {
+                    symbol: 'USDT',
+                    balance: '250.05',
+                    contract_address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+                  },
+                ],
+              },
+              transactions: {
+                chain: 'tron',
+                address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+                page: 1,
+                page_size: 25,
+                has_more: false,
+                items: [
+                  {
+                    hash: 'tx_tron_usdt_1',
+                    timestamp: '2026-12-17T12:00:00Z',
+                    from: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',
+                    to: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+                    value: '250.05',
+                    symbol: 'USDT',
+                    fee: '0',
+                    status: 'success',
+                    direction: 'in',
+                    block: 102,
+                    explorer_url: 'https://tronscan.org/#/transaction/tx_tron_usdt_1',
+                    tx_type: 'trc20',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Wallet address'), {
+      target: { value: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
+
+    expect(await screen.findByText('12.5 TRX')).toBeTruthy();
+    expect(screen.getByText('USDT: 250.05')).toBeTruthy();
+    expect(screen.getByText('250.05 USDT')).toBeTruthy();
+    const explorerLink = screen.getByRole('link', { name: 'Explorer ↗' });
+    expect(explorerLink.getAttribute('href')).toBe('https://tronscan.org/#/address/TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t');
   });
 });

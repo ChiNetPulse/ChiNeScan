@@ -352,6 +352,12 @@ export type Phase6Status = {
   unavailable_controls: string[];
 };
 
+export type TokenBalance = {
+  symbol: string;
+  balance: string;
+  contract_address?: string;
+};
+
 export type WalletBalance = {
   chain: string;
   chain_label: string;
@@ -360,6 +366,7 @@ export type WalletBalance = {
   balance: string;
   balance_wei: string;
   explorer_url: string;
+  token_balances?: TokenBalance[];
 };
 
 export type WalletTransaction = {
@@ -374,7 +381,7 @@ export type WalletTransaction = {
   direction: 'in' | 'out' | 'self';
   block: number;
   explorer_url: string;
-  tx_type?: 'native' | 'erc20';
+  tx_type?: 'native' | 'erc20' | 'trc20';
 };
 
 export type WalletTxPage = {
