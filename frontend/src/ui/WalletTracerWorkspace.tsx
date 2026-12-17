@@ -109,16 +109,16 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
       <section className="panel-card" aria-label="Wallet Tracer">
         <div>
           <h2>Wallet Tracer</h2>
-          <p>Inspect live balances and transaction history for EVM (Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche) and Tron (TRX + TRC-20) addresses. Results are fetched live and not stored.</p>
+          <p>Inspect live balances and transaction history for EVM (Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche), Tron (TRX + TRC-20), and Bitcoin (BTC) addresses. Results are fetched live and not stored.</p>
         </div>
         <form className="security-assessment-form" onSubmit={submit}>
           <label>
-            Wallet address (EVM 0x… or Tron T…)
+            Wallet address (EVM 0x…, Tron T…, or Bitcoin 1/3/bc1…)
             <input
               aria-label="Wallet address"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
-              placeholder="0x... or T..."
+              placeholder="0x..., T..., or bc1..."
               maxLength={128}
               required
             />
@@ -185,6 +185,13 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
                     <strong style={{ fontSize: '1.2rem' }}>
                       {entry.balance.balance} {entry.balance.symbol}
                     </strong>
+                    {entry.balance.unconfirmed_balance && entry.balance.unconfirmed_balance !== '0' && (
+                      <div style={{ marginTop: '0.35rem' }}>
+                        <small>
+                          Confirmed: {entry.balance.confirmed_balance ?? entry.balance.balance} · Unconfirmed: {entry.balance.unconfirmed_balance} {entry.balance.symbol}
+                        </small>
+                      </div>
+                    )}
                     {entry.balance.token_balances && entry.balance.token_balances.length > 0 && (
                       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
                         {entry.balance.token_balances.map((tok) => (
@@ -275,7 +282,9 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
                                 </button>
                               </span>
                             </td>
-                            <td title={tx.timestamp}>{formatAge(tx.timestamp)}</td>
+                            <td title={tx.timestamp || 'Pending confirmation'}>
+                              {tx.timestamp ? formatAge(tx.timestamp) : 'Pending'}
+                            </td>
                             <td>
                               <span className={`badge badge-${tx.direction}`}>{tx.direction.toUpperCase()}</span>
                             </td>

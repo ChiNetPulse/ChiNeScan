@@ -10,6 +10,10 @@ from chinescan.wallet.providers.base import (
     TokenBalance,
     WalletProvider,
 )
+from chinescan.wallet.providers.bitcoin import (
+    BitcoinProvider,
+    validate_bitcoin_address,
+)
 from chinescan.wallet.providers.evm import (
     EVM_CHAINS,
     EtherscanV2Provider,
@@ -22,6 +26,7 @@ from chinescan.wallet.providers.tron import (
 )
 
 __all__ = [
+    "BitcoinProvider",
     "EVM_CHAINS",
     "EtherscanV2Provider",
     "EvmChainConfig",
@@ -34,6 +39,7 @@ __all__ = [
     "TokenBalance",
     "TronGridProvider",
     "WalletProvider",
+    "validate_bitcoin_address",
     "validate_evm_address",
     "validate_tron_address",
 ]

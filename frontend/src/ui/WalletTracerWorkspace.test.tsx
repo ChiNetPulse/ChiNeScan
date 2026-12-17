@@ -203,4 +203,70 @@ describe('WalletTracerWorkspace', () => {
     const explorerLink = screen.getByRole('link', { name: 'Explorer ↗' });
     expect(explorerLink.getAttribute('href')).toBe('https://tronscan.org/#/address/TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t');
   });
+
+  it('renders a Bitcoin balance card with confirmed/unconfirmed BTC, unconfirmed badge, and mempool.space links', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+          family: 'bitcoin',
+          queried_chain: null,
+          warnings: [],
+          cached: false,
+          chains: [
+            {
+              balance: {
+                chain: 'bitcoin',
+                chain_label: 'Bitcoin',
+                chain_id: 0,
+                symbol: 'BTC',
+                balance: '1.25',
+                balance_wei: '125000000',
+                explorer_url: 'https://mempool.space/address/bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+                confirmed_balance: '1.2',
+                unconfirmed_balance: '0.05',
+              },
+              transactions: {
+                chain: 'bitcoin',
+                address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+                page: 1,
+                page_size: 25,
+                has_more: false,
+                items: [
+                  {
+                    hash: 'btc_tx_unconf_1',
+                    timestamp: '',
+                    from: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
+                    to: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+                    value: '0.05',
+                    symbol: 'BTC',
+                    fee: '0.00002',
+                    status: 'unconfirmed',
+                    direction: 'in',
+                    block: 0,
+                    explorer_url: 'https://mempool.space/tx/btc_tx_unconf_1',
+                    tx_type: 'native',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Wallet address'), {
+      target: { value: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lookup' }));
+
+    expect(await screen.findByText('1.25 BTC')).toBeTruthy();
+    expect(screen.getByText('Confirmed: 1.2 · Unconfirmed: 0.05 BTC')).toBeTruthy();
+    expect(screen.getByText('unconfirmed')).toBeTruthy();
+    expect(screen.getByText('Pending')).toBeTruthy();
+    const explorerLink = screen.getByRole('link', { name: 'Explorer ↗' });
+    expect(explorerLink.getAttribute('href')).toBe('https://mempool.space/address/bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4');
+  });
 });

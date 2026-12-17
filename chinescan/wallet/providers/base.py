@@ -58,6 +58,8 @@ class NormalizedBalance(BaseModel):
     balance_wei: str
     explorer_url: str
     token_balances: list[TokenBalance] = Field(default_factory=list)
+    confirmed_balance: str | None = None
+    unconfirmed_balance: str | None = None
 
 
 class NormalizedTx(BaseModel):
@@ -72,7 +74,7 @@ class NormalizedTx(BaseModel):
     value: str
     symbol: str
     fee: str
-    status: Literal["success", "failed"]
+    status: Literal["success", "failed", "unconfirmed"]
     direction: Literal["in", "out", "self"]
     block: int
     explorer_url: str

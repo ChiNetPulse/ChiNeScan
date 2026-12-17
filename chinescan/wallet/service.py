@@ -19,6 +19,10 @@ from chinescan.wallet.providers.base import (
     ProviderUnavailableError,
     WalletProvider,
 )
+from chinescan.wallet.providers.bitcoin import (
+    BitcoinProvider,
+    validate_bitcoin_address,
+)
 from chinescan.wallet.providers.evm import (
     EVM_CHAINS,
     EtherscanV2Provider,
@@ -69,6 +73,7 @@ class WalletLookupService:
         provider: WalletProvider | None = None,
         *,
         tron_provider: WalletProvider | None = None,
+        bitcoin_provider: WalletProvider | None = None,
         cache_ttl_seconds: float = 60.0,
         max_cache_entries: int = 512,
         per_chain_timeout_seconds: float = 8.0,
@@ -76,6 +81,7 @@ class WalletLookupService:
     ) -> None:
         self._provider = provider or EtherscanV2Provider()
         self._tron_provider = tron_provider or TronGridProvider()
+        self._bitcoin_provider = bitcoin_provider or BitcoinProvider()
         self._cache_ttl = cache_ttl_seconds
         self._max_cache_entries = max_cache_entries
         self._per_chain_timeout = per_chain_timeout_seconds
@@ -147,6 +153,38 @@ class WalletLookupService:
         self._put_cached(cache_key, result)
         return result
 
+    def _lookup_bitcoin(
+        self,
+        address: str,
+        *,
+        chain: str | None,
+        page: int,
+        page_size: int,
+    ) -> WalletLookupResult:
+        clean_addr = validate_bitcoin_address(address)
+        chain_key = chain.strip().lower() if chain and chain.strip() else None
+        if chain_key is not None and chain_key != "bitcoin":
+            raise ValueError(f"Unsupported Bitcoin chain '{chain}'. Expected 'bitcoin'.")
+
+        bounded_page = max(1, page)
+        bounded_size = max(1, min(page_size, 50))
+        cache_key = (clean_addr, "bitcoin", bounded_page, bounded_size)
+        cached = self._get_cached(cache_key)
+        if cached is not None:
+            return cached
+
+        single = self._fetch_single_chain(
+            self._bitcoin_provider, clean_addr, "bitcoin", bounded_page, bounded_size
+        )
+        result = WalletLookupResult(
+            address=clean_addr,
+            family="bitcoin",
+            queried_chain=chain_key,
+            chains=[single],
+        )
+        self._put_cached(cache_key, result)
+        return result
+
     def lookup(
         self,
         address: str,
@@ -158,9 +196,12 @@ class WalletLookupService:
         trimmed = address.strip()
         if trimmed.startswith("T"):
             return self._lookup_tron(trimmed, chain=chain, page=page, page_size=page_size)
+        if trimmed.startswith(("1", "3")) or trimmed.lower().startswith("bc1"):
+            return self._lookup_bitcoin(trimmed, chain=chain, page=page, page_size=page_size)
         if not trimmed.startswith(("0x", "0X")):
             raise ValueError(
-                "Invalid wallet address. Expected an EVM (0x...) or Tron (T...) address."
+                "Invalid wallet address. Expected an EVM (0x...), "
+                "Tron (T...), or Bitcoin (1/3/bc1) address."
             )
 
         clean_addr = validate_evm_address(trimmed)

@@ -367,6 +367,8 @@ export type WalletBalance = {
   balance_wei: string;
   explorer_url: string;
   token_balances?: TokenBalance[];
+  confirmed_balance?: string | null;
+  unconfirmed_balance?: string | null;
 };
 
 export type WalletTransaction = {
@@ -377,7 +379,7 @@ export type WalletTransaction = {
   value: string;
   symbol: string;
   fee: string;
-  status: 'success' | 'failed';
+  status: 'success' | 'failed' | 'unconfirmed';
   direction: 'in' | 'out' | 'self';
   block: number;
   explorer_url: string;
