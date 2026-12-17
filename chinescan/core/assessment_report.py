@@ -326,15 +326,11 @@ def build_assessment_report(
     }
 
 
-def _project_bucket_items(
-    items: Sequence[Mapping[str, Any]], bucket: str
-) -> list[dict[str, Any]]:
+def _project_bucket_items(items: Sequence[Mapping[str, Any]], bucket: str) -> list[dict[str, Any]]:
     """Return bucket-scoped report items so each problem appears in one section only."""
     projected: list[dict[str, Any]] = []
     for item in items:
-        bucket_problems = [
-            problem for problem in item["problems"] if problem["bucket"] == bucket
-        ]
+        bucket_problems = [problem for problem in item["problems"] if problem["bucket"] == bucket]
         if not bucket_problems:
             continue
         primary = min(
@@ -354,9 +350,7 @@ def _project_bucket_items(
             key=lambda loc: (loc["file"], loc["line_numbers"]),
         )
         bucket_rules = {str(problem["rule_id"]) for problem in bucket_problems}
-        excluded_rules = {
-            str(problem["rule_id"]) for problem in item["problems"]
-        } - bucket_rules
+        excluded_rules = {str(problem["rule_id"]) for problem in item["problems"]} - bucket_rules
         also_matched = sorted(
             (set(item.get("also_matched") or []) - excluded_rules - {primary["rule_id"]})
             | (bucket_rules - {primary["rule_id"]})

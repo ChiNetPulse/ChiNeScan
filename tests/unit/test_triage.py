@@ -1037,9 +1037,7 @@ def test_demoted_non_production_finding_appears_only_in_low_risk_section() -> No
         for loc in problem["locations"]
     ]
     low_risk_locations = [
-        loc["file"]
-        for item in report["no_action_needed"]
-        for loc in item["locations"]
+        loc["file"] for item in report["no_action_needed"] for loc in item["locations"]
     ]
 
     assert fix_locations == ["src/routes/api/orders/+server.ts"]
@@ -1069,13 +1067,9 @@ def test_demoted_non_production_finding_appears_only_in_low_risk_section() -> No
         {"file": "scripts/smoke/check-deployment.mjs", "line_numbers": [92]}
     ]
 
-    fix_count = sum(
-        problem["count"] for item in report["fix_list"] for problem in item["problems"]
-    )
+    fix_count = sum(problem["count"] for item in report["fix_list"] for problem in item["problems"])
     check_count = sum(
-        problem["count"]
-        for item in report["check_before_changing"]
-        for problem in item["problems"]
+        problem["count"] for item in report["check_before_changing"] for problem in item["problems"]
     )
     low_count = report["low_risk_summary"]["items"]
     by_bucket = report["triage_partition"]["by_bucket"]
