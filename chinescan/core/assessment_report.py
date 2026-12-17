@@ -292,17 +292,8 @@ def build_assessment_report(
                         "count": count,
                     }
                 )
-    actionable = [
-        item
-        for item in items
-        if any(problem["bucket"] == "worth_fixing" for problem in item["problems"])
-    ]
-    checks = [
-        item
-        for item in items
-        if not any(problem["bucket"] == "worth_fixing" for problem in item["problems"])
-        and any(problem["bucket"] == "verify_before_changing" for problem in item["problems"])
-    ]
+    actionable = _project_bucket_items(items, "worth_fixing")
+    checks = _project_bucket_items(items, "verify_before_changing")
     return {
         "scope_statement": HONEST_SCOPE_STATEMENT,
         "fix_list": actionable,
@@ -333,6 +324,61 @@ def build_assessment_report(
         "not_covered": list(not_covered),
         "controls_inventory": list(controls_inventory),
     }
+
+
+def _project_bucket_items(items: Sequence[Mapping[str, Any]], bucket: str) -> list[dict[str, Any]]:
+    """Return bucket-scoped report items so each problem appears in one section only."""
+    projected: list[dict[str, Any]] = []
+    for item in items:
+        bucket_problems = [problem for problem in item["problems"] if problem["bucket"] == bucket]
+        if not bucket_problems:
+            continue
+        primary = min(
+            bucket_problems,
+            key=lambda problem: (
+                problem["priority_rank"],
+                problem["rule_id"],
+                problem["headline"].casefold(),
+            ),
+        )
+        bucket_locations = sorted(
+            {
+                (str(loc["file"]), tuple(loc["line_numbers"])): loc
+                for problem in bucket_problems
+                for loc in problem["locations"]
+            }.values(),
+            key=lambda loc: (loc["file"], loc["line_numbers"]),
+        )
+        bucket_rules = {str(problem["rule_id"]) for problem in bucket_problems}
+        excluded_rules = {str(problem["rule_id"]) for problem in item["problems"]} - bucket_rules
+        also_matched = sorted(
+            (set(item.get("also_matched") or []) - excluded_rules - {primary["rule_id"]})
+            | (bucket_rules - {primary["rule_id"]})
+        )
+        projected.append(
+            {
+                **item,
+                "rule_id": primary["rule_id"],
+                "headline": primary["headline"],
+                "severity": primary["severity"],
+                "confidence": primary["confidence"],
+                "confidence_explanation": primary["confidence_explanation"],
+                "bucket": bucket,
+                "priority_rank": primary["priority_rank"],
+                "why_it_matters": primary["why_it_matters"],
+                "fix_steps": primary["fix_steps"],
+                "verify_steps": primary["verify_steps"],
+                "effort": primary["effort"],
+                "patch_safety": primary["patch_safety"],
+                "locations": bucket_locations,
+                "problems": bucket_problems,
+                "also_matched": also_matched,
+            }
+        )
+    projected.sort(
+        key=lambda item: (item["priority_rank"], item["headline"].casefold(), item["rule_id"])
+    )
+    return projected
 
 
 def _audit_path_pattern(finding: Mapping[str, Any], reason_codes: Sequence[str]) -> str:
@@ -432,18 +478,22 @@ def render_assessment_report_markdown(report: Mapping[str, Any]) -> str:
         )
     if not audit.get("by_reason_rule_path"):
         lines.append("No findings were demoted from the fix-first bucket.")
-    lines.extend(["", "## NOT COVERED", ""])
-    for item in report.get("not_covered") or []:
-        lines.append(
-            f"- {item.get('title', 'Check')}: {item.get('note', 'Not assessed by this scan.')}"
-        )
-        for command in item.get("commands", []):
-            lines.append(f"  - `{command}`")
-    lines.extend(["", "## SUPABASE EDGE FUNCTION CONTROLS", ""])
-    for inventory in report.get("controls_inventory") or []:
-        lines.append(f"### {inventory.get('function', 'Function')}")
-        for control, state in (inventory.get("controls") or {}).items():
-            lines.append(f"- {control}: {state}")
+    not_covered = report.get("not_covered") or []
+    if not_covered:
+        lines.extend(["", "## NOT COVERED", ""])
+        for item in not_covered:
+            lines.append(
+                f"- {item.get('title', 'Check')}: {item.get('note', 'Not assessed by this scan.')}"
+            )
+            for command in item.get("commands", []):
+                lines.append(f"  - `{command}`")
+    controls_inventory = report.get("controls_inventory") or []
+    if controls_inventory:
+        lines.extend(["", "## SUPABASE EDGE FUNCTION CONTROLS", ""])
+        for inventory in controls_inventory:
+            lines.append(f"### {inventory.get('function', 'Function')}")
+            for control, state in (inventory.get("controls") or {}).items():
+                lines.append(f"- {control}: {state}")
     result = "\n".join(lines).strip() + "\n"
     return _FILLER.sub("", result)
 

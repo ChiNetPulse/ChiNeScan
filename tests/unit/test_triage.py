@@ -643,7 +643,6 @@ def test_report_keeps_each_grouped_problem_and_renders_low_risk_locations() -> N
     assert grouped_rules == {
         "API-AUTH-MISSING",
         "VERBOSE-ERROR-EXPOSURE",
-        "SUPABASE-TABLE-SERVICE-ROLE-INFO",
     }
     assert len(report["no_action_needed"]) == 1
     assert report["no_action_needed"][0]["locations"] == [
@@ -977,3 +976,152 @@ def test_scan_detail_includes_scope_statement_hints_and_not_covered(tmp_path) ->
     assert "## Verify before changing" in markdown.text
     assert markdown.text.count(HONEST_SCOPE_STATEMENT) == 1
     app.state.repository.close()
+
+
+def test_demoted_non_production_finding_appears_only_in_low_risk_section() -> None:
+    findings = [
+        {
+            "rule_id": "SILENT-CATCH",
+            "title": "Exception silently discarded",
+            "description": "Empty catch block discards an exception.",
+            "severity": "medium",
+            "confidence": "possible",
+            "verdict": "lead",
+            "location": "src/lib/loader.ts:14",
+            "line_numbers": [14],
+        },
+        {
+            "rule_id": "SILENT-CATCH",
+            "title": "Exception silently discarded",
+            "description": "Empty catch block discards an exception.",
+            "severity": "medium",
+            "confidence": "possible",
+            "verdict": "lead",
+            "location": "scripts/smoke/check-deployment.mjs:92",
+            "line_numbers": [92],
+        },
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "API route has no visible caller check",
+            "description": "Route accesses data without a visible caller check.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "src/routes/api/orders/+server.ts:20",
+            "line_numbers": [20],
+        },
+        {
+            "rule_id": "API-AUTH-MISSING",
+            "title": "API route has no visible caller check",
+            "description": "Route accesses data without a visible caller check.",
+            "severity": "medium",
+            "confidence": "likely",
+            "verdict": "likely",
+            "location": "scripts/smoke/seed-orders.mjs:8",
+            "line_numbers": [8],
+        },
+    ]
+
+    report = build_assessment_report(findings)
+
+    fix_locations = [
+        loc["file"]
+        for item in report["fix_list"]
+        for problem in item["problems"]
+        for loc in problem["locations"]
+    ]
+    check_locations = [
+        loc["file"]
+        for item in report["check_before_changing"]
+        for problem in item["problems"]
+        for loc in problem["locations"]
+    ]
+    low_risk_locations = [
+        loc["file"] for item in report["no_action_needed"] for loc in item["locations"]
+    ]
+
+    assert fix_locations == ["src/routes/api/orders/+server.ts"]
+    assert check_locations == ["src/lib/loader.ts"]
+    assert sorted(low_risk_locations) == [
+        "scripts/smoke/check-deployment.mjs",
+        "scripts/smoke/seed-orders.mjs",
+    ]
+
+    assert report["fix_list"][0]["severity"] == "medium"
+    assert report["fix_list"][0]["headline"] == "API route has no visible caller check"
+    assert report["fix_list"][0]["locations"] == [
+        {"file": "src/routes/api/orders/+server.ts", "line_numbers": [20]}
+    ]
+    assert report["check_before_changing"][0]["severity"] == "medium"
+    assert report["check_before_changing"][0]["headline"] == "Exception silently discarded"
+    assert report["check_before_changing"][0]["locations"] == [
+        {"file": "src/lib/loader.ts", "line_numbers": [14]}
+    ]
+    low_by_rule = {item["rule_id"]: item for item in report["no_action_needed"]}
+    assert low_by_rule["API-AUTH-MISSING"]["headline"] == "API route has no visible caller check"
+    assert low_by_rule["API-AUTH-MISSING"]["locations"] == [
+        {"file": "scripts/smoke/seed-orders.mjs", "line_numbers": [8]}
+    ]
+    assert low_by_rule["SILENT-CATCH"]["headline"] == "Exception silently discarded"
+    assert low_by_rule["SILENT-CATCH"]["locations"] == [
+        {"file": "scripts/smoke/check-deployment.mjs", "line_numbers": [92]}
+    ]
+
+    fix_count = sum(problem["count"] for item in report["fix_list"] for problem in item["problems"])
+    check_count = sum(
+        problem["count"] for item in report["check_before_changing"] for problem in item["problems"]
+    )
+    low_count = report["low_risk_summary"]["items"]
+    by_bucket = report["triage_partition"]["by_bucket"]
+    assert fix_count == by_bucket.get("worth_fixing", 0)
+    assert check_count == by_bucket.get("verify_before_changing", 0)
+    assert low_count == by_bucket.get("probably_low_risk", 0)
+    assert check_count + low_count == report["suppression_audit"]["demoted_findings"]
+
+    markdown = render_assessment_report_markdown(report)
+    assert "Low risk and suppressed (2 items, by reason)" in markdown
+    assert "Original findings: 4; partitioned findings: 4; demoted findings: 3." in markdown
+    assert markdown.count("scripts/smoke/check-deployment.mjs:92") == 1
+    assert markdown.count("scripts/smoke/seed-orders.mjs:8") == 1
+
+
+def test_empty_supabase_controls_heading_is_omitted_from_markdown() -> None:
+    report = build_assessment_report(
+        [
+            {
+                "rule_id": "SILENT-CATCH",
+                "title": "Exception silently discarded",
+                "description": "Empty catch block discards an exception.",
+                "severity": "medium",
+                "confidence": "possible",
+                "verdict": "lead",
+                "location": "src/routes/+page.server.ts:12",
+                "line_numbers": [12],
+            }
+        ],
+        controls_inventory=[],
+    )
+    markdown = render_assessment_report_markdown(report)
+    assert "## SUPABASE EDGE FUNCTION CONTROLS" not in markdown
+
+
+def test_not_covered_node_audit_names_nextjs_only_when_detected() -> None:
+    hints, _ = infer_framework_hints(
+        ["node"],
+        {"examined": {"files_scanned": 1}},
+        [
+            {
+                "rule_id": "VERBOSE-ERROR-EXPOSURE",
+                "location": "src/routes/+page.server.ts:12",
+            }
+        ],
+    )
+    assert "nextjs" not in hints
+    node_only = not_covered_checklist(hints, inferred=True)
+    node_item = next(item for item in node_only if item["id"] == "node-audit")
+    assert node_item["title"] == "Audit Node.js dependencies"
+    assert "Next.js" not in node_item["title"]
+
+    with_nextjs = not_covered_checklist(["node", "nextjs"], inferred=False)
+    nextjs_item = next(item for item in with_nextjs if item["id"] == "node-audit")
+    assert nextjs_item["title"] == "Audit Node.js / Next.js dependencies"

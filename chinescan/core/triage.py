@@ -934,7 +934,11 @@ def not_covered_checklist(
         items.append(
             {
                 "id": "node-audit",
-                "title": "Audit Node.js / Next.js dependencies",
+                "title": (
+                    "Audit Node.js / Next.js dependencies"
+                    if "nextjs" in hints
+                    else "Audit Node.js dependencies"
+                ),
                 "framework": "nextjs" if "nextjs" in hints else "node",
                 "commands": ["npm audit"],
                 "note": "Installed npm packages and lockfile advisories were not verified live.",
