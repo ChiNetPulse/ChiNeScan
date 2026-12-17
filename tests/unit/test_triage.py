@@ -1049,6 +1049,26 @@ def test_demoted_non_production_finding_appears_only_in_low_risk_section() -> No
         "scripts/smoke/seed-orders.mjs",
     ]
 
+    assert report["fix_list"][0]["severity"] == "medium"
+    assert report["fix_list"][0]["headline"] == "API route has no visible caller check"
+    assert report["fix_list"][0]["locations"] == [
+        {"file": "src/routes/api/orders/+server.ts", "line_numbers": [20]}
+    ]
+    assert report["check_before_changing"][0]["severity"] == "medium"
+    assert report["check_before_changing"][0]["headline"] == "Exception silently discarded"
+    assert report["check_before_changing"][0]["locations"] == [
+        {"file": "src/lib/loader.ts", "line_numbers": [14]}
+    ]
+    low_by_rule = {item["rule_id"]: item for item in report["no_action_needed"]}
+    assert low_by_rule["API-AUTH-MISSING"]["headline"] == "API route has no visible caller check"
+    assert low_by_rule["API-AUTH-MISSING"]["locations"] == [
+        {"file": "scripts/smoke/seed-orders.mjs", "line_numbers": [8]}
+    ]
+    assert low_by_rule["SILENT-CATCH"]["headline"] == "Exception silently discarded"
+    assert low_by_rule["SILENT-CATCH"]["locations"] == [
+        {"file": "scripts/smoke/check-deployment.mjs", "line_numbers": [92]}
+    ]
+
     fix_count = sum(
         problem["count"] for item in report["fix_list"] for problem in item["problems"]
     )
@@ -1065,6 +1085,8 @@ def test_demoted_non_production_finding_appears_only_in_low_risk_section() -> No
     assert check_count + low_count == report["suppression_audit"]["demoted_findings"]
 
     markdown = render_assessment_report_markdown(report)
+    assert "Low risk and suppressed (2 items, by reason)" in markdown
+    assert "Original findings: 4; partitioned findings: 4; demoted findings: 3." in markdown
     assert markdown.count("scripts/smoke/check-deployment.mjs:92") == 1
     assert markdown.count("scripts/smoke/seed-orders.mjs:8") == 1
 
