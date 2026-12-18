@@ -352,6 +352,12 @@ export type Phase6Status = {
   unavailable_controls: string[];
 };
 
+export type TokenBalance = {
+  symbol: string;
+  balance: string;
+  contract_address?: string;
+};
+
 export type WalletBalance = {
   chain: string;
   chain_label: string;
@@ -360,6 +366,9 @@ export type WalletBalance = {
   balance: string;
   balance_wei: string;
   explorer_url: string;
+  token_balances?: TokenBalance[];
+  confirmed_balance?: string | null;
+  unconfirmed_balance?: string | null;
 };
 
 export type WalletTransaction = {
@@ -370,11 +379,11 @@ export type WalletTransaction = {
   value: string;
   symbol: string;
   fee: string;
-  status: 'success' | 'failed';
+  status: 'success' | 'failed' | 'unconfirmed';
   direction: 'in' | 'out' | 'self';
   block: number;
   explorer_url: string;
-  tx_type?: 'native' | 'erc20';
+  tx_type?: 'native' | 'erc20' | 'trc20' | 'spl';
 };
 
 export type WalletTxPage = {
@@ -398,6 +407,25 @@ export type WalletLookupResult = {
   chains: ChainWalletResult[];
   warnings: string[];
   cached: boolean;
+};
+
+export type WalletWatchEntry = {
+  id: string;
+  address: string;
+  family: string;
+  label: string;
+  last_seen_tx_hash: string | null;
+  last_seen_timestamp: string | null;
+  last_checked_at: string | null;
+  created_at: string;
+};
+
+export type WalletWatchCheckResult = {
+  entry: WalletWatchEntry;
+  balances: WalletBalance[];
+  new_transactions: WalletTransaction[];
+  has_new_activity: boolean;
+  warnings: string[];
 };
 export type Phase6Policy = { id: string; retention_days: number; status: string; effective_at: string; evidence_category: string | null; engagement_id: string | null };
 export type Phase6Hold = { id: string; reason: string; status: 'active' | 'released'; created_at: string; released_at: string | null; record_count: number };

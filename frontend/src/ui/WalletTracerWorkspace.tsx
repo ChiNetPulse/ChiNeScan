@@ -1,6 +1,11 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, UnauthorizedError } from '../api';
-import type { ChainWalletResult, WalletLookupResult } from '../types';
+import type {
+  ChainWalletResult,
+  WalletLookupResult,
+  WalletWatchCheckResult,
+  WalletWatchEntry,
+} from '../types';
 
 function shortHex(value: string): string {
   if (!value) return '—';
@@ -40,6 +45,94 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
   const [result, setResult] = useState<WalletLookupResult | null>(null);
   const [activeChain, setActiveChain] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string>('');
+  const [watchlist, setWatchlist] = useState<WalletWatchEntry[]>([]);
+  const [watchChecks, setWatchChecks] = useState<Record<string, WalletWatchCheckResult>>({});
+  const [watchBusyId, setWatchBusyId] = useState<string>('');
+  const [checkAllBusy, setCheckAllBusy] = useState(false);
+  const [watchError, setWatchError] = useState('');
+  const [watchLabel, setWatchLabel] = useState('');
+
+  const checkWatchEntry = useCallback(async (id: string) => {
+    setWatchBusyId(id);
+    try {
+      const checked = await api.walletWatchCheck(id);
+      setWatchChecks((prev) => ({ ...prev, [id]: checked }));
+      setWatchlist((prev) => prev.map((item) => (item.id === id ? checked.entry : item)));
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    } finally {
+      setWatchBusyId((current) => (current === id ? '' : current));
+    }
+  }, [onUnauthorized]);
+
+  const checkAllWatchEntries = useCallback(async () => {
+    if (watchlist.length === 0 || checkAllBusy) return;
+    setCheckAllBusy(true);
+    try {
+      for (let i = 0; i < watchlist.length; i += 1) {
+        await checkWatchEntry(watchlist[i].id);
+        if (i + 1 < watchlist.length) {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 350);
+          });
+        }
+      }
+    } finally {
+      setCheckAllBusy(false);
+    }
+  }, [checkAllBusy, checkWatchEntry, watchlist]);
+
+  useEffect(() => {
+    let active = true;
+    api.walletWatchlist().then((res) => {
+      if (!active) return;
+      setWatchlist(res.items);
+    }).catch((reason: unknown) => {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    });
+    return () => { active = false; };
+  }, [onUnauthorized]);
+
+  async function watchCurrentResult() {
+    if (!result) return;
+    setWatchError('');
+    const allTxs = result.chains.flatMap((c) => c.transactions.items);
+    allTxs.sort((a, b) => b.timestamp.localeCompare(a.timestamp) || b.block - a.block);
+    const newest = allTxs[0];
+    try {
+      const created = await api.walletWatchAdd({
+        address: result.address,
+        label: watchLabel.trim() || `${result.family.toUpperCase()} wallet`,
+        last_seen_tx_hash: newest?.hash ?? null,
+        last_seen_timestamp: newest?.timestamp || null,
+      });
+      setWatchLabel('');
+      setWatchlist((prev) => [created, ...prev]);
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+      else setWatchError(reason instanceof ApiError || reason instanceof Error ? reason.message : 'Failed to watch wallet.');
+    }
+  }
+
+  async function removeWatch(id: string) {
+    try {
+      await api.walletWatchDelete(id);
+      setWatchlist((prev) => prev.filter((item) => item.id !== id));
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    }
+  }
+
+  async function renameWatch(id: string, currentLabel: string) {
+    const next = window.prompt('Watchlist label', currentLabel);
+    if (next === null) return;
+    try {
+      const updated = await api.walletWatchRename(id, next.trim());
+      setWatchlist((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    } catch (reason) {
+      if (reason instanceof UnauthorizedError) onUnauthorized();
+    }
+  }
 
   async function copyValue(key: string, value: string) {
     try {
@@ -109,16 +202,16 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
       <section className="panel-card" aria-label="Wallet Tracer">
         <div>
           <h2>Wallet Tracer</h2>
-          <p>Inspect EVM balances and transaction history across Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, and Avalanche. Results are fetched live and not stored.</p>
+          <p>Inspect live balances and transaction history for EVM (Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche), Tron (TRX + TRC-20), Bitcoin (BTC), and Solana (SOL + SPL) addresses. Results are fetched live and not stored.</p>
         </div>
         <form className="security-assessment-form" onSubmit={submit}>
           <label>
-            EVM wallet address
+            Wallet address (EVM, Tron, Bitcoin, or Solana)
             <input
-              aria-label="EVM wallet address"
+              aria-label="Wallet address"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
-              placeholder="0x..."
+              placeholder="0x..., T..., bc1..., or Solana base58"
               maxLength={128}
               required
             />
@@ -132,7 +225,7 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
           <button className="primary-button" type="submit" disabled={busy || !address.trim()}>
             {busy ? 'Looking up wallet…' : 'Lookup'}
           </button>
-          {busy && <p role="status">Querying EVM chains in parallel…</p>}
+          {busy && <p role="status">Querying blockchain explorer…</p>}
         </form>
       </section>
 
@@ -149,8 +242,8 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
 
       {result && result.chains.length === 0 && (
         <section className="panel-card" aria-label="No wallet activity">
-          <h3>No EVM activity found</h3>
-          <p>No native balance or recent transactions were found for <code>{result.address}</code> on the supported EVM chains.</p>
+          <h3>No wallet activity found</h3>
+          <p>No native balance or recent transactions were found for <code>{result.address}</code> on the supported chains.</p>
         </section>
       )}
 
@@ -159,14 +252,32 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
           <section className="panel-card" aria-label="Chain balances">
             <div className="section-header-row">
               <h3>Active chains ({result.chains.length})</h3>
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={() => void copyValue('address', result.address)}
-              >
-                {copiedKey === 'address' ? 'Copied address' : 'Copy address'}
-              </button>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  aria-label="Watchlist label"
+                  value={watchLabel}
+                  onChange={(event) => setWatchLabel(event.target.value)}
+                  placeholder="Optional label"
+                  maxLength={80}
+                />
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => void watchCurrentResult()}
+                  disabled={watchlist.some((w) => w.address.toLowerCase() === result.address.toLowerCase())}
+                >
+                  {watchlist.some((w) => w.address.toLowerCase() === result.address.toLowerCase()) ? 'Watching' : 'Watch'}
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => void copyValue('address', result.address)}
+                >
+                  {copiedKey === 'address' ? 'Copied address' : 'Copy address'}
+                </button>
+              </div>
             </div>
+            {watchError && <p className="alert-error" role="alert">{watchError}</p>}
             <div className="kpi-grid">
               {result.chains.map((entry) => {
                 const isSelected = entry.balance.chain === selectedChain?.balance.chain;
@@ -185,6 +296,22 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
                     <strong style={{ fontSize: '1.2rem' }}>
                       {entry.balance.balance} {entry.balance.symbol}
                     </strong>
+                    {entry.balance.unconfirmed_balance && entry.balance.unconfirmed_balance !== '0' && (
+                      <div style={{ marginTop: '0.35rem' }}>
+                        <small>
+                          Confirmed: {entry.balance.confirmed_balance ?? entry.balance.balance} · Unconfirmed: {entry.balance.unconfirmed_balance} {entry.balance.symbol}
+                        </small>
+                      </div>
+                    )}
+                    {entry.balance.token_balances && entry.balance.token_balances.length > 0 && (
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
+                        {entry.balance.token_balances.map((tok) => (
+                          <small key={`${entry.balance.chain}-${tok.symbol}-${tok.contract_address ?? ''}`}>
+                            {tok.symbol}: {tok.balance}
+                          </small>
+                        ))}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem', gap: '0.5rem' }}>
                       <small>{entry.transactions.items.length} tx{entry.transactions.items.length === 1 ? '' : 's'} shown</small>
                       {explorerHref && (
@@ -266,7 +393,9 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
                                 </button>
                               </span>
                             </td>
-                            <td title={tx.timestamp}>{formatAge(tx.timestamp)}</td>
+                            <td title={tx.timestamp || 'Pending confirmation'}>
+                              {tx.timestamp ? formatAge(tx.timestamp) : 'Pending'}
+                            </td>
                             <td>
                               <span className={`badge badge-${tx.direction}`}>{tx.direction.toUpperCase()}</span>
                             </td>
@@ -340,6 +469,78 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
           )}
         </>
       )}
+
+      <section className="panel-card" aria-label="Watchlist">
+        <div className="section-header-row">
+          <h3>Watchlist ({watchlist.length}/25)</h3>
+          {watchlist.length > 0 && (
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={checkAllBusy || Boolean(watchBusyId)}
+              onClick={() => void checkAllWatchEntries()}
+            >
+              {checkAllBusy ? 'Checking all…' : 'Check all'}
+            </button>
+          )}
+        </div>
+        {watchlist.length === 0 ? (
+          <p>No watched wallets yet. Look up an address and click Watch to track new activity.</p>
+        ) : (
+          <div className="workspace-stack">
+            {watchlist.map((entry) => {
+              const check = watchChecks[entry.id];
+              return (
+                <div key={entry.id} className="panel-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong>{entry.label || shortHex(entry.address)}</strong>
+                      <span className="badge">{entry.family.toUpperCase()}</span>
+                      {check?.has_new_activity && (
+                        <span className="badge badge-in">
+                          New activity ({check.new_transactions.length})
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <code>{entry.address}</code>
+                    </div>
+                    {check && check.balances.length > 0 && (
+                      <small>
+                        {check.balances.map((b) => `${b.chain_label}: ${b.balance} ${b.symbol}`).join(' · ')}
+                      </small>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      disabled={watchBusyId === entry.id}
+                      onClick={() => void checkWatchEntry(entry.id)}
+                    >
+                      {watchBusyId === entry.id ? 'Checking…' : 'Check now'}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => void renameWatch(entry.id, entry.label)}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => void removeWatch(entry.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
