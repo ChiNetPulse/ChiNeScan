@@ -199,19 +199,20 @@ class PostgresRepository(SQLiteRepository):
                         """
                     )
                 ).one_or_none()
-                backend_policy_table_count = int(
-                    connection.execute(
+                policy_tables = {
+                    str(row[0])
+                    for row in connection.execute(
                         text(
                             """
-                            SELECT count(DISTINCT tablename)
+                            SELECT DISTINCT tablename
                               FROM pg_policies
                              WHERE schemaname = 'public'
                                AND policyname LIKE '%\\_backend' ESCAPE '\\'
                                AND roles @> ARRAY[current_user::name]
                             """
                         )
-                    ).scalar_one()
-                )
+                    ).fetchall()
+                }
                 missing_privileges = int(
                     connection.execute(
                         text(
@@ -322,9 +323,14 @@ class PostgresRepository(SQLiteRepository):
                     "PostgreSQL backend must connect as the dedicated "
                     f"{POSTGRES_BACKEND_ROLE} role."
                 )
-            if backend_policy_table_count != len(required):
+            if required - policy_tables:
                 raise StorageError(
                     "PostgreSQL baseline is missing explicit policies for the "
+                    f"{POSTGRES_BACKEND_ROLE} role."
+                )
+            if "wallet_watch" in tables and "wallet_watch" not in policy_tables:
+                raise StorageError(
+                    "PostgreSQL table wallet_watch is missing an explicit policy for the "
                     f"{POSTGRES_BACKEND_ROLE} role."
                 )
             if missing_privileges != 0:

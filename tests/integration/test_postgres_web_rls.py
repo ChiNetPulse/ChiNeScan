@@ -1668,6 +1668,9 @@ def test_postgres_wallet_watch_rls_isolation() -> None:
         / "20261218000000_wallet_watch.sql"
     ).read_text(encoding="utf-8")
 
+    # Schema verification must pass when wallet_watch is absent.
+    PostgresRepository._verify_schema(postgresql_driver_url(backend_url))
+
     admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
     raw_conn = admin_engine.raw_connection()
     try:
@@ -1677,6 +1680,10 @@ def test_postgres_wallet_watch_rls_isolation() -> None:
     finally:
         raw_conn.close()
         admin_engine.dispose()
+
+    # Schema verification and PostgresRepository startup must also pass when wallet_watch exists.
+    verified_repo = PostgresRepository(backend_url)
+    verified_repo.close()
 
     from chinescan.wallet.service import WalletLookupService
     from chinescan.wallet.watchlist import WalletWatchStore, WatchlistNotFoundError
