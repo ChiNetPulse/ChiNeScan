@@ -1659,7 +1659,7 @@ def test_postgres_usage_events_are_isolated_by_authenticated_user(tmp_path: Path
             app.state.repository.close()
 
 
-def test_postgres_wallet_watch_rls_isolation() -> None:
+def test_postgres_wallet_watch_rls_isolation(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     migration_sql = (
         Path(__file__).resolve().parents[2]
@@ -1667,6 +1667,9 @@ def test_postgres_wallet_watch_rls_isolation() -> None:
         / "migrations"
         / "20261218000000_wallet_watch.sql"
     ).read_text(encoding="utf-8")
+
+    # Schema verification must pass when wallet_watch is absent.
+    PostgresRepository._verify_schema(postgresql_driver_url(backend_url))
 
     admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
     raw_conn = admin_engine.raw_connection()
@@ -1677,6 +1680,10 @@ def test_postgres_wallet_watch_rls_isolation() -> None:
     finally:
         raw_conn.close()
         admin_engine.dispose()
+
+    # Schema verification and PostgresRepository startup must also pass when wallet_watch exists.
+    verified_repo = PostgresRepository(backend_url, storage_root=tmp_path)
+    verified_repo.close()
 
     from chinescan.wallet.service import WalletLookupService
     from chinescan.wallet.watchlist import WalletWatchStore, WatchlistNotFoundError
