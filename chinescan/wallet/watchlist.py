@@ -18,9 +18,10 @@ from sqlalchemy import (
     delete,
     func,
     select,
+    text,
     update,
 )
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from chinescan.wallet.providers.base import NormalizedBalance, NormalizedTx
@@ -182,13 +183,21 @@ class WalletWatchStore:
         if engine.dialect.name == "sqlite":
             watchlist_metadata.create_all(engine, checkfirst=True)
 
+    def _bind_pg_user(self, conn: Connection, owner_user_id: str) -> None:
+        if self._engine.dialect.name == "postgresql":
+            conn.execute(
+                text("SELECT set_config('chinescan.user_id', :user_id, true)"),
+                {"user_id": owner_user_id},
+            )
+
     def list_entries(self, owner_user_id: str) -> list[WalletWatchEntry]:
         stmt = (
             select(wallet_watch_table)
             .where(wallet_watch_table.c.owner_user_id == owner_user_id)
             .order_by(wallet_watch_table.c.created_at.desc())
         )
-        with self._engine.connect() as conn:
+        with self._engine.begin() as conn:
+            self._bind_pg_user(conn, owner_user_id)
             rows = conn.execute(stmt).fetchall()
         return [_row_to_entry(row) for row in rows]
 
@@ -199,7 +208,8 @@ class WalletWatchStore:
                 wallet_watch_table.c.owner_user_id == owner_user_id,
             )
         )
-        with self._engine.connect() as conn:
+        with self._engine.begin() as conn:
+            self._bind_pg_user(conn, owner_user_id)
             row = conn.execute(stmt).fetchone()
         if row is None:
             raise WatchlistNotFoundError("Watchlist entry not found.")
@@ -222,6 +232,7 @@ class WalletWatchStore:
         watch_id = str(uuid.uuid4())
 
         with self._engine.begin() as conn:
+            self._bind_pg_user(conn, owner_user_id)
             count_stmt = (
                 select(func.count())
                 .select_from(wallet_watch_table)
@@ -277,6 +288,7 @@ class WalletWatchStore:
             .values(label=clean_label)
         )
         with self._engine.begin() as conn:
+            self._bind_pg_user(conn, owner_user_id)
             res = conn.execute(stmt)
             if res.rowcount == 0:
                 raise WatchlistNotFoundError("Watchlist entry not found.")
@@ -290,6 +302,7 @@ class WalletWatchStore:
             )
         )
         with self._engine.begin() as conn:
+            self._bind_pg_user(conn, owner_user_id)
             res = conn.execute(stmt)
             if res.rowcount == 0:
                 raise WatchlistNotFoundError("Watchlist entry not found.")
@@ -326,6 +339,7 @@ class WalletWatchStore:
             )
         )
         with self._engine.begin() as conn:
+            self._bind_pg_user(conn, owner_user_id)
             conn.execute(stmt)
 
         updated = self.get_entry(owner_user_id, watch_id)

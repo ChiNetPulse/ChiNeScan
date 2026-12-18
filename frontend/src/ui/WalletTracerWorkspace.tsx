@@ -48,6 +48,7 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
   const [watchlist, setWatchlist] = useState<WalletWatchEntry[]>([]);
   const [watchChecks, setWatchChecks] = useState<Record<string, WalletWatchCheckResult>>({});
   const [watchBusyId, setWatchBusyId] = useState<string>('');
+  const [checkAllBusy, setCheckAllBusy] = useState(false);
   const [watchError, setWatchError] = useState('');
   const [watchLabel, setWatchLabel] = useState('');
 
@@ -64,19 +65,33 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
     }
   }, [onUnauthorized]);
 
+  const checkAllWatchEntries = useCallback(async () => {
+    if (watchlist.length === 0 || checkAllBusy) return;
+    setCheckAllBusy(true);
+    try {
+      for (let i = 0; i < watchlist.length; i += 1) {
+        await checkWatchEntry(watchlist[i].id);
+        if (i + 1 < watchlist.length) {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 350);
+          });
+        }
+      }
+    } finally {
+      setCheckAllBusy(false);
+    }
+  }, [checkAllBusy, checkWatchEntry, watchlist]);
+
   useEffect(() => {
     let active = true;
     api.walletWatchlist().then((res) => {
       if (!active) return;
       setWatchlist(res.items);
-      for (const entry of res.items) {
-        void checkWatchEntry(entry.id);
-      }
     }).catch((reason: unknown) => {
       if (reason instanceof UnauthorizedError) onUnauthorized();
     });
     return () => { active = false; };
-  }, [checkWatchEntry, onUnauthorized]);
+  }, [onUnauthorized]);
 
   async function watchCurrentResult() {
     if (!result) return;
@@ -458,6 +473,16 @@ export function WalletTracerWorkspace({ onUnauthorized }: { onUnauthorized: () =
       <section className="panel-card" aria-label="Watchlist">
         <div className="section-header-row">
           <h3>Watchlist ({watchlist.length}/25)</h3>
+          {watchlist.length > 0 && (
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={checkAllBusy || Boolean(watchBusyId)}
+              onClick={() => void checkAllWatchEntries()}
+            >
+              {checkAllBusy ? 'Checking all…' : 'Check all'}
+            </button>
+          )}
         </div>
         {watchlist.length === 0 ? (
           <p>No watched wallets yet. Look up an address and click Watch to track new activity.</p>

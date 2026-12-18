@@ -356,8 +356,8 @@ describe('WalletTracerWorkspace', () => {
     expect(explorerLink.getAttribute('href')).toBe('https://solscan.io/account/vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg');
   });
 
-  it('loads watchlist on mount, checks for new activity, and supports Watch button', async () => {
-    vi.spyOn(globalThis, 'fetch')
+  it('loads watchlist on mount without auto-checking, and checks on Check now / Check all', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -425,7 +425,13 @@ describe('WalletTracerWorkspace', () => {
 
     render(<WalletTracerWorkspace onUnauthorized={() => {}} />);
     expect(await screen.findByText('Treasury')).toBeTruthy();
+    // Should NOT have auto-checked on mount
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('New activity (1)')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
     expect(await screen.findByText('New activity (1)')).toBeTruthy();
     expect(screen.getByText('Tron: 42 TRX')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Check all' })).toBeTruthy();
   });
 });

@@ -1657,3 +1657,51 @@ def test_postgres_usage_events_are_isolated_by_authenticated_user(tmp_path: Path
                     )
         finally:
             app.state.repository.close()
+
+
+def test_postgres_wallet_watch_rls_isolation() -> None:
+    backend_url, admin_url = _require_postgres_urls()
+    migration_sql = (
+        Path(__file__).resolve().parents[2]
+        / "supabase"
+        / "migrations"
+        / "20261218000000_wallet_watch.sql"
+    ).read_text(encoding="utf-8")
+
+    admin_engine = create_engine(postgresql_driver_url(admin_url), pool_pre_ping=True)
+    raw_conn = admin_engine.raw_connection()
+    try:
+        with raw_conn.cursor() as cur:
+            cur.execute(migration_sql)
+        raw_conn.commit()
+    finally:
+        raw_conn.close()
+        admin_engine.dispose()
+
+    from chinescan.wallet.service import WalletLookupService
+    from chinescan.wallet.watchlist import WalletWatchStore, WatchlistNotFoundError
+
+    with _seeded_two_orgs(admin_url) as fx:
+        backend_engine = create_engine(postgresql_driver_url(backend_url), pool_pre_ping=True)
+        try:
+            store = WalletWatchStore(backend_engine)
+            lookup_service = WalletLookupService()
+            entry = store.add_entry(
+                fx.user_a_id,
+                fx.org_a_id,
+                "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+                label="User A Wallet",
+                lookup_service=lookup_service,
+            )
+            listed_a = store.list_entries(fx.user_a_id)
+            assert [item.id for item in listed_a] == [entry.id]
+
+            # User B cannot see or delete User A's entry under FORCE ROW LEVEL SECURITY.
+            assert store.list_entries(fx.user_b_id) == []
+            with pytest.raises(WatchlistNotFoundError):
+                store.delete_entry(fx.user_b_id, entry.id)
+
+            store.delete_entry(fx.user_a_id, entry.id)
+            assert store.list_entries(fx.user_a_id) == []
+        finally:
+            backend_engine.dispose()

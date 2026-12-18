@@ -206,8 +206,9 @@ class EtherscanV2Provider(WalletProvider):
                 raise ProviderRateLimitError()
             if "invalid api key" in combined or "missing/invalid api key" in combined:
                 raise ProviderUnavailableError("Upstream explorer rejected the server API key.")
+            safe_msg = (message or "unknown error").replace(api_key, "[REDACTED]")
             raise ProviderUnavailableError(
-                f"Upstream explorer error on {chain_cfg.label}: {message or 'unknown error'}."
+                f"Upstream explorer error on {chain_cfg.label}: {safe_msg}."
             )
 
         return result
