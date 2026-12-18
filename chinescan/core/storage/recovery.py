@@ -261,6 +261,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
     }
     invitation_tables = {"platform_invitations"}
     entitlement_tables = {"usage_events", "user_rate_limit_events"}
+    wallet_tables = {"wallet_watch"}
     durable_job_tables = {
         "execution_action_attempts",
         "worker_leases",
@@ -289,6 +290,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         - durable_job_tables
         - phase6_tables
         - entitlement_tables
+        - wallet_tables
     ):
         return None, "database contains an unsupported table layout"
     columns = connection.execute("PRAGMA table_info(records)").fetchall()
@@ -344,7 +346,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
     if revision in {
         "0007_governed_execution_jobs",
         "0008_execution_cancellation",
-    } and app_extras != (
+    } and (app_extras - wallet_tables) != (
         dashboard_tables | organization_tables | engagement_security_tables | execution_tables
     ):
         return revision, "execution job tables do not match the supported schema"
@@ -378,7 +380,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
     if revision in {
         "0012_governed_malware_evidence",
         "0013_governed_chain_trace",
-    } and app_extras != (
+    } and (app_extras - wallet_tables) != (
         dashboard_tables
         | organization_tables
         | engagement_security_tables
@@ -420,7 +422,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         "0018_owner_defaults_removed",
         "0019_platform_partner_role",
         "0020_platform_invitations",
-    } and app_extras != (
+    } and (app_extras - wallet_tables) != (
         dashboard_tables
         | organization_tables
         | engagement_security_tables
@@ -435,7 +437,7 @@ def _schema_revision(connection: sqlite3.Connection) -> tuple[str | None, str | 
         | (invitation_tables if revision == "0020_platform_invitations" else set())
     ):
         return revision, "Phase 6 governance tables do not match the supported schema"
-    if revision == "0021_user_plans_and_usage" and app_extras != (
+    if revision == "0021_user_plans_and_usage" and (app_extras - wallet_tables) != (
         dashboard_tables
         | organization_tables
         | engagement_security_tables
