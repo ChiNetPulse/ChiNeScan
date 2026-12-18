@@ -1659,7 +1659,7 @@ def test_postgres_usage_events_are_isolated_by_authenticated_user(tmp_path: Path
             app.state.repository.close()
 
 
-def test_postgres_wallet_watch_rls_isolation() -> None:
+def test_postgres_wallet_watch_rls_isolation(tmp_path: Path) -> None:
     backend_url, admin_url = _require_postgres_urls()
     migration_sql = (
         Path(__file__).resolve().parents[2]
@@ -1682,7 +1682,7 @@ def test_postgres_wallet_watch_rls_isolation() -> None:
         admin_engine.dispose()
 
     # Schema verification and PostgresRepository startup must also pass when wallet_watch exists.
-    verified_repo = PostgresRepository(backend_url)
+    verified_repo = PostgresRepository(backend_url, storage_root=tmp_path)
     verified_repo.close()
 
     from chinescan.wallet.service import WalletLookupService
