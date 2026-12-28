@@ -1,7 +1,10 @@
 import os
+import shutil
 import socket
 import ssl
+import subprocess
 import threading
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,11 +28,57 @@ def _grant(hostname="ssl-test.example"):
     )
 
 
+def _generate_expiring_cert(tmp_path: Path) -> tuple[Path, Path]:
+    openssl_bin = shutil.which("openssl") or (
+        r"C:\Program Files\Git\usr\bin\openssl.exe"
+        if Path(r"C:\Program Files\Git\usr\bin\openssl.exe").exists()
+        else None
+    )
+    if openssl_bin is None:
+        return FIXTURE_ROOT / "ssl_test_cert.pem", FIXTURE_ROOT / "ssl_test_key.pem"
+    cert_path = tmp_path / "ssl_test_cert.pem"
+    key_path = tmp_path / "ssl_test_key.pem"
+    config_path = tmp_path / "openssl.cnf"
+    config_path.write_text(
+        "[req]\n"
+        "distinguished_name = dn\n"
+        "x509_extensions = v3_ext\n"
+        "prompt = no\n"
+        "[dn]\n"
+        "CN = ssl-test.example\n"
+        "[v3_ext]\n"
+        "subjectAltName = DNS:ssl-test.example\n"
+        "basicConstraints = CA:TRUE\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            openssl_bin,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            "15",
+            "-config",
+            str(config_path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return cert_path, key_path
+
+
 def test_ssl_analyzer_uses_one_local_tls_handshake_and_scores_result(
     tmp_path, authorize_local_repository, local_operator_credentials, monkeypatch
 ):
-    cert_path = FIXTURE_ROOT / "ssl_test_cert.pem"
-    key_path = FIXTURE_ROOT / "ssl_test_key.pem"
+    cert_path, key_path = _generate_expiring_cert(tmp_path)
     repository = SQLiteRepository(tmp_path / "ssl.sqlite3")
     authorize_local_repository(repository)
 
