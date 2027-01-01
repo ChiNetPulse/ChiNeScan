@@ -2225,8 +2225,24 @@ pytest temporary directories.
 
 Python unit, Ruff, mypy, and full acceptance checks are not run locally because
 this VM has no installed Python and the repository requires py -3.12. Draft PR
-[#93](https://github.com/ChiNetPulse/ChiNeScan/pull/93) is open. The user
-explicitly approved a Vercel Preview for this PR only. At the initial CI check,
-GitHub showed the Vercel Preview deployment complete, 2 checks successful, and
-13 checks in progress. No production or VM deployment was performed. The final
-hosted CI result will be recorded after checks finish.
+[#93](https://github.com/ChiNetPulse/ChiNeScan/pull/93) is open on branch
+`codex/polinrider-phases-1-2`, head `3a60ffb2d204c138a6d13ca43f3ca9d22b833a37`.
+The user explicitly approved a Vercel Preview for this PR only. No production
+or VM deployment was performed.
+
+| Hosted verification for head `3a60ffb2` | Exact result |
+| --- | --- |
+| Full Python suite with PostgreSQL integration | GitHub run [53114257358](https://github.com/ChiNetPulse/ChiNeScan/actions/runs/53114257358), Python 3.12.16: `1271 passed, 11 skipped, 5 deselected, 1 xfailed, 518 warnings in 1115.21s (0:18:35)`. |
+| Python coverage | `31330` statements, `6005` missed, `80.83%`; required threshold `80%` reached. |
+| Python quality | Ruff check, Ruff format check, strict mypy, pip-audit, and Bandit all passed. |
+| Dashboard and PostgreSQL acceptance | Dashboard build/browser acceptance and PostgreSQL migration/bootstrap acceptance passed. |
+| Rust and managed malware worker acceptance | Ubuntu and Windows Rust redaction engine jobs and Windows managed malware worker acceptance passed. |
+| Container and secret scan | Container build/scans and Gitleaks secret scan passed. |
+| CodeQL | Actions, JavaScript/TypeScript, Python, and Rust analysis jobs passed; CodeQL check passed. |
+| Vercel Preview | Deployment and Preview Comments passed. No production deployment or settings change was made. |
+| Diff hygiene | `git diff --check` → exit `0`. |
+
+The successful hosted run includes the PolinRider inert fixtures, shared-rule
+integration, and the corrected clock-stub regression test. No scanned project
+contents were executed by this work. Force-push and repository-history
+monitoring remain deferred. The draft PR remains open and unmerged.
