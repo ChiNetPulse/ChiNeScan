@@ -6,10 +6,10 @@ import json
 import os
 import re
 import stat
-import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic
 
 from chinescan.core.models.common import Severity
 
@@ -24,7 +24,7 @@ IOC_SOURCE = (
 # Keep indicator components separate so scanning this rule module cannot match its own pack.
 _WALLET_HEX = (
     "3b1574417524c11a7403c4b232cacbb320ccebc6",
-    "1eef0849ed1a15d87f64e51c73c8442cf3c8bcef3",
+    "1eef0849eda15d87f64e51c73c8442cf3c8bcef3",
     "a322e5f3d311d3080e6f0121063e9adc2490ef1a",
     "a56f613d8e5339f799b38e2b2c4b2d07f811e019",
 )
@@ -254,7 +254,7 @@ def match_polinrider_file(
 def scan_tree(root: Path, bounds: TreeBounds, control: object | None = None) -> TreeScanResult:
     """Scan every safe regular file, independent of suffix and .gitignore rules."""
     result = TreeScanResult()
-    started = time.monotonic()
+    started = monotonic()
     deadline = started + bounds.deadline_seconds
     stack: list[tuple[Path, int]] = [(root, 0)]
     stop = False
@@ -263,7 +263,7 @@ def scan_tree(root: Path, bounds: TreeBounds, control: object | None = None) -> 
     while stack and not stop:
         if control is not None:
             control.check_cancelled()  # type: ignore[attr-defined]
-        if time.monotonic() >= deadline:
+        if monotonic() >= deadline:
             result.skipped["deadline"] += len(stack)
             break
         directory, depth = stack.pop()
@@ -272,7 +272,7 @@ def scan_tree(root: Path, bounds: TreeBounds, control: object | None = None) -> 
                 for entry in entries:
                     if control is not None:
                         control.check_cancelled()  # type: ignore[attr-defined]
-                    if time.monotonic() >= deadline:
+                    if monotonic() >= deadline:
                         result.skipped["deadline"] += 1 + len(stack)
                         stop = True
                         break
@@ -309,7 +309,7 @@ def scan_tree(root: Path, bounds: TreeBounds, control: object | None = None) -> 
                         result.skipped["total_bytes"] += 1
                         continue
 
-                    file_started = time.monotonic()
+                    file_started = monotonic()
                     read_aborted = False
                     try:
                         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
@@ -326,7 +326,7 @@ def scan_tree(root: Path, bounds: TreeBounds, control: object | None = None) -> 
                                     data.clear()
                                     read_aborted = True
                                     break
-                                if time.monotonic() - file_started > bounds.per_file_seconds:
+                                if monotonic() - file_started > bounds.per_file_seconds:
                                     result.skipped["per_file_time"] += 1
                                     data.clear()
                                     read_aborted = True

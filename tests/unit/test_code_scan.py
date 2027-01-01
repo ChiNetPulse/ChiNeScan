@@ -5,12 +5,14 @@ import pytest
 from conftest import authorize_test_operator
 from typer.testing import CliRunner
 
+from chinescan.cli import commands as commands_module
 from chinescan.cli.app import app
 from chinescan.core.models.common import Confidence, FindingVerdict, Severity
 from chinescan.core.orchestration import code_scan as code_scan_module
 from chinescan.core.orchestration.code_scan import (
     BuiltinRuleScanner,
     CodeScanService,
+    ScanBounds,
     ScannerError,
     detect_project,
     make_finding,
@@ -312,6 +314,14 @@ def test_code_cli_json_summary(tmp_path: Path, monkeypatch, local_operator_crede
 def test_code_cli_no_save_report_and_fail_on_gaps(
     tmp_path: Path, monkeypatch, local_operator_credentials
 ) -> None:
+    monkeypatch.setattr(
+        commands_module,
+        "ScanBounds",
+        lambda **kwargs: ScanBounds(
+            max_file_bytes=10_000,
+            excluded_paths=tuple(kwargs.get("excluded_paths", ())),
+        ),
+    )
     monkeypatch.setenv("CHINESCAN_DATABASE_PATH", str(tmp_path / "no-save.sqlite3"))
     reports = tmp_path / "auto-reports"
     disabled = CliRunner().invoke(
