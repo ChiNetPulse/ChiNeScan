@@ -312,11 +312,7 @@ def scan_tree(root: Path, bounds: TreeBounds, control: object | None = None) -> 
                     file_started = time.monotonic()
                     read_aborted = False
                     try:
-                        flags = (
-                            os.O_RDONLY
-                            | getattr(os, "O_BINARY", 0)
-                            | getattr(os, "O_NOFOLLOW", 0)
-                        )
+                        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
                         descriptor = os.open(path, flags)
                         with os.fdopen(descriptor, "rb") as stream:
                             data = bytearray()
