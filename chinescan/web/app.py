@@ -155,6 +155,7 @@ from chinescan.integrations.artex.models import ArtexAuditEvent, ArtexSyncState
 from chinescan.integrations.nmap.executor import NmapExecutor
 from chinescan.integrations.nuclei.executor import NucleiExecutor
 from chinescan.integrations.nuclei.profiles import profile_listing as nuclei_profile_listing
+from chinescan.malware_analysis.analyzer import display_verdict_label
 from chinescan.malware_analysis.managed import (
     ManagedSampleError,
     SampleRegistry,
@@ -690,8 +691,12 @@ class MalwareAnalysisResponse(BaseModel):
     imports: list[str] = Field(default_factory=list)
     suspicious_api_combinations: list[str] = Field(default_factory=list)
     verdict: Literal["clean-no-indicators", "suspicious", "likely-malicious"] = "suspicious"
+    verdict_label: str
     verdict_evidence: list[str] = Field(default_factory=list)
-    verdict_caveat: str = "Static analysis cannot establish that a sample is safe."
+    verdict_caveat: str = (
+        "No indicators were observed within the checks completed; "
+        "absence does not establish safety."
+    )
     evidence_note: str
 
 
@@ -5180,6 +5185,16 @@ def _malware_analysis_view(raw: dict[str, Any]) -> dict[str, Any]:
                     "real_binary_verification",
                 )
             }
+    candidate_verdict = result.get("verdict")
+    verdict = (
+        candidate_verdict
+        if isinstance(candidate_verdict, str)
+        and candidate_verdict in {"clean-no-indicators", "suspicious", "likely-malicious"}
+        else "suspicious"
+    )
+    verdict_label = result.get("verdict_label")
+    if not isinstance(verdict_label, str) or not verdict_label.strip():
+        verdict_label = display_verdict_label(verdict)
     return {
         "analysis_id": str(raw.get("analysis_id", "")),
         "sample_id": str(raw.get("sample_id", "")),
@@ -5216,11 +5231,8 @@ def _malware_analysis_view(raw: dict[str, Any]) -> dict[str, Any]:
         "suspicious_api_combinations": _safe_malware_strings(
             result.get("suspicious_api_combinations"), 20, 80
         ),
-        "verdict": (
-            result.get("verdict")
-            if result.get("verdict") in {"clean-no-indicators", "suspicious", "likely-malicious"}
-            else "suspicious"
-        ),
+        "verdict": verdict,
+        "verdict_label": verdict_label[:120],
         "verdict_evidence": _safe_malware_strings(result.get("verdict_evidence"), 40, 100),
         "verdict_caveat": str(
             result.get("verdict_caveat")

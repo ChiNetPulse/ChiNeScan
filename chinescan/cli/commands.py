@@ -1674,6 +1674,7 @@ def malware_analyze(
         typer.echo("Static file analysis complete; sample was not executed or retained.")
         typer.echo(f"Type: {result.file_type}; size: {result.size_bytes} bytes")
         typer.echo(f"SHA-256: {result.sha256}")
+        typer.echo(f"Static triage: {summary['verdict_label']}")
         typer.echo(f"Candidate indicators: {result.indicator_count}")
         for engine in engines:
             typer.echo(f"{engine.engine}: {len(engine.matches)} match(es)")

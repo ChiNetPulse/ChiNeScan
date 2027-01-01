@@ -54,7 +54,11 @@ from chinescan.log_analysis.service import (
     LOG_RULESET_VERSION,
     LogAnalysisService,
 )
-from chinescan.malware_analysis.analyzer import AnalysisError, analyze_file
+from chinescan.malware_analysis.analyzer import (
+    AnalysisError,
+    analyze_file,
+    display_verdict_label,
+)
 
 ActionClass = Literal["passive", "controlled_active", "sensitive"]
 AdapterStatus = Literal["complete", "partial"]
@@ -1194,6 +1198,7 @@ class GovernedMalwareStaticTriageAdapter:
                 "file_type": result.file_type,
                 "size_bytes": result.size_bytes,
                 "verdict": result.verdict,
+                "verdict_label": display_verdict_label(result.verdict),
                 "verdict_caveat": result.verdict_caveat,
                 "indicator_count": result.indicator_count,
                 "warning_count": len(result.warnings),
@@ -1217,6 +1222,7 @@ def _safe_malware_result(result: Any) -> dict[str, Any]:
         "entropy_bits_per_byte": float(result.entropy_bits_per_byte),
         "timestamp_utc": result.timestamp_utc,
         "verdict": str(result.verdict)[:80],
+        "verdict_label": display_verdict_label(str(result.verdict))[:120],
         "verdict_caveat": str(result.verdict_caveat)[:240],
         "printable_string_count": int(result.printable_string_count),
         "architecture": str(result.architecture)[:80] if result.architecture else None,

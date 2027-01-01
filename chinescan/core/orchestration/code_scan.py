@@ -29,6 +29,13 @@ from chinescan.core.models.investigation import (
     Target,
     VibeCodingRisk,
 )
+from chinescan.core.polinrider_rules import (
+    IOC_SOURCE,
+    IOC_UPDATED_AT,
+    RULESET_VERSION,
+    TreeBounds,
+    scan_tree,
+)
 from chinescan.core.storage.repository import Repository
 from chinescan.core.verdict import VERDICT_CAVEAT
 
@@ -512,6 +519,14 @@ class BuiltinRuleScanner:
     def __init__(self, bounds: ScanBounds | None = None) -> None:
         self.bounds = bounds
         self.vibe_coding_risk: VibeCodingRisk | None = None
+        self.coverage: CoverageReport | None = None
+        self.metadata: list[dict[str, object]] = [
+            {
+                "polinrider_ruleset_version": RULESET_VERSION,
+                "polinrider_ioc_updated": IOC_UPDATED_AT,
+                "polinrider_source": IOC_SOURCE,
+            }
+        ]
 
     def scan(self, target: Path) -> list[Finding]:
         return self.scan_profile(detect_project(target, self.bounds))
@@ -587,20 +602,6 @@ class BuiltinRuleScanner:
             except OSError as exc:
                 raise ScannerError("A source file could not be read; scan aborted.") from exc
             relative = source.relative_to(profile.root).as_posix()
-            lines = text.splitlines()
-            if any(len(line) > 10_000 for line in lines):
-                counts = profile.excluded_counts
-                if counts is not None:
-                    key = "generated (line over 10,000 characters)"
-                    counts[key] = counts.get(key, 0) + 1
-                if profile.excluded_paths is not None and len(profile.excluded_paths) < 200:
-                    profile.excluded_paths.append(f"{relative} — generated (long line)")
-                profile.files_scanned = max(0, profile.files_scanned - 1)
-                try:
-                    profile.bytes_scanned = max(0, profile.bytes_scanned - source.stat().st_size)
-                except OSError:
-                    pass
-                continue
             scanned_sources.append(source)
             is_test = any(
                 part.casefold() in {"test", "tests", "fixture", "fixtures", "__tests__"}
@@ -648,6 +649,67 @@ class BuiltinRuleScanner:
         if control is not None:
             control.check_cancelled()  # type: ignore[attr-defined]
         findings.extend(dependency_findings(profile.root))
+        if control is not None:
+            control.check_cancelled()  # type: ignore[attr-defined]
+        polin_bounds = self.bounds or ScanBounds()
+        polin_deadline = (
+            max(0.001, profile.deadline_at - time.monotonic())
+            if profile.deadline_at is not None
+            else float(polin_bounds.job_deadline_seconds)
+        )
+        polin_scan = scan_tree(
+            profile.root,
+            TreeBounds(
+                max_files=polin_bounds.max_files,
+                max_total_bytes=polin_bounds.max_total_bytes,
+                max_file_bytes=polin_bounds.max_file_bytes,
+                max_depth=polin_bounds.max_depth,
+                per_file_seconds=polin_bounds.per_file_seconds,
+                deadline_seconds=polin_deadline,
+            ),
+            control,
+        )
+        for relative, hit in polin_scan.findings:
+            findings.append(
+                make_finding(
+                    target=profile.root,
+                    scanner="polinrider_static",
+                    rule_id=hit.rule_id,
+                    title=hit.title,
+                    severity=hit.severity,
+                    category="MALWARE",
+                    confidence="POSSIBLE",
+                    location=f"{relative}:{hit.line}",
+                    description=hit.description,
+                    tags=[
+                        "heuristic",
+                        "polinrider",
+                        f"ruleset:{RULESET_VERSION}",
+                        f"ioc-updated:{IOC_UPDATED_AT}",
+                        *hit.tags,
+                    ],
+                    evidence=EvidenceKind.PATTERN_MATCH,
+                ).model_copy(update={"line_numbers": [hit.line]})
+            )
+        self.coverage = CoverageReport(
+            examined={
+                "polinrider_files_scanned": polin_scan.files_scanned,
+                "polinrider_bytes_scanned": polin_scan.bytes_scanned,
+            },
+            gaps=[
+                CoverageGap(
+                    code=f"polinrider_{reason}",
+                    reason=(
+                        "The PolinRider static pass skipped entries at this bound; "
+                        "coverage is partial."
+                    ),
+                    count=count,
+                    source="polinrider_static",
+                )
+                for reason, count in sorted(polin_scan.skipped.items())
+                if count
+            ],
+        )
         if control is not None:
             control.check_cancelled()  # type: ignore[attr-defined]
         self.vibe_coding_risk = vibe_risk(profile)
@@ -784,7 +846,6 @@ def _coverage_for_project(
     bounds: ScanBounds | None = None,
 ) -> CoverageReport:
     gaps: list[CoverageGap] = []
-    long_lines = 0
     symlinks = 0
     unreadable = 0
     languages_detected: dict[str, int] = {}
@@ -812,9 +873,6 @@ def _coverage_for_project(
                 try:
                     if path.stat().st_size > MAX_SOURCE_BYTES:
                         continue
-                    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-                        if len(line) > 10_000:
-                            long_lines += 1
                 except OSError:
                     unreadable += 1
     else:
@@ -823,14 +881,6 @@ def _coverage_for_project(
             if language:
                 languages_detected[language] = languages_detected.get(language, 0) + 1
                 files_scanned_by_language[language] = files_scanned_by_language.get(language, 0) + 1
-    if long_lines:
-        gaps.append(
-            CoverageGap(
-                code="code_line_too_long",
-                reason="Lines over 10,000 characters were skipped.",
-                count=long_lines,
-            )
-        )
     if symlinks:
         gaps.append(
             CoverageGap(
@@ -855,15 +905,6 @@ def _coverage_for_project(
         )
     for reason, count in sorted((profile.skipped_counts or {}).items()):
         if count:
-            if reason == "long_lines":
-                gaps.append(
-                    CoverageGap(
-                        code="code_line_too_long",
-                        reason="Lines over 10,000 characters were skipped.",
-                        count=count,
-                    )
-                )
-                continue
             gaps.append(
                 CoverageGap(
                     code=f"bound_{reason}",
@@ -1126,6 +1167,7 @@ class CodeScanService:
             excluded_paths=list(profile.excluded_paths or []),
             vibe_coding_risk=builtin.vibe_coding_risk if builtin else None,
         )
+        coverage_partial = bool(coverage.gaps)
         from chinescan.core.verdict import compute_verdict
 
         verdict_scan = Scan(
@@ -1135,7 +1177,7 @@ class CodeScanService:
             started_at=started,
             finished_at=finished,
             status="partial"
-            if failures or any((profile.skipped_counts or {}).values())
+            if failures or coverage_partial or any((profile.skipped_counts or {}).values())
             else "complete",
             failures=failures,
             coverage=coverage,
@@ -1154,7 +1196,7 @@ class CodeScanService:
                     started_at=started,
                     finished_at=finished,
                     status="partial"
-                    if failures or any((profile.skipped_counts or {}).values())
+                    if failures or coverage_partial or any((profile.skipped_counts or {}).values())
                     else "complete",
                     project_id=self.project_id,
                     project_types=list(profile.kinds),

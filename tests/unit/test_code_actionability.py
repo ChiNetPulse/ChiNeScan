@@ -27,7 +27,9 @@ def test_rule_inventory_has_unique_ids_and_remediation() -> None:
     assert all(rule.title and rule.example_before and rule.example_after for rule in RULES)
 
 
-def test_code_scan_excludes_generated_gitignored_and_long_lines(tmp_path: Path) -> None:
+def test_code_scan_excludes_generated_and_gitignored_paths_but_scans_long_lines(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "project"
     (root / ".next" / "static").mkdir(parents=True)
     (root / "src").mkdir()
@@ -41,12 +43,12 @@ def test_code_scan_excludes_generated_gitignored_and_long_lines(tmp_path: Path) 
     scanner = BuiltinRuleScanner(ScanBounds())
     findings = scanner.scan_profile(profile)
 
-    assert {path.name for path in profile.source_files} == {"app.py"}
+    assert {path.name for path in profile.source_files} == {"app.py", "huge.js"}
     assert all("bundle.js" not in str(item.location) for item in findings)
     assert all("ignored.py" not in str(item.location) for item in findings)
     assert profile.excluded_counts["generated"] >= 1
     assert profile.excluded_counts["gitignore"] == 1
-    assert profile.excluded_counts["generated (line over 10,000 characters)"] == 1
+    assert "generated (line over 10,000 characters)" not in profile.excluded_counts
     credential = next(item for item in findings if item.rule_id == "HARDCODED-CREDENTIAL")
     assert "production-secret-value" not in (credential.code_excerpt or "")
 
