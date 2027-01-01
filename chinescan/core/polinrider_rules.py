@@ -251,9 +251,7 @@ def match_polinrider_file(
     return tuple(hits.values())
 
 
-def scan_tree(
-    root: Path, bounds: TreeBounds, control: object | None = None
-) -> TreeScanResult:
+def scan_tree(root: Path, bounds: TreeBounds, control: object | None = None) -> TreeScanResult:
     """Scan every safe regular file, independent of suffix and .gitignore rules."""
     result = TreeScanResult()
     started = time.monotonic()
