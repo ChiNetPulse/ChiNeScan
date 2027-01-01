@@ -5185,9 +5185,11 @@ def _malware_analysis_view(raw: dict[str, Any]) -> dict[str, Any]:
                     "real_binary_verification",
                 )
             }
+    candidate_verdict = result.get("verdict")
     verdict = (
-        result.get("verdict")
-        if result.get("verdict") in {"clean-no-indicators", "suspicious", "likely-malicious"}
+        candidate_verdict
+        if isinstance(candidate_verdict, str)
+        and candidate_verdict in {"clean-no-indicators", "suspicious", "likely-malicious"}
         else "suspicious"
     )
     verdict_label = result.get("verdict_label")

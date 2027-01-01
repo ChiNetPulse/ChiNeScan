@@ -230,8 +230,8 @@ def match_polinrider_file(
             break
 
     for c2_path in _C2_PATHS:
-        match = lowered.find(c2_path.encode("ascii"))
-        if match >= 0:
+        path_index = lowered.find(c2_path.encode("ascii"))
+        if path_index >= 0:
             hits["POLINRIDER-IOC-C2-PATH"] = _hit(
                 "POLINRIDER-IOC-C2-PATH",
                 "PolinRider retrieval path indicator",
@@ -241,7 +241,7 @@ def match_polinrider_file(
                     f"{RULESET_VERSION} was found."
                 ),
                 c2_path,
-                _line_number(data, match),
+                _line_number(data, path_index),
                 "ioc",
                 f"ioc-version:{RULESET_VERSION}",
                 f"ioc-updated:{IOC_UPDATED_AT}",
