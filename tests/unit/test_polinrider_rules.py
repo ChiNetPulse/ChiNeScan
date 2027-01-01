@@ -28,7 +28,7 @@ def test_shared_rules_find_inert_behavior_fixtures(tmp_path: Path) -> None:
     padded = b"/* inert note */" + b" " * 256 + b"/* tail marker */"
     assert "POLINRIDER-PADDED-TAIL" in _rule_ids("next.config.js", padded)
 
-    loader_notes = b"// fixture notes: fetch('/example.invalid/resource'); eval('inert marker only')"
+    loader_notes = b"// fixture: fetch('/example.invalid/resource'); eval('inert')"
     assert "POLINRIDER-LOADER-CHAIN" in _rule_ids("src/loader.js", loader_notes)
 
     for relative, content in (
@@ -37,8 +37,9 @@ def test_shared_rules_find_inert_behavior_fixtures(tmp_path: Path) -> None:
     ):
         assert "POLINRIDER-FAKE-FONT" in _rule_ids(relative, content)
 
-    script_notes = b"REM inert transcript: git commit --amend\r\nREM inert transcript: git push --force\r\n"
-    assert "POLINRIDER-AMEND-FORCE-PUSH-SCRIPT" in _rule_ids("scripts/history-notes.bat", script_notes)
+    script_notes = b"REM git commit --amend\r\nREM git push --force\r\n"
+    history_rule_ids = _rule_ids("scripts/history-notes.bat", script_notes)
+    assert "POLINRIDER-AMEND-FORCE-PUSH-SCRIPT" in history_rule_ids
     assert "POLINRIDER-AUTO-PUSH-SCRIPT" in _rule_ids(
         "scripts/" + "temp_auto_push" + ".bat", b"REM inert fixture\r\n"
     )
