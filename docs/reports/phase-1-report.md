@@ -2223,8 +2223,10 @@ pytest temporary directories.
 | Frontend type check | npm --prefix frontend run typecheck → exit 0. |
 | Diff whitespace | git diff --check → exit 0. |
 
-Python unit, Ruff, mypy, and full acceptance checks are NOT RUN locally because
-this VM has no installed Python and the repository requires py -3.12. Hosted
-CI and PR creation are held: the previous report in this file records a Vercel
-Preview deployment for a PR, which conflicts with the explicit no-deploy
-instruction. No VM deployment was performed.
+Python unit, Ruff, mypy, and full acceptance checks are not run locally because
+this VM has no installed Python and the repository requires py -3.12. Draft PR
+[#93](https://github.com/ChiNetPulse/ChiNeScan/pull/93) is open. The user
+explicitly approved a Vercel Preview for this PR only. At the initial CI check,
+GitHub showed the Vercel Preview deployment complete, 2 checks successful, and
+13 checks in progress. No production or VM deployment was performed. The final
+hosted CI result will be recorded after checks finish.
