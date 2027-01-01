@@ -2225,5 +2225,6 @@ pytest temporary directories.
 
 Python unit, Ruff, mypy, and full acceptance checks are NOT RUN locally because
 this VM has no installed Python and the repository requires py -3.12. Hosted
-CI results for the review branch will be recorded after they complete. No VM
-deployment was performed.
+CI and PR creation are held: the previous report in this file records a Vercel
+Preview deployment for a PR, which conflicts with the explicit no-deploy
+instruction. No VM deployment was performed.
