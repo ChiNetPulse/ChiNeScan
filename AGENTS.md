@@ -16,3 +16,4 @@
 - Malware analysis is static triage only: never execute samples or upload them. Stage B1 adds an operator-local managed-copy backend; this is not an OS sandbox, authenticated chain of custody, web upload path, or sample download feature.
 - Do not claim Windows POSIX mode bits enforce ACL protections.
 - Run the acceptance commands documented in `docs/plans/phase-1.md` and capture exact results in `docs/reports/phase-1-report.md`.
+- Always merge with a merge commit. Never squash merge. After merging, delete the merged branch locally and on the remote, and give the VM backend update steps.
