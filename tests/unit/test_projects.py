@@ -869,7 +869,8 @@ def test_scan_bounds_report_each_skip_reason_and_ignore_default_directories(
     )
     times = iter([0.0, 0.0, 1.0, 1.0])
     monkeypatch.setattr(
-        "chinescan.core.orchestration.code_scan.time.monotonic", lambda: next(times)
+        "chinescan.core.orchestration.code_scan.time.monotonic",
+        lambda: next(times, 1.0),
     )
     BuiltinRuleScanner(ScanBounds(per_file_seconds=0.1)).scan_profile(profile)
     assert profile.skipped_counts["per_file_seconds"] == 1
