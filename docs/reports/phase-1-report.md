@@ -2206,3 +2206,24 @@ had passed. The successful hosted run is the full-suite acceptance result above;
 full-suite completion is claimed. No live internet target was scanned. The final
 `frontend/public/og-image.png` was inspected locally; no third-party chat crawler cache
 refresh was exercised.
+
+## PolinRider static rules — implementation verification
+
+Work is on branch codex/polinrider-phases-1-2. The shared static pack is
+polinrider-static version 2026.11.29.1; it is used by Project Malware Scan and
+Code Assessment. It reads bytes as data and does not execute fixture or project
+contents. Test fixtures are inert text/JSON and font-marker bytes created under
+pytest temporary directories.
+
+| Check | Exact result |
+| --- | --- |
+| Python 3.12 gate | py -3.12 --version → No installed Python found! (exit 112). py -0p → No installed Pythons found! (exit 0). |
+| Focused Python tests | py -3.12 -m pytest tests/unit/test_polinrider_rules.py tests/unit/test_code_scan.py tests/unit/test_code_actionability.py tests/unit/test_triage.py tests/unit/test_malware_project_scan.py tests/unit/test_malware_analysis.py tests/unit/test_web_api.py -q -W ignore → No installed Python found! (exit 112); no Python test code ran. |
+| Dashboard regression test | npm --prefix frontend test -- --run src/ui/MalwareWorkspace.test.tsx → exit 0; 1 file, 5 tests passed. |
+| Frontend type check | npm --prefix frontend run typecheck → exit 0. |
+| Diff whitespace | git diff --check → exit 0. |
+
+Python unit, Ruff, mypy, and full acceptance checks are NOT RUN locally because
+this VM has no installed Python and the repository requires py -3.12. Hosted
+CI results for the review branch will be recorded after they complete. No VM
+deployment was performed.

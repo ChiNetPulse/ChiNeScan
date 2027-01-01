@@ -749,6 +749,17 @@ def triage_finding(finding: Mapping[str, Any]) -> dict[str, Any]:
         bucket = "worth_fixing"
         reasons.append("Critical severity has a concrete line and evidence; it remains actionable.")
 
+    if rule_id.upper().startswith("POLINRIDER-"):
+        severity = original_severity
+        confidence = original_confidence
+        verdict = original_verdict
+        bucket = "worth_fixing"
+        reason_codes.append("POLINRIDER_PATH_AND_CONFIDENCE_OVERRIDE")
+        reasons.append(
+            "PolinRider static-rule hits stay visible and actionable across tests, "
+            "vendor, and utility paths."
+        )
+
     rule_remediation = _rule_specific_remediation(rule_id, remediation)
     safe_remediation = _assessment_text(rule_remediation, rule_remediation)
     if _REMEDIATION_PLACEHOLDER_RE.search(

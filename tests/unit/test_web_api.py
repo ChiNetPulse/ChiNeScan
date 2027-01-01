@@ -1699,6 +1699,7 @@ def test_malware_api_fail_closed_and_redacted_case_linking(tmp_path, request):
         assert "internal-key-never-disclose" not in viewed.text
         assert "https://example.invalid/<script>" in viewed.text
         assert viewed.json()["verdict"] == "likely-malicious"
+        assert viewed.json()["verdict_label"] == "Likely malicious"
         assert viewed.json()["verdict_evidence"] == ["process_injection_api_combination"]
         assert viewed.json()["section_entropy"][0]["entropy_bits_per_byte"] == 6.5
         assert live.get("/api/malware/analyses/unknown").status_code == 404
